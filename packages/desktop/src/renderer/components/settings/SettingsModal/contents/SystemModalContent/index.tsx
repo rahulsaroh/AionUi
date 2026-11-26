@@ -11,7 +11,6 @@ import { configService } from '@/common/config/configService';
 import { backfillMissingHandbooks } from '@/renderer/utils/memberHandbook/backfillHandbooks';
 import AionScrollArea from '@/renderer/components/base/AionScrollArea';
 import FeedbackButton from '@/renderer/components/base/FeedbackButton';
-import LanguageSwitcher from '@/renderer/components/settings/LanguageSwitcher';
 import { useCrossSessionMessageEnabled } from '@/renderer/hooks/chat/useCrossSessionMessageEnabled';
 import { getClientBusinessSetting, setClientBusinessSetting } from '@/renderer/services/clientBusinessSettings';
 import {
@@ -421,7 +420,6 @@ const SystemModalContent: React.FC = () => {
   }, [systemInfo, form]);
 
   const preferenceItems = [
-    { key: 'language', label: t('settings.language'), component: <LanguageSwitcher /> },
     {
       key: 'startOnBoot',
       label: t('settings.startOnBoot'),

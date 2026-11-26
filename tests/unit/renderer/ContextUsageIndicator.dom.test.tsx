@@ -3,34 +3,26 @@
  * Copyright 2025 AionUi (aionui.com)
  * SPDX-License-Identifier: Apache-2.0
  */
-
-import { render } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
+import en from '@/renderer/services/i18n/locales/en-US/conversation.json';
+import type { TokenUsageData } from '@/common/config/storage';
 
-// The component formats numbers against the app language, so the tests drive
-// the locale from here — never from the host OS, which would make the decimal
-// separator depend on whichever machine runs the suite.
 let mockLanguage = 'en-US';
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string, options?: Record<string, unknown>) => {
-      const text = fallback ?? key;
-      if (!options) return text;
-      return Object.entries(options).reduce((acc, [name, value]) => acc.replaceAll(`{{${name}}}`, String(value)), text);
+    t: (key: string, options?: Record<string, unknown>) => {
+      const name = key.replace('conversation.contextUsage.', '') as keyof typeof en.contextUsage;
+      const text = en.contextUsage[name] ?? key;
+      return Object.entries(options ?? {}).reduce(
+        (acc, [variable, value]) => acc.replaceAll(`{{${variable}}}`, String(value)),
+        text
+      );
     },
     i18n: { language: mockLanguage },
   }),
-}));
-
-vi.mock('@arco-design/web-react', () => ({
-  Popover: ({ children, content }: { children?: React.ReactNode; content?: React.ReactNode }) => (
-    <>
-      {children}
-      <div data-testid='popover-content'>{content}</div>
-    </>
-  ),
 }));
 
 import ContextUsageIndicator, {
@@ -43,171 +35,157 @@ describe('ContextUsageIndicator', () => {
     mockLanguage = 'en-US';
   });
 
-  it('renders a progress ring and a percentage popover when the window size is known', () => {
-    const { container, getByTestId } = render(
-      <ContextUsageIndicator tokenUsage={{ total_tokens: 12_600 }} context_limit={262_144} />
-    );
-
-    const ring = container.querySelector('.context-usage-indicator') as HTMLElement;
-    expect(ring.style.width).toBe('32px');
-    expect(ring.style.height).toBe('32px');
-    const progressSvg = ring.querySelector('svg');
-    expect(progressSvg?.getAttribute('width')).toBe('20');
-    expect(progressSvg?.getAttribute('height')).toBe('20');
-    expect(container.querySelectorAll('circle')).toHaveLength(2);
-    expect(getByTestId('popover-content').textContent).toContain('4.8% · 12.6K / 262.1K');
+  it('renders nothing without usage', () => {
+    const { container } = render(<ContextUsageIndicator tokenUsage={null} context_limit={1000} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders a hollow ring and a raw-count popover when the window size is unknown', () => {
-    const { container, getByTestId } = render(
-      <ContextUsageIndicator tokenUsage={{ total_tokens: 12_600 }} context_limit={0} />
-    );
-
-    // Track circle only — no progress arc, because a percentage against a
-    // guessed denominator would lie.
-    expect(container.querySelectorAll('circle')).toHaveLength(1);
-    const popover = getByTestId('popover-content').textContent ?? '';
-    expect(popover).toContain('12.6K tokens used');
-    expect(popover).toContain('Context window size unknown');
-    expect(popover).not.toContain('%');
-  });
-
-  it('renders nothing without any usage report', () => {
-    const { container } = render(<ContextUsageIndicator tokenUsage={null} context_limit={262_144} />);
-    expect(container.querySelector('.context-usage-indicator')).toBeNull();
-  });
-
-  it('shows session cost and per-turn breakdown when the agent reported them', () => {
-    const { getByTestId } = render(
+  it('opens and closes details with the keyboard', async () => {
+    const user = userEvent.setup();
+    render(
       <ContextUsageIndicator
-        tokenUsage={{
-          total_tokens: 14_118,
-          cost: { amount: 0.42, currency: 'USD' },
-          breakdown: {
-            input_tokens: 14_088,
-            output_tokens: 30,
-            cached_read_tokens: 14_080,
-            thought_tokens: 0,
-          },
-        }}
-        context_limit={1_000_000}
+        tokenUsage={{ total_tokens: 1500 }}
+        context_limit={0}
+        modelName='Beam 1.0'
+        providerName='Kilo Gateway'
       />
     );
-
-    const popover = getByTestId('popover-content').textContent ?? '';
-    expect(popover).toContain('Session cost');
-    expect(popover).toContain('$0.42');
-    expect(popover).toContain('Input 14.1K');
-    expect(popover).toContain('Output 30');
-    expect(popover).toContain('Cache read 14.1K');
-    // Zero-valued optional counters are noise, not information.
-    expect(popover).not.toContain('Thinking');
+    const button = screen.getByRole('button', { name: 'Usage details' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Kilo Gateway')).toBeVisible();
+    await user.keyboard(' ');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('shows general cache tokens when reported in breakdown', () => {
-    const { getByTestId } = render(
+  it('uses context occupancy rather than cumulative billing for the percentage', async () => {
+    render(
       <ContextUsageIndicator
-        tokenUsage={{
-          total_tokens: 15_000,
-          breakdown: {
-            input_tokens: 10_000,
-            output_tokens: 2_000,
-            cached_tokens: 3_000,
-          },
-        }}
-        context_limit={100_000}
+        tokenUsage={{ total_tokens: 5000, context_tokens: 2000 }}
+        cumulativeUsage={{ total_tokens: 90000 }}
+        context_limit={10000}
       />
     );
-
-    const popover = getByTestId('popover-content').textContent ?? '';
-    expect(popover).toContain('Input 10.0K');
-    expect(popover).toContain('Output 2.0K');
-    expect(popover).toContain('Cache 3.0K');
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('90.0K');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '20');
   });
 
-  it('formats cost, percentage and token counts in the app language, not the host locale', () => {
-    mockLanguage = 'de-DE';
-    const { getByTestId } = render(
+  it('does not infer context occupancy from a turn or session total', async () => {
+    render(
       <ContextUsageIndicator
-        tokenUsage={{
-          total_tokens: 14_118,
-          cost: { amount: 0.42, currency: 'USD' },
-          breakdown: { input_tokens: 14_088 },
-        }}
-        context_limit={1_000_000}
+        tokenUsage={{ total_tokens: 5000 }}
+        cumulativeUsage={{ total_tokens: 90000 }}
+        context_limit={10000}
       />
     );
-
-    const popover = getByTestId('popover-content').textContent ?? '';
-    // German writes the decimal separator as a comma and puts the currency
-    // symbol last — for every number in the popover, not just the cost.
-    expect(popover).toContain('0,42\u00a0$');
-    expect(popover).toContain('1,4\u00a0%');
-    expect(popover).toContain('14,1K');
-    expect(popover).toContain('Input 14,1K');
-    // The separators must not be mixed within one popover.
-    expect(popover).not.toContain('14.1K');
-    expect(popover).not.toContain('$0.42');
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText('Context usage unavailable')).toBeVisible();
   });
 
-  it('omits cost and breakdown lines when the agent reported neither', () => {
-    const { getByTestId } = render(
-      <ContextUsageIndicator tokenUsage={{ total_tokens: 12_600 }} context_limit={262_144} />
-    );
-
-    const popover = getByTestId('popover-content').textContent ?? '';
-    expect(popover).not.toContain('Session cost');
-    expect(popover).not.toContain('Input');
-  });
-
-  it('renders chat window token usage pill and popover breakdown when cumulativeUsage is provided', () => {
-    const { getByTestId } = render(
+  it('sums reported turn counters instead of context snapshots', () => {
+    const first = { total_tokens: 30000, context_tokens: 30000, breakdown: { input_tokens: 100, output_tokens: 20 } };
+    const last = { total_tokens: 40000, context_tokens: 40000, breakdown: { input_tokens: 200, output_tokens: 30 } };
+    render(
       <ContextUsageIndicator
-        tokenUsage={{ total_tokens: 5_000 }}
-        cumulativeUsage={{
-          total_tokens: 45_200,
-          cost: { amount: 1.25, currency: 'USD' },
-          breakdown: {
-            input_tokens: 38_500,
-            output_tokens: 3_200,
-            cached_tokens: 22_100,
-          },
-        }}
-        context_limit={100_000}
+        tokenUsage={last}
+        cumulativeUsage={{ total_tokens: 70000 }}
+        turnsUsage={{ first, last }}
+        context_limit={100000}
       />
     );
-
-    const pill = getByTestId('chat-window-token-usage');
-    expect(pill.textContent).toContain('Total: 45.2K');
-    expect(pill.textContent).toContain('In: 38.5K');
-    expect(pill.textContent).toContain('Out: 3.2K');
-    expect(pill.textContent).toContain('Cache: 22.1K');
-
-    const popover = getByTestId('popover-content').textContent ?? '';
-    expect(popover).toContain('Chat window total');
-    expect(popover).toContain('45,200');
-    expect(popover).toContain('38,500');
-    expect(popover).toContain('3,200');
-    expect(popover).toContain('22,100');
-    expect(popover).toContain('$1.25');
-    expect(popover).toContain('Context window');
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('350');
   });
 
-  it('renders indicator when tokenUsage is null but cumulativeUsage is present', () => {
-    const { container, getByTestId } = render(
+  it('shows only the latest context snapshot when turn counters are unavailable', async () => {
+    const snapshot = { total_tokens: 40000, context_tokens: 40000 };
+    render(
       <ContextUsageIndicator
-        tokenUsage={null}
-        cumulativeUsage={{
-          total_tokens: 10_000,
-          breakdown: { input_tokens: 8_000, output_tokens: 2_000 },
-        }}
+        tokenUsage={snapshot}
+        cumulativeUsage={{ total_tokens: 70000 }}
+        turnsUsage={{ snapshot }}
+        context_limit={100000}
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('40.0K');
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('0 recorded turns')).toBeVisible();
+  });
+
+  it('clamps an overfull context bar and still displays the actual percentage', async () => {
+    render(<ContextUsageIndicator tokenUsage={{ total_tokens: 1500, context_tokens: 1500 }} context_limit={1000} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByText(/1.5K \/ 1.0K/)).toHaveTextContent('150.0%');
+  });
+
+  it('shows unknown counters as not reported and preserves reported zero cost', async () => {
+    render(
+      <ContextUsageIndicator
+        tokenUsage={{ total_tokens: 1500, cost: { amount: 0, currency: 'USD' } }}
         context_limit={0}
       />
     );
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    const details = screen.getByText('Input', { selector: 'dt' }).parentElement!;
+    expect(within(details).getAllByText('Not reported')).toHaveLength(6);
+    expect(within(details).getByText('$0.00')).toBeVisible();
+  });
 
-    expect(container.querySelector('.context-usage-indicator')).not.toBeNull();
-    const pill = getByTestId('chat-window-token-usage');
-    expect(pill.textContent).toContain('Total: 10.0K');
+  it('uses the latest reported session cost rather than summed snapshots', async () => {
+    render(
+      <ContextUsageIndicator
+        tokenUsage={{ total_tokens: 1500, cost: { amount: 0.42, currency: 'USD' } }}
+        cumulativeUsage={{ total_tokens: 3000, cost: { amount: 0.75, currency: 'USD' } }}
+        context_limit={0}
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getAllByText(/\$0.42/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\$0.75/)).toBeNull();
+  });
+
+  it('labels estimated history and limits the chart to the latest 24 recorded turns', async () => {
+    const turns: Record<string, TokenUsageData> = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [String(i), { total_tokens: i + 1, estimated: i === 0 }])
+    );
+    render(
+      <ContextUsageIndicator
+        tokenUsage={null}
+        cumulativeUsage={{ total_tokens: 465 }}
+        turnsUsage={turns}
+        context_limit={0}
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByRole('img').children).toHaveLength(24);
+    expect(screen.getByText('30 recorded turns')).toBeVisible();
+    expect(screen.getByText('Includes estimated token counts.')).toBeVisible();
+  });
+
+  it('updates the current model and localized counters when props change', async () => {
+    mockLanguage = 'de-DE';
+    const { rerender } = render(
+      <ContextUsageIndicator
+        tokenUsage={{ total_tokens: 12600, breakdown: { input_tokens: 12600 } }}
+        context_limit={0}
+        modelName='Model A'
+      />
+    );
+    rerender(
+      <ContextUsageIndicator
+        tokenUsage={{ total_tokens: 12600, breakdown: { input_tokens: 12600 } }}
+        context_limit={0}
+        modelName='Model B'
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('12,6K');
+    expect(screen.getByText('Current model: Model B')).toBeVisible();
+    expect(screen.queryByText('Model A')).toBeNull();
   });
 });
 

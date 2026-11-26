@@ -332,6 +332,8 @@ vi.mock('@arco-design/web-react', () => ({
 }));
 
 vi.mock('@icon-park/react', () => ({
+  Down: () => null,
+  Up: () => null,
   Brain: () => null,
   Lightning: () => null,
   MagicHat: () => null,
@@ -437,7 +439,7 @@ describe('AcpSendBox', () => {
     });
   });
 
-  it('shows a progress ring with a window size, a hollow ring without one, and nothing without usage', () => {
+  it('shows usage above the composer and hides it when no usage is available', () => {
     const { container, rerender } = render(
       <AcpSendBox
         conversation_id='conv-1'
@@ -446,12 +448,10 @@ describe('AcpSendBox', () => {
         messageState={{ ...makeMessageState(), tokenUsage: { total_tokens: 500_000 }, context_limit: 1_000_000 }}
       />
     );
-    expect(container.querySelector('.context-usage-indicator')).not.toBeNull();
-    expect(container.querySelectorAll('.context-usage-indicator circle')).toHaveLength(2);
+    expect(container.querySelector('[data-testid="context-usage-indicator"]')).not.toBeNull();
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('500.0K');
 
-    // Usage without an agent-reported denominator renders a hollow ring
-    // (track circle only) — the count is real, but a percentage against a
-    // made-up window size would lie.
+    // Usage remains visible when the agent does not report a context limit.
     rerender(
       <AcpSendBox
         conversation_id='conv-1'
@@ -460,8 +460,8 @@ describe('AcpSendBox', () => {
         messageState={{ ...makeMessageState(), tokenUsage: { total_tokens: 500_000 }, context_limit: 0 }}
       />
     );
-    expect(container.querySelector('.context-usage-indicator')).not.toBeNull();
-    expect(container.querySelectorAll('.context-usage-indicator circle')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="context-usage-indicator"]')).not.toBeNull();
+    expect(screen.getByTestId('chat-window-token-usage')).toHaveTextContent('500.0K');
 
     rerender(
       <AcpSendBox
@@ -471,7 +471,7 @@ describe('AcpSendBox', () => {
         messageState={makeMessageState()}
       />
     );
-    expect(container.querySelector('.context-usage-indicator')).toBeNull();
+    expect(container.querySelector('[data-testid="context-usage-indicator"]')).toBeNull();
   });
 
   it('suppresses internal error cards and loading reset for active-turn busy conflicts', async () => {

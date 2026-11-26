@@ -12,6 +12,15 @@ import type { TTeam } from '@/common/types/team/teamTypes';
 import { useTeamList } from '@/renderer/pages/team/hooks/useTeamList';
 
 const { eventChannel } = vi.hoisted(() => ({ eventChannel: { on: vi.fn(() => () => {}) } }));
+const scopeState = vi.hoisted(() => ({
+  activeScope: 'workplace' as 'workplace' | 'organization',
+  ownedIds: new Set<string>(),
+}));
+
+vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
+  useOrgStore: () => scopeState,
+  getOrganizationBackendTeamIds: () => scopeState.ownedIds,
+}));
 
 vi.mock('@/renderer/hooks/context/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
@@ -41,7 +50,25 @@ describe('useTeamList per-team storage pruning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    scopeState.activeScope = 'workplace';
+    scopeState.ownedIds.clear();
     vi.mocked(ipcBridge.team.list.invoke).mockResolvedValue([team()]);
+  });
+
+  it('shows only teams owned by the selected mode and retains hidden team preferences', async () => {
+    scopeState.ownedIds.add('legacy-org');
+    vi.mocked(ipcBridge.team.list.invoke).mockResolvedValue([
+      team(),
+      { ...team(), id: 'org', mode: 'organization' },
+      { ...team(), id: 'legacy-org' },
+    ]);
+    localStorage.setItem('team-view-mode-org', 'board');
+    const { result, rerender } = renderHook(() => useTeamList(), { wrapper: swrWrapper });
+    await waitFor(() => expect(result.current.teams.map((item) => item.id)).toEqual(['team-1']));
+    scopeState.activeScope = 'organization';
+    rerender();
+    expect(result.current.teams.map((item) => item.id)).toEqual(['org', 'legacy-org']);
+    expect(localStorage.getItem('team-view-mode-org')).toBe('board');
   });
 
   it('does not wipe persisted keys before the team list has loaded, but prunes orphans after', async () => {

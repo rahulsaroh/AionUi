@@ -571,6 +571,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "Detalhes de uso",
+    "currentModel": "Modelo atual",
+    "notReported": "Não informado",
+    "recordedTurns": "{{count}} turnos registrados",
+    "recentTurns": "Turnos recentes (até 24)",
+    "contextUnavailable": "Uso do contexto indisponível",
+    "estimatedNotice": "Inclui contagens estimadas de tokens.",
     "contextUsed": "contexto usado",
     "tokensUsed": "{{tokens}} tokens usados",
     "windowUnknown": "Tamanho da janela de contexto desconhecido",

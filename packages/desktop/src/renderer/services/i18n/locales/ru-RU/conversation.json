@@ -573,6 +573,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "Подробности использования",
+    "currentModel": "Текущая модель",
+    "notReported": "Не сообщено",
+    "recordedTurns": "Записано ходов: {{count}}",
+    "recentTurns": "Последние ходы (до 24)",
+    "contextUnavailable": "Использование контекста недоступно",
+    "estimatedNotice": "Включает приблизительное количество токенов.",
     "contextUsed": "контекст использован",
     "tokensUsed": "Использовано токенов: {{tokens}}",
     "windowUnknown": "Размер контекстного окна неизвестен",

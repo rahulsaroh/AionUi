@@ -208,7 +208,7 @@ export function migrateOrgStorageV2(
   // Root CEO directives (sourceNodeId === 'root-ceo') stay unattached.
   const chatsByTeam = new Map<string, OrgConversation[]>();
   for (const conversation of nextConversations) {
-    if (conversation.projectId) continue;
+    if (conversation.projectId || conversation.backendTeamId) continue;
     const targetTeam = teamById.has(conversation.targetNodeId) ? conversation.targetNodeId : undefined;
     const sourceTeam = teamById.has(conversation.sourceNodeId) ? conversation.sourceNodeId : undefined;
     const teamId = targetTeam ?? sourceTeam;
@@ -311,6 +311,8 @@ export function reconcileConversationsWithProjects(
   // Assign projectId to conversations lacking it
   let migratedCount = 0;
   const nextConversations = conversations.map((conv) => {
+    // Native team chats belong to their team even when that team also has projects.
+    if (conv.backendTeamId) return conv;
     // Root CEO chats stay under Root CEO (no project)
     if (conv.sourceNodeId === 'root-ceo' || conv.targetNodeId === 'root-ceo') {
       return conv;

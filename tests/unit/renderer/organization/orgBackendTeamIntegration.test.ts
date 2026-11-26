@@ -11,13 +11,44 @@ import {
   setOrgStoreSnapshot,
   recordApprovedLineupInStore,
 } from '@/renderer/pages/organization/store/useOrgStore';
-import { createProjectBackendTeam, pickLeadAssistant } from '@/renderer/pages/organization/store/orgBackendTeam';
+import {
+  createProjectBackendTeam,
+  createTeamChatBackend,
+  pickLeadAssistant,
+} from '@/renderer/pages/organization/store/orgBackendTeam';
+import type { TTeam } from '@/common/types/team/teamTypes';
 import { normalizeOrgProject } from '@/renderer/pages/organization/utils/orgCoherence';
 import { migrateOrgStorageV2 } from '@/renderer/pages/organization/utils/orgMigration';
 import { ipcBridge } from '@/common';
 import type { OrgProject, OrgHierarchy } from '@/types/organization';
 
 describe('Organization Backend Teams Integration (Real AionCore Team Engine)', () => {
+  it('starts a fresh runtime using the source folder and roster without resetting the old chat', async () => {
+    const source = {
+      id: 'original',
+      name: 'Team',
+      user_id: 'user',
+      workspace: '/workspace',
+      workspace_mode: 'shared',
+      assistants: [{ role: 'leader', assistant_id: 'master-cli', assistant_name: 'Master', model: 'model-1' }],
+    } as TTeam;
+    vi.spyOn(ipcBridge.team.get, 'invoke').mockResolvedValueOnce(source);
+    const create = vi.spyOn(ipcBridge.team.create, 'invoke').mockResolvedValueOnce({ ...source, id: 'fresh' });
+    const reset = vi.spyOn(ipcBridge.team.resetAgentContext, 'invoke');
+    expect(await createTeamChatBackend('original')).toBe('fresh');
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ workspace: '/workspace', mode: 'organization', agents: source.assistants })
+    );
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it('rejects new chat creation if the source leader is unavailable', async () => {
+    vi.spyOn(ipcBridge.team.get, 'invoke').mockResolvedValueOnce({
+      id: 'original',
+      assistants: [],
+    } as unknown as TTeam);
+    await expect(createTeamChatBackend('original')).rejects.toThrow('no available leader');
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     // Reset global state to clean testing baseline

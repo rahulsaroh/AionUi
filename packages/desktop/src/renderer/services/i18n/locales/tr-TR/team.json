@@ -217,7 +217,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "Yeni bir görev başlatılsın mı? Tüm ekip üyeleri için eski belirteçler veya önbelleğe alınmış bağlam olmadan yeni bir sohbet oluşturulacak.",
+    "freshChatStarting": "Tüm ekip üyeleri için yeni sohbetler başlatılıyor...",
+    "freshChatSuccess": "Tüm ekip üyeleri için yeni bir sohbet başlatıldı."
   },
   "edit": {
     "title": "TakÄ±mÄ± DÃ¼zenle",

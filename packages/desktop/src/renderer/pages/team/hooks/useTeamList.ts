@@ -7,8 +7,10 @@ import useSWR from 'swr';
 import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
 import { removeTeamWithCronCleanup } from '../utils/removeTeamAssistantWithCronCleanup';
 import { pruneOrphanTeamStorage, normalizeTeamsHierarchy, deleteTeamCascade } from '../utils/teamStorage';
+import { getOrganizationBackendTeamIds, useOrgStore } from '../../organization/store/useOrgStore';
 
 export function useTeamList() {
+  const { activeScope } = useOrgStore();
   let user: { id?: string } | undefined;
   try {
     const auth = useAuth();
@@ -22,7 +24,11 @@ export function useTeamList() {
   const { data, mutate } = useSWR<TTeam[]>(`teams/${user_id}`, () => ipcBridge.team.list.invoke({ user_id }), {
     revalidateOnFocus: false,
   });
-  const teams = normalizeTeamsHierarchy(data ?? []);
+  const organizationTeamIds = getOrganizationBackendTeamIds();
+  const teams = normalizeTeamsHierarchy(data ?? []).filter((team) => {
+    const organizationTeam = team.mode === 'organization' || organizationTeamIds.has(team.id);
+    return activeScope === 'organization' ? organizationTeam : !organizationTeam;
+  });
 
   // Refresh list when backend creates/removes a team (e.g. via MCP)
   useEffect(() => {

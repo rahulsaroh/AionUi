@@ -170,6 +170,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
       selectedConversationId: null,
       setSelectedConversationId: vi.fn(),
       openChat: openChatMock,
+      openTeamChat: vi.fn(async () => undefined),
       activeFilter: 'all',
       setActiveFilter: vi.fn(),
     };
@@ -194,7 +195,34 @@ describe('OrganizationSiderContent openChat wiring', () => {
     const teamElements = screen.getAllByText('Core Team');
     expect(teamElements.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(teamElements[teamElements.length - 1]);
-    expect(storeState.setSelectedTeam).toHaveBeenCalledWith('team-1');
+    expect(storeState.openTeamChat).toHaveBeenCalledWith('team-1', false);
+  });
+
+  it('shows native chats under their team even though messages are stored in the backend', () => {
+    storeState.conversations = ['First task', 'Second task'].map((title, index) => ({
+      id: `chat-${index}`,
+      title,
+      teamId: 'team-1',
+      departmentId: 'dept-1',
+      backendTeamId: `runtime-${index}`,
+      type: 'team_execution',
+      sourceNodeId: 'team-1',
+      targetNodeId: 'team-1',
+      messages: [],
+      timestamp: index + 1,
+    }));
+    renderSider();
+    expect(screen.getByText('First task')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Second task'));
+    expect(storeState.setSelectedConversationId).toHaveBeenCalledWith('chat-1');
+    expect(storeState.setSelectedProject).toHaveBeenCalledWith(null);
+  });
+
+  it('starts a separate native chat using the team plus button', () => {
+    renderSider();
+    fireEvent.click(screen.getByLabelText('New Chat'));
+    expect(storeState.openTeamChat).toHaveBeenCalledWith('team-1', true);
+    expect(storeState.addOrgConversation).not.toHaveBeenCalled();
   });
 
   it('opens a member chat via the plus icon in the team roster and does not open on clicking member name', () => {

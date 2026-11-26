@@ -1,10 +1,9 @@
 import { ipcBridge } from '@/common';
-import { knowledgeRepo, memberHandbook } from '@/common/adapter/ipcBridge';
 import { KnowledgeChip } from '@/renderer/components/knowledge';
 import type { ChatFileRef } from '@/common/types/chatFile';
 import type { IConversationMcpStatus, IProvider, TChatConversation, TProviderWithModel } from '@/common/config/storage';
 import { Message, Spin } from '@arco-design/web-react';
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAionrsModelSelection } from '@/renderer/pages/conversation/platforms/aionrs/useAionrsModelSelection';
 import { isLegacyReadOnlyConversationType } from '@/renderer/pages/conversation/utils/conversationRuntime';
@@ -21,9 +20,6 @@ import TeamChatEmptyState from './TeamChatEmptyState';
 import { useTeamTabs } from '@/renderer/pages/team/hooks/TeamTabsContext';
 import { usePresetAssistantInfo } from '@/renderer/hooks/agent/usePresetAssistantInfo';
 import { resolveConversationBackend } from '@/renderer/pages/conversation/utils/conversationAssistantIdentity';
-import { injectRetainedSkillsIntoPrompt } from '../utils/teamMemoryManager';
-import { useTeamList } from '../hooks/useTeamList';
-import { parseSubTeamDelegationRequests, executeSubTeamDelegation } from '../utils/subTeamDelegationBridge';
 
 import AcpChat from '@/renderer/pages/conversation/platforms/acp/AcpChat';
 import AionrsChat from '@/renderer/pages/conversation/platforms/aionrs/AionrsChat';
@@ -114,6 +110,7 @@ type TeamChatViewProps = {
   assistant_backend?: string;
   agent_icon?: string;
   isLeader?: boolean;
+  organizationTeam?: boolean;
   teamRunView?: TeamRunViewState;
   onTeamRunAck?: (ack: ITeamRunAck) => void;
   onRunStateStale?: () => Promise<TeamRunReconcileResult>;
@@ -134,6 +131,7 @@ const TeamChatView: React.FC<TeamChatViewProps> = ({
   assistant_backend,
   agent_icon,
   isLeader,
+  organizationTeam = false,
   teamRunView = EMPTY_TEAM_RUN_VIEW,
   onTeamRunAck,
   onRunStateStale,
@@ -141,9 +139,8 @@ const TeamChatView: React.FC<TeamChatViewProps> = ({
   onPromptSent,
 }) => {
   const { t } = useTranslation();
-  const { activeSlotId, switchTab, assistants = [] } = useTeamTabs();
+  const { activeSlotId, switchTab } = useTeamTabs();
   const { info: presetAssistantInfo } = usePresetAssistantInfo(conversation);
-  const { teams: allTeams } = useTeamList();
   const capabilitySnapshot = conversation.extra as TeamConversationCapabilitySnapshot | undefined;
   // Single source of truth for the team greeting. Each *Chat simply forwards
   // `emptySlot` to MessageList. The empty state can derive preset assistant
@@ -164,157 +161,19 @@ const TeamChatView: React.FC<TeamChatViewProps> = ({
     async ({ input, files }) => {
       if (!team_id) throw new Error('Missing team id for team send');
 
-      const enrichedInput = injectRetainedSkillsIntoPrompt(team_id, input, false, allTeams);
-
-      let promptWithKnowledge = enrichedInput;
-
+      // Both modes use the native team runtime without rewriting the user's request.
       if (isLeader) {
-        const leaderSlot = assistants.find((a) => a.role === 'leader')?.slot_id || slot_id || 'leader';
-        const leaderKey = `team:${team_id}:${leaderSlot}`;
-        let leaderHandbookBlock = '';
-        try {
-          const leaderAssistant = assistants.find((a) => a.role === 'leader');
-          const hb = await memberHandbook.getInjectedBlock({
-            memberKey: leaderKey,
-            conversationId: conversation.id,
-            model: leaderAssistant?.model,
-          });
-          if (hb?.promptBlock) {
-            leaderHandbookBlock = hb.promptBlock;
-          }
-        } catch (err) {
-          console.warn('[TeamChatView] Failed to build leader handbook instructions:', err);
-        }
-
-        let leaderKnowledgeBlock = '';
-
-        try {
-          const leaderAssign = await knowledgeRepo.getAssignment(leaderKey);
-          if (leaderAssign && leaderAssign.repoIds.length > 0) {
-            const inst = await knowledgeRepo.buildInstructions({
-              memberKey: leaderKey,
-              conversationId: conversation.id,
-              memberName: assistant_name || 'Leader',
-              repoIds: leaderAssign.repoIds,
-              whenToUseHint: leaderAssign.whenToUseHint,
-            });
-            if (inst?.instructions) {
-              leaderKnowledgeBlock = inst.instructions;
-            }
-          }
-        } catch (err) {
-          console.warn('[TeamChatView] Failed to build leader knowledge instructions:', err);
-        }
-
-        let capabilityCardsBlock = '';
-        try {
-          const allAssignments = await knowledgeRepo.listAssignments();
-          const membersWithRepos = assistants.map((ast) => {
-            const key = `team:${team_id}:${ast.slot_id}`;
-            const assign = allAssignments[key];
-            return {
-              slot_id: ast.slot_id,
-              assistant_name: ast.assistant_name,
-              knowledgeRepoIds: assign?.repoIds || ast.knowledgeRepoIds || [],
-              whenToUseHint: assign?.whenToUseHint || ast.whenToUseHint,
-            };
-          });
-          const cards = await knowledgeRepo.buildTeamCapabilityCards(membersWithRepos);
-          const cardsWithRepos = cards.filter((c) => c.repos.length > 0);
-          if (cardsWithRepos.length > 0) {
-            const cardsText = cardsWithRepos
-              .map((c) => {
-                const repoDetails = c.repos
-                  .map(
-                    (r) =>
-                      `  - Repository: ${r.repoName}${r.whenToUseHint ? ` (When to use: ${r.whenToUseHint})` : ''}${
-                        r.keySkills.length > 0 ? ` [Key Skills: ${r.keySkills.join(', ')}]` : ''
-                      }`
-                  )
-                  .join('\n');
-                return `- Teammate "${c.memberName}" (Slot: ${c.memberSlotId}):\n${repoDetails}`;
-              })
-              .join('\n');
-            capabilityCardsBlock = `### Team Knowledge & Routing Capabilities\nYou are the team leader. When delegating or routing tasks, consult your teammates' specialized knowledge and explicitly tell the delegated teammate which repository rules/skills to follow:\n${cardsText}`;
-          }
-        } catch (err) {
-          console.warn('[TeamChatView] Failed to build team capability cards:', err);
-        }
-
-        const blocks = [leaderHandbookBlock, leaderKnowledgeBlock, capabilityCardsBlock].filter(Boolean);
-        if (blocks.length > 0) {
-          promptWithKnowledge = `${blocks.join('\n\n')}\n\n---\n${enrichedInput}`;
-        }
-
-        onPromptSent?.({ input: promptWithKnowledge, files, slot_id: undefined });
-        const ack = await ipcBridge.team.sendMessage.invoke({ team_id, input: promptWithKnowledge, files });
+        const ack = await ipcBridge.team.sendMessage.invoke({ team_id, input, files });
         onTeamRunAck?.(ack);
+        if (organizationTeam) onPromptSent?.({ input, files });
         return;
       }
-
       if (!slot_id) throw new Error('Missing slot id for team agent send');
-      const memberKey = `team:${team_id}:${slot_id}`;
-
-      let memberHandbookBlock = '';
-      try {
-        const targetAssistant = assistants.find((a) => a.slot_id === slot_id);
-        const hb = await memberHandbook.getInjectedBlock({
-          memberKey,
-          conversationId: conversation.id,
-          model: targetAssistant?.model,
-        });
-        if (hb?.promptBlock) {
-          memberHandbookBlock = hb.promptBlock;
-        }
-      } catch (err) {
-        console.warn('[TeamChatView] Failed to build member handbook instructions:', err);
-      }
-
-      let memberKnowledgeBlock = '';
-      try {
-        const memberAssign = await knowledgeRepo.getAssignment(memberKey);
-        if (memberAssign && memberAssign.repoIds.length > 0) {
-          const inst = await knowledgeRepo.buildInstructions({
-            memberKey,
-            conversationId: conversation.id,
-            memberName: assistant_name || 'Teammate',
-            repoIds: memberAssign.repoIds,
-            whenToUseHint: memberAssign.whenToUseHint,
-          });
-          if (inst?.instructions) {
-            memberKnowledgeBlock = inst.instructions;
-          }
-        }
-      } catch (err) {
-        console.warn('[TeamChatView] Failed to build member knowledge instructions:', err);
-      }
-
-      const memberBlocks = [memberHandbookBlock, memberKnowledgeBlock].filter(Boolean);
-      if (memberBlocks.length > 0) {
-        promptWithKnowledge = `${memberBlocks.join('\n\n')}\n\n---\n${enrichedInput}`;
-      }
-
-      onPromptSent?.({ input: promptWithKnowledge, files, slot_id });
-      const ack = await ipcBridge.team.sendMessageToAgent.invoke({
-        team_id,
-        slot_id,
-        input: promptWithKnowledge,
-        files,
-      });
+      const ack = await ipcBridge.team.sendMessageToAgent.invoke({ team_id, slot_id, input, files });
       onTeamRunAck?.(ack);
+      if (organizationTeam) onPromptSent?.({ input, files, slot_id });
     },
-    [
-      allTeams,
-      assistants,
-      conversation.extra?.workspace,
-      conversation.id,
-      isLeader,
-      onPromptSent,
-      onTeamRunAck,
-      slot_id,
-      team_id,
-      assistant_name,
-    ]
+    [isLeader, organizationTeam, onPromptSent, onTeamRunAck, slot_id, team_id]
   );
   const teamSendMessageOverride = team_id ? teamSendMessage : undefined;
   const resolvedAssistantBackend =

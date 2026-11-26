@@ -238,6 +238,10 @@ export interface TokenUsageCost {
 
 export interface TokenUsageData {
   total_tokens: number;
+  /** Context occupancy reported by the agent, distinct from billed turn tokens. */
+  context_tokens?: number;
+  /** True when token counts include a local text-based estimate. */
+  estimated?: boolean;
   /** Per-turn token counters from the agent's end-of-turn usage report */
   breakdown?: TokenUsageBreakdown;
   /** Cumulative session cost as reported by the agent */

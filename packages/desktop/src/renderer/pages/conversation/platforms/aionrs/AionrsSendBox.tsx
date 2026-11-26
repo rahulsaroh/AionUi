@@ -783,6 +783,15 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
         onStop={effectiveHandleStop}
         onRetryStart={teamRuntime?.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
       />
+      <ContextUsageIndicator
+        key={conversation_id}
+        tokenUsage={tokenUsage}
+        cumulativeUsage={cumulativeTokenUsage}
+        turnsUsage={messageState.turnsTokenUsage}
+        context_limit={current_model?.context_limit ?? 0}
+        modelName={current_model?.use_model}
+        providerName={current_model?.name}
+      />
       <CrossSessionDisabledBanner />
       <SendBox
         data-testid='aionrs-sendbox'
@@ -934,13 +943,6 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
                 {t('team.interruptAndSend')}
               </Button>
             )}
-            {tokenUsage || cumulativeTokenUsage ? (
-              <ContextUsageIndicator
-                tokenUsage={tokenUsage}
-                cumulativeUsage={cumulativeTokenUsage}
-                context_limit={current_model?.context_limit ?? 0}
-              />
-            ) : undefined}
           </>
         }
       />

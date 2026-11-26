@@ -217,7 +217,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "Démarrer une nouvelle tâche ? Une nouvelle conversation sera créée pour chaque membre de l’équipe sans anciens jetons ni contexte en cache.",
+    "freshChatStarting": "Démarrage de nouvelles conversations pour tous les membres de l’équipe...",
+    "freshChatSuccess": "Nouvelle conversation démarrée pour tous les membres de l’équipe."
   },
   "edit": {
     "title": "Modifier l'Ã©quipe",

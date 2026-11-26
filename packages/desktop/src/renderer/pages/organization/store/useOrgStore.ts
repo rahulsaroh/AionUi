@@ -40,6 +40,7 @@ import { resolveOrgChatTarget } from '../utils/openOrgChat';
 import { validateOrgFolder } from '../utils/orgPathUtils';
 import type { OrgChatTarget } from '../utils/agentTurn';
 import i18next from 'i18next';
+import { createProjectBackendTeam, createTeamChatBackend } from './orgBackendTeam';
 
 const STORAGE_KEYS = {
   SCOPE: 'aionui:active-scope',
@@ -55,6 +56,7 @@ const STORAGE_KEYS = {
 };
 
 let orgMutationQueue: Promise<unknown> = Promise.resolve();
+const pendingTeamChats = new Map<string, Promise<void>>();
 
 function enqueueOrgMutation<T>(mutation: () => Promise<T>): Promise<T> {
   const next = orgMutationQueue.then(mutation, mutation);
@@ -442,7 +444,9 @@ function createInitialState(): OrgStoreState {
     rawConversations = createDefaultOrgConversations();
   }
   // Prune dead empty conversations on initialization
-  rawConversations = rawConversations.filter((c) => Array.isArray(c.messages) && c.messages.length > 0);
+  rawConversations = rawConversations.filter(
+    (c) => Array.isArray(c.messages) && (c.backendTeamId || c.messages.length > 0)
+  );
   const migration = migrateOrgStorageV2(rawHierarchy, rawProjects, rawConversations, storedVersion);
   if (useDefaults || migration.migrated) {
     try {
@@ -549,8 +553,7 @@ const listeners = new Set<(state: OrgStoreState) => void>();
  * Persist only the active scope's conversations while retaining conversations
  * from the other scope in the shared storage record.
  */
-function saveScopedConversations(conversations: OrgConversation[]): void {
-  const scope = globalState.activeScope;
+function saveScopedConversations(conversations: OrgConversation[], scope = globalState.activeScope): void {
   conversationsByScope[scope] = conversations;
   const scopedConversations = conversations
     .filter((conversation) => belongsToScope(conversation, scope))
@@ -1865,12 +1868,113 @@ export function useOrgStore() {
     const nextConversations = [
       conversation,
       ...globalState.conversations.filter(
-        (c) => c.id !== conversation.id && (c.messages.length > 0 || c.id === globalState.selectedConversationId)
+        (c) =>
+          c.id !== conversation.id &&
+          (c.backendTeamId || c.messages.length > 0 || c.id === globalState.selectedConversationId)
       ),
     ];
     conversationsByScope[activeScope] = nextConversations;
     globalState = { ...globalState, conversations: nextConversations };
     saveScopedConversations(nextConversations);
+    notify();
+  }, []);
+
+  const openTeamChat = useCallback((teamId: string, createNew = false): Promise<void> => {
+    const pending = pendingTeamChats.get(teamId);
+    if (pending) return pending;
+    const operation = enqueueOrgMutation(async () => {
+      if (globalState.activeScope !== 'organization') return;
+      const department = globalState.hierarchy.departments.find((dept) =>
+        dept.teams.some((team) => team.id === teamId)
+      );
+      const team = department?.teams.find((item) => item.id === teamId);
+      if (!team || !department) throw new Error('Team no longer exists.');
+      const getChats = () =>
+        globalState.activeScope === 'organization'
+          ? globalState.conversations
+          : conversationsByScope.organization || [];
+      const saveChat = (chat: OrgConversation) => {
+        const chats = [chat, ...getChats().filter((item) => item.id !== chat.id)];
+        conversationsByScope.organization = chats;
+        if (globalState.activeScope === 'organization') globalState = { ...globalState, conversations: chats };
+        saveScopedConversations(chats, 'organization');
+      };
+      const makeChat = (backendTeamId: string, title: string): OrgConversation => ({
+        id: `team-chat-${backendTeamId}`,
+        title,
+        backendTeamId,
+        teamId,
+        departmentId: department.id,
+        type: 'team_execution',
+        sourceNodeId: teamId,
+        targetNodeId: teamId,
+        timestamp: Date.now(),
+        messages: [],
+        mode: 'organization',
+      });
+      let chat = getChats()
+        .filter((item) => item.teamId === teamId && !item.projectId && item.backendTeamId)
+        .toSorted((a, b) => b.timestamp - a.timestamp)[0];
+      if (!chat && team.backendTeamId) {
+        // Keep the original runtime reachable before starting another chat.
+        chat = makeChat(team.backendTeamId, team.name);
+        saveChat(chat);
+        notify();
+      }
+      if (!chat || createNew) {
+        const backendTeamId = chat?.backendTeamId
+          ? await createTeamChatBackend(chat.backendTeamId)
+          : await createProjectBackendTeam({
+              name: team.name,
+              workspacePath:
+                team.workspacePath || department.workspacePath || globalState.hierarchy.rootCeo.workspacePath || '',
+              preferredBackend: team.teamLeadAgent.assistant_backend || team.teamLeadAgent.executionEngine,
+              preferredModel: team.teamLeadAgent.model,
+              masterRoot: globalState.hierarchy.rootCeo.workspacePath,
+            });
+        chat = makeChat(backendTeamId, i18next.t('team.organization.newChat', { defaultValue: 'New chat' }));
+        saveChat(chat);
+        if (!team.backendTeamId) {
+          globalState = {
+            ...globalState,
+            hierarchy: updateTeamInHierarchy(globalState.hierarchy, teamId, { backendTeamId }),
+          };
+          saveStored(STORAGE_KEYS.HIERARCHY, globalState.hierarchy);
+        }
+      }
+      if (globalState.activeScope === 'organization') {
+        globalState = {
+          ...globalState,
+          selectedDepartmentId: department.id,
+          selectedTeamId: teamId,
+          selectedProjectId: null,
+          selectedConversationId: chat.id,
+          orgViewMode: 'chat',
+        };
+        saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, chat.id);
+      }
+      notify();
+    });
+    pendingTeamChats.set(teamId, operation);
+    void operation.finally(() => pendingTeamChats.delete(teamId)).catch(() => {});
+    return operation;
+  }, []);
+
+  const recordTeamChatPrompt = useCallback((conversationId: string, input: string) => {
+    const chats =
+      globalState.activeScope === 'organization' ? globalState.conversations : conversationsByScope.organization || [];
+    const chat = chats.find((item) => item.id === conversationId);
+    if (!chat?.backendTeamId) return;
+    const updated = {
+      ...chat,
+      title: chat.summary ? chat.title : input.trim().slice(0, 60),
+      summary: input,
+      timestamp: Date.now(),
+    };
+    const next = [updated, ...chats.filter((item) => item.id !== conversationId)];
+    conversationsByScope.organization = next;
+    if (globalState.activeScope === 'organization') globalState = { ...globalState, conversations: next };
+    saveScopedConversations(next, 'organization');
     notify();
   }, []);
 
@@ -2504,6 +2608,8 @@ export function useOrgStore() {
     updateRootCeo,
     updateAgentModel,
     addOrgConversation,
+    openTeamChat,
+    recordTeamChatPrompt,
     addOrgProject,
     upsertOrgProject,
     deleteOrgProject,
@@ -2535,10 +2641,14 @@ export type OrganizationImportPayload = {
   addedMembers?: OrgAgentMember[];
 };
 
-/**
- * Returns all AionCore backend team IDs currently owned by Organization
- * (referenced either by an OrgTeamNode or an Organization OrgProject).
- */
+/** Resolve a chat's native runtime back to its owning Organization team. */
+export function getOrganizationTeamIdForBackend(backendTeamId: string): string | undefined {
+  const chats =
+    globalState.activeScope === 'organization' ? globalState.conversations : conversationsByScope.organization || [];
+  return chats.find((chat) => chat.backendTeamId === backendTeamId)?.teamId;
+}
+
+/** Returns native runtime IDs owned by Organization teams, projects, and chats. */
 export function getOrganizationBackendTeamIds(): Set<string> {
   const ids = new Set<string>();
   for (const dept of globalState.hierarchy.departments) {
@@ -2550,6 +2660,11 @@ export function getOrganizationBackendTeamIds(): Set<string> {
     globalState.activeScope === 'organization' ? globalState.projects : projectsByScope.organization || [];
   for (const proj of orgProjects) {
     if (proj.backendTeamId) ids.add(proj.backendTeamId);
+  }
+  const orgChats =
+    globalState.activeScope === 'organization' ? globalState.conversations : conversationsByScope.organization || [];
+  for (const chat of orgChats) {
+    if (chat.backendTeamId) ids.add(chat.backendTeamId);
   }
   return ids;
 }

@@ -217,7 +217,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "새 작업을 시작하시겠습니까? 이전 토큰이나 캐시된 컨텍스트 없이 모든 팀원을 위한 새 채팅이 생성됩니다.",
+    "freshChatStarting": "모든 팀원의 새 채팅을 시작하는 중...",
+    "freshChatSuccess": "모든 팀원의 새 채팅을 시작했습니다."
   },
   "edit": {
     "title": "íŒ€ íŽ¸ì§‘",

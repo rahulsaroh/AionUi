@@ -24,6 +24,7 @@ import { Button, Dropdown, Menu, Message, Spin, Typography } from '@arco-design/
 import { ArrowLeft, Close, Plus, Right } from '@icon-park/react';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getSkillDescription } from './skillDescription';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import useSWR, { mutate as swrMutate } from 'swr';
 import SettingsPageWrapper from '../components/SettingsPageWrapper';
@@ -220,7 +221,7 @@ const SkillDetailPage: React.FC = () => {
                     </span>
                   </div>
                   <p className='m-0 text-13px leading-relaxed text-t-secondary'>
-                    {skill.description ||
+                    {getSkillDescription(skill, t) ||
                       t('settings.skillsHub.detailNoDescription', { defaultValue: 'No description.' })}
                   </p>
                 </div>

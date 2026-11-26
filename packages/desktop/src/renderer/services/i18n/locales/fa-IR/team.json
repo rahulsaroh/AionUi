@@ -217,7 +217,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "شروع کار جدید؟ یک گفت‌وگوی تازه برای همه اعضای تیم بدون توکن‌های قدیمی یا زمینه کش‌شده ایجاد می‌شود.",
+    "freshChatStarting": "در حال شروع گفت‌وگوهای تازه برای همه اعضای تیم...",
+    "freshChatSuccess": "گفت‌وگوی تازه برای همه اعضای تیم شروع شد."
   },
   "edit": {
     "title": "ÙˆÛŒØ±Ø§ÛŒØ´ ØªÛŒÙ…",

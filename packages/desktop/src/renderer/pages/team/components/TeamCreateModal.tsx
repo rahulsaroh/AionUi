@@ -5,6 +5,7 @@ import { Plus } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import { memberHandbook } from '@/common/adapter/ipcBridge';
+import { useOrgStore } from '../../organization/store/useOrgStore';
 import type { TTeam } from '@/common/types/team/teamTypes';
 import type { TeamAssistantInput, ICreateTeamParams } from '@/common/adapter/teamMapper';
 import { useAuth } from '@renderer/hooks/context/AuthContext';
@@ -45,6 +46,7 @@ const TeamCreateModal: React.FC<Props> = ({ visible, onClose, onCreated, team, o
   const isMobile = layout?.isMobile ?? false;
   const { assistants: allAssistants } = useTeamAssistantOptions(i18n?.language ?? 'en-US');
   const { teams: allTeams } = useTeamList();
+  const { activeScope } = useOrgStore();
   const [name, setName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<TeamMemberDraft[]>([]);
   const [leaderSelectionId, setLeaderSelectionId] = useState<string | undefined>(undefined);
@@ -311,6 +313,7 @@ const TeamCreateModal: React.FC<Props> = ({ visible, onClose, onCreated, team, o
         workspace,
         workspace_mode: 'shared',
         agents,
+        mode: activeScope,
       };
       if (parentId) {
         createPayload.parentId = parentId;

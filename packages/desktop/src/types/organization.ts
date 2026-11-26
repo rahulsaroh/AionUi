@@ -217,6 +217,8 @@ export interface OrgConversationMessage {
 }
 
 export interface OrgConversation {
+  /** Native team runtime dedicated to this chat; messages remain in AionCore. */
+  backendTeamId?: string;
   id: string;
   title: string;
   /** Chat belongs to exactly one project. */

@@ -298,7 +298,10 @@
     "skillsSection": "沉淀技能",
     "directivesSection": "系统指令",
     "deleteSkill": "删除",
-    "extractedAt": "提取于 {{time}}"
+    "extractedAt": "提取于 {{time}}",
+    "freshChatConfirmContent": "确认开始新任务吗？将为所有团队成员创建全新对话，不使用任何旧令牌或缓存上下文。",
+    "freshChatStarting": "正在为所有团队成员开启新对话...",
+    "freshChatSuccess": "已为所有团队成员开启全新对话。"
   },
   "edit": {
     "title": "编辑团队",

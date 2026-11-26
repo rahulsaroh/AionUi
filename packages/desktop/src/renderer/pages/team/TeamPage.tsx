@@ -70,6 +70,8 @@ const MoveToOrgModal = React.lazy(() => import('@/renderer/pages/organization/mo
 
 type Props = {
   team: TTeam;
+  onNewChat?: () => void;
+  onChatPromptSent?: (input: string) => void;
 };
 
 const NON_ACP_BACKENDS = new Set(['aionrs', 'openclaw-gateway', 'nanobot', 'remote']);
@@ -81,6 +83,8 @@ function isAcpLikeBackend(backend: string | undefined): boolean {
 
 type TeamPageContentProps = {
   team: TTeam;
+  onNewChat?: () => void;
+  onChatPromptSent?: (input: string) => void;
   onRenameTeam: (new_name: string) => Promise<boolean>;
   warmupPhase: TeamWarmupPhase;
   warmupRuntimeStatus: Map<string, TeamWarmupMemberState>;
@@ -519,6 +523,7 @@ const AssistantChatSlot: React.FC<{
   assistant: TeamAssistant;
   team_id: string;
   isLeader: boolean;
+  organizationTeam: boolean;
   /** 成员身份色（列头名字 / 列身淡底）。 */
   color: string;
   isFullscreen?: boolean;
@@ -541,6 +546,7 @@ const AssistantChatSlot: React.FC<{
     assistant,
     team_id,
     isLeader,
+    organizationTeam,
     color,
     isFullscreen = false,
     onToggleFullscreen,
@@ -602,6 +608,7 @@ const AssistantChatSlot: React.FC<{
           {conversation ? (
             <TeamChatView
               conversation={conversation as TChatConversation}
+              organizationTeam={organizationTeam}
               team_id={team_id}
               slot_id={assistant.slot_id}
               assistant_name={assistant.assistant_name}
@@ -628,6 +635,8 @@ const AssistantChatSlot: React.FC<{
 /** Inner component that reads active tab from context and renders the chat layout */
 const TeamPageContent: React.FC<TeamPageContentProps> = ({
   team,
+  onNewChat,
+  onChatPromptSent,
   onRenameTeam,
   warmupPhase,
   warmupRuntimeStatus,
@@ -635,6 +644,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { mutate: globalMutate } = useSWRConfig();
   const { teams: allTeams, mutate: mutateTeams } = useTeamList();
   const { activeScope: orgActiveScope, hierarchy: orgHierarchy, projects: orgStoreProjects } = useOrgStore();
   const [isCreateSubTeamVisible, setIsCreateSubTeamVisible] = useState(false);
@@ -1095,14 +1105,27 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   </Button>
                 </Tooltip>
               )}
-              <TeamNewTaskButton
-                team={team}
-                teamRunView={teamRun.state}
-                onTaskReset={() => {
-                  setTaskEpoch((prev) => prev + 1);
-                  void mutateDispatchConversation();
-                }}
-              />
+              {onNewChat ? (
+                <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
+                  {t('team.organization.newChat')}
+                </Button>
+              ) : (
+                <TeamNewTaskButton
+                  team={team}
+                  isWorkplaceTeam={isWorkplaceTeam}
+                  teamRunView={teamRun.state}
+                  onTaskReset={(result) => {
+                    if (result?.recreatedTeam) {
+                      void globalMutate(`team/${result.recreatedTeam.id}`, result.recreatedTeam, { revalidate: false });
+                      void mutateTeams();
+                      navigate(`/team/${result.recreatedTeam.id}`, { replace: true });
+                      return;
+                    }
+                    setTaskEpoch((prev) => prev + 1);
+                    void mutateDispatchConversation();
+                  }}
+                />
+              )}
             </div>
           }
           headerLeading={
@@ -1180,6 +1203,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                             <AssistantChatSlot
                               assistant={assistant}
                               team_id={team.id}
+                              organizationTeam={!isWorkplaceTeam}
                               isLeader={isLeaderSlot}
                               color={colorOf(assistant.slot_id)}
                               isFullscreen
@@ -1196,7 +1220,10 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                               }
                               warmupDisabled={isWarmingUp}
                               showHeader={false}
-                              onPromptSent={watchdog.recordSentPrompt}
+                              onPromptSent={(payload) => {
+                                watchdog.recordSentPrompt(payload);
+                                onChatPromptSent?.(payload.input);
+                              }}
                             />
                           </div>
                         );
@@ -1280,6 +1307,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                           <AssistantChatSlot
                             assistant={assistant}
                             team_id={team.id}
+                            organizationTeam={!isWorkplaceTeam}
                             isLeader={isLeaderSlot}
                             color={colorOf(assistant.slot_id)}
                             onToggleFullscreen={() => {
@@ -1298,7 +1326,10 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                             }
                             warmupDisabled={isWarmingUp}
                             showHeader={assistants.length > 1}
-                            onPromptSent={watchdog.recordSentPrompt}
+                            onPromptSent={(payload) => {
+                              watchdog.recordSentPrompt(payload);
+                              onChatPromptSent?.(payload.input);
+                            }}
                           />
                         </div>
                       );
@@ -1378,7 +1409,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
     </TeamPermissionProvider>
   );
 };
-const TeamPage: React.FC<Props> = ({ team }) => {
+const TeamPage: React.FC<Props> = ({ team, onNewChat, onChatPromptSent }) => {
   const { t } = useTranslation();
   const { phase: warmupPhase, runtimeStatus: warmupRuntimeStatus, retry: retryWarmup } = useTeamWarmup(team.id);
   const { statusMap, membershipMutationBusy, addAssistant, renameAssistant, removeAssistant, mutateTeam } =
@@ -1446,6 +1477,8 @@ const TeamPage: React.FC<Props> = ({ team }) => {
     >
       <TeamPageContent
         team={team}
+        onNewChat={onNewChat}
+        onChatPromptSent={onChatPromptSent}
         onRenameTeam={handleRenameTeam}
         warmupPhase={warmupPhase}
         warmupRuntimeStatus={warmupRuntimeStatus}

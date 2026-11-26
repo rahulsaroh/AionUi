@@ -219,7 +219,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "Начать новую задачу? Для каждого участника команды будет создан новый чат без старых токенов и кэшированного контекста.",
+    "freshChatStarting": "Создание новых чатов для всех участников команды...",
+    "freshChatSuccess": "Создан новый чат для всех участников команды."
   },
   "edit": {
     "title": "Ð ÐµÐ´Ð°ÐºÑ‚Ð¸Ñ€Ð¾Ð²Ð°Ñ‚ÑŒ ÐºÐ¾Ð¼Ð°Ð½Ð´Ñƒ",

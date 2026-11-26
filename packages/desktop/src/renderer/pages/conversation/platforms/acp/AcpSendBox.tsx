@@ -807,6 +807,15 @@ Please check your local CLI tool authentication status`,
         onStop={effectiveHandleStop}
         onRetryStart={teamRuntime?.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
       />
+      <ContextUsageIndicator
+        key={conversation_id}
+        tokenUsage={tokenUsage}
+        cumulativeUsage={cumulativeTokenUsage}
+        turnsUsage={messageState.turnsTokenUsage}
+        context_limit={context_limit}
+        modelName={model_info?.current_model_label || model_info?.current_model_id}
+        providerName={agent_name || backend}
+      />
       <CrossSessionDisabledBanner />
       <SendBox
         onMobilePlusClick={isMobile ? () => setIsMobileSheetOpen(true) : undefined}
@@ -930,10 +939,6 @@ Please check your local CLI tool authentication status`,
         allowSendWhileLoading
         compactActions={false}
         sendButtonPrefix={
-          // Agents reporting a window size (UsageUpdate.size) get a progress
-          // ring; agents reporting only a token count get a hollow ring whose
-          // popover shows the raw count — never a percentage against a
-          // guessed denominator. No usage report at all → nothing.
           <>
             {teamRuntime?.onInterruptSend && content.trim() && (
               <Button
@@ -946,13 +951,6 @@ Please check your local CLI tool authentication status`,
                 {t('team.interruptAndSend')}
               </Button>
             )}
-            {tokenUsage || cumulativeTokenUsage ? (
-              <ContextUsageIndicator
-                tokenUsage={tokenUsage}
-                cumulativeUsage={cumulativeTokenUsage}
-                context_limit={context_limit}
-              />
-            ) : undefined}
           </>
         }
         onAddToDraft={handleAddToQueue}

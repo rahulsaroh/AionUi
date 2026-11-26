@@ -81,6 +81,7 @@ vi.mock('react-i18next', () => ({
           'Imported {{successCount}} skill(s), {{failureCount}} failed: {{failures}}',
         'settings.skillsHub.importErrors.SKILL_IMPORT_FILE_TOO_LARGE':
           'A file in this skill is over the size limit. Remove the large file and try again.',
+        'settings.skillsHub.builtinDescriptions.xRecruiter': 'Create recruitment posts for X.',
       };
       const template = translations[k] ?? (typeof options?.defaultValue === 'string' ? options.defaultValue : k);
       return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(options?.[key] ?? ''));
@@ -376,6 +377,25 @@ describe('SkillsHubSettings', () => {
     expect(screen.queryByText('job-generated')).not.toBeInTheDocument();
     // The custom skill is not in the Official tab.
     expect(screen.queryByTestId('my-skill-card-sample-single')).not.toBeInTheDocument();
+  });
+
+  it('shows an English description for a bundled skill with Chinese metadata', async () => {
+    searchParamsMock.state = { skillsTab: 'official' };
+    mocks.listAvailableSkills.mockResolvedValue([
+      {
+        name: 'x-recruiter',
+        description: '发布招聘帖子',
+        location: '/tmp/builtin-skills/x-recruiter/SKILL.md',
+        is_auto_inject: false,
+        is_custom: false,
+        source: 'builtin',
+      },
+    ]);
+
+    render(<SkillsHubSettings withWrapper={false} />);
+
+    expect(await screen.findByText('Create recruitment posts for X.')).toBeInTheDocument();
+    expect(screen.queryByText('发布招聘帖子')).not.toBeInTheDocument();
   });
 
   it('restores the originating tab and preserves it when opening another skill', async () => {

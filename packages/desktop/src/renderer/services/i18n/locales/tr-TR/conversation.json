@@ -550,6 +550,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "Kullanım ayrıntıları",
+    "currentModel": "Geçerli model",
+    "notReported": "Bildirilmedi",
+    "recordedTurns": "{{count}} kayıtlı tur",
+    "recentTurns": "Son turlar (en fazla 24)",
+    "contextUnavailable": "Bağlam kullanımı mevcut değil",
+    "estimatedNotice": "Tahmini token sayılarını içerir.",
     "contextUsed": "bağlam kullanıldı",
     "tokensUsed": "{{tokens}} jeton kullanıldı",
     "windowUnknown": "Bağlam penceresi boyutu bilinmiyor",

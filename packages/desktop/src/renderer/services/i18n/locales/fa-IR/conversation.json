@@ -565,6 +565,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "جزئیات مصرف",
+    "currentModel": "مدل فعلی",
+    "notReported": "گزارش نشده",
+    "recordedTurns": "{{count}} نوبت ثبت‌شده",
+    "recentTurns": "نوبت‌های اخیر (حداکثر ۲۴)",
+    "contextUnavailable": "میزان استفاده از زمینه در دسترس نیست",
+    "estimatedNotice": "شامل تعداد تخمینی توکن‌ها است.",
     "contextUsed": "زمینه استفاده‌شده",
     "tokensUsed": "{{tokens}} توکن استفاده شده",
     "windowUnknown": "اندازه پنجره زمینه نامشخص است",

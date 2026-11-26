@@ -217,7 +217,10 @@
     "skillsSection": "å­¦ç¿’ã—ãŸã‚¹ã‚­ãƒ«",
     "directivesSection": "ã‚·ã‚¹ãƒ†ãƒ æŒ‡ç¤º",
     "deleteSkill": "å‰Šé™¤",
-    "extractedAt": "{{time}} ã«æŠ½å‡º"
+    "extractedAt": "{{time}} ã«æŠ½å‡º",
+    "freshChatConfirmContent": "新しいタスクを開始しますか？すべてのチームメンバーに対して、古いトークンやキャッシュを使わない新しいチャットが作成されます。",
+    "freshChatStarting": "すべてのチームメンバーの新しいチャットを開始しています...",
+    "freshChatSuccess": "すべてのチームメンバーの新しいチャットを開始しました。"
   },
   "edit": {
     "title": "ãƒãƒ¼ãƒ ã‚’ç·¨é›†",

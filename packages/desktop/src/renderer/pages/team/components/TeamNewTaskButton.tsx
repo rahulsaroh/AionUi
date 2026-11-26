@@ -16,18 +16,21 @@ import {
   removeTeamDirective,
   removeTeamSkill,
   resetTeamForNewTask,
+  shouldRecreateTeamForFreshTask,
 } from '../utils/teamMemoryManager';
 
 type TeamNewTaskButtonProps = {
   team: TTeam;
   teamRunView?: TeamRunViewState;
-  onTaskReset?: () => void;
+  isWorkplaceTeam?: boolean;
+  onTaskReset?: (result?: { recreatedTeam?: TTeam }) => void;
   disabled?: boolean;
 };
 
 export const TeamNewTaskButton: React.FC<TeamNewTaskButtonProps> = ({
   team,
   teamRunView,
+  isWorkplaceTeam,
   onTaskReset,
   disabled = false,
 }) => {
@@ -35,6 +38,7 @@ export const TeamNewTaskButton: React.FC<TeamNewTaskButtonProps> = ({
   const [loading, setLoading] = useState(false);
   const [memoryModalVisible, setMemoryModalVisible] = useState(false);
   const [teamMemory, setTeamMemory] = useState<TeamMemory>(() => getTeamMemory(team.id));
+  const recreatesFreshChat = shouldRecreateTeamForFreshTask(team, isWorkplaceTeam);
 
   const refreshMemory = useCallback(() => {
     setTeamMemory(getTeamMemory(team.id));
@@ -44,7 +48,7 @@ export const TeamNewTaskButton: React.FC<TeamNewTaskButtonProps> = ({
     if (loading) return;
     setLoading(true);
     const hideLoadingMsg = Message.loading({
-      content: t('team.newTask.distilling'),
+      content: recreatesFreshChat ? t('team.newTask.freshChatStarting') : t('team.newTask.distilling'),
       duration: 0,
     });
 
@@ -52,19 +56,24 @@ export const TeamNewTaskButton: React.FC<TeamNewTaskButtonProps> = ({
       const result = await resetTeamForNewTask({
         team,
         activeRunId: teamRunView?.activeRun?.team_run_id,
+        isWorkplaceTeam,
       });
 
       refreshMemory();
       hideLoadingMsg();
 
-      Message.success(
-        t('team.newTask.success', {
-          skillsCount: result.skills.length,
-          directivesCount: result.systemDirectives.length,
-        })
-      );
+      if (result.recreatedTeam) {
+        Message.success(t('team.newTask.freshChatSuccess'));
+      } else {
+        Message.success(
+          t('team.newTask.success', {
+            skillsCount: result.skills.length,
+            directivesCount: result.systemDirectives.length,
+          })
+        );
+      }
 
-      onTaskReset?.();
+      onTaskReset?.({ recreatedTeam: result.recreatedTeam });
     } catch (error) {
       hideLoadingMsg();
       console.error('[TeamNewTaskButton] Failed to start new task:', error);
@@ -72,18 +81,27 @@ export const TeamNewTaskButton: React.FC<TeamNewTaskButtonProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [loading, onTaskReset, refreshMemory, t, team, teamRunView?.activeRun?.team_run_id]);
+  }, [
+    isWorkplaceTeam,
+    loading,
+    onTaskReset,
+    recreatesFreshChat,
+    refreshMemory,
+    t,
+    team,
+    teamRunView?.activeRun?.team_run_id,
+  ]);
 
   const confirmStartNewTask = useCallback(() => {
     Modal.confirm({
       title: t('team.newTask.confirmTitle'),
-      content: t('team.newTask.confirmContent'),
+      content: recreatesFreshChat ? t('team.newTask.freshChatConfirmContent') : t('team.newTask.confirmContent'),
       okText: t('team.newTask.confirmOk'),
       cancelText: t('common.cancel'),
       okButtonProps: { type: 'primary' },
       onOk: handleStartNewTask,
     });
-  }, [handleStartNewTask, t]);
+  }, [handleStartNewTask, recreatesFreshChat, t]);
 
   const confirmClearMemory = useCallback(() => {
     Modal.confirm({

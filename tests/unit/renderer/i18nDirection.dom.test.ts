@@ -8,6 +8,20 @@ import { describe, expect, it } from 'vitest';
 
 import { applyDocumentDirection, directionForLanguage, isRtlLanguage } from '@/renderer/services/i18n/direction';
 
+describe('AionUi display language', () => {
+  it('uses English team status copy despite an older saved locale', async () => {
+    localStorage.setItem('i18nextLng', 'zh-CN');
+    try {
+      const { default: i18n } = await import('@/renderer/services/i18n');
+
+      expect(document.documentElement.lang).toBe('en-US');
+      expect(i18n.t('team.work.processingWithQueued', { count: 2 })).toBe('Processing… 2 queued');
+    } finally {
+      localStorage.removeItem('i18nextLng');
+    }
+  });
+});
+
 describe('isRtlLanguage / directionForLanguage', () => {
   it('marks fa-IR as RTL', () => {
     expect(isRtlLanguage('fa-IR')).toBe(true);

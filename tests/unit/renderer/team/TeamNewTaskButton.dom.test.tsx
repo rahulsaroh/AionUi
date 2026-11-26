@@ -150,4 +150,75 @@ describe('TeamNewTaskButton', () => {
       expect(errorSpy).toHaveBeenCalledWith('common.unknownError');
     });
   });
+
+  it('shows fresh-chat confirmation and passes recreatedTeam to onTaskReset for workplace AionUi CLI teams', async () => {
+    let capturedOnOk: (() => Promise<void>) | undefined;
+    const confirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation((config: Parameters<typeof Modal.confirm>[0]) => {
+      capturedOnOk = config.onOk as () => Promise<void>;
+      return { close: vi.fn(), update: vi.fn() };
+    });
+
+    const aionCliWorkplaceTeam: TTeam = {
+      id: 'team-cli-1',
+      user_id: 'u1',
+      name: 'CLI Team',
+      workspace: '/tmp',
+      workspace_mode: 'shared',
+      leader_assistant_id: 'slot-1',
+      mode: 'workplace',
+      created_at: 1,
+      updated_at: 1,
+      assistants: [
+        {
+          slot_id: 'slot-1',
+          role: 'leader',
+          assistant_backend: 'aionrs',
+          assistant_id: 'bare:632f31d2',
+          assistant_name: 'Aion CLI',
+          conversation_id: 'conv-1',
+          status: 'idle',
+          context_reset: { supported: false, availability: 'leader_not_targetable' },
+        },
+      ],
+    };
+    const freshTeam: TTeam = {
+      ...aionCliWorkplaceTeam,
+      id: 'team-cli-fresh',
+      assistants: [{ ...aionCliWorkplaceTeam.assistants[0], slot_id: 'slot-2', conversation_id: 'conv-2' }],
+    };
+
+    const resetMock = vi.spyOn(teamMemoryManager, 'resetTeamForNewTask').mockResolvedValue({
+      skills: [],
+      systemDirectives: [],
+      recreatedTeam: freshTeam,
+    });
+    const hideLoadingMock = vi.fn();
+    vi.spyOn(Message, 'loading').mockReturnValue(hideLoadingMock);
+    const successSpy = vi.spyOn(Message, 'success').mockReturnValue(undefined as unknown as void);
+    const onTaskReset = vi.fn();
+
+    render(<TeamNewTaskButton team={aionCliWorkplaceTeam} isWorkplaceTeam={true} onTaskReset={onTaskReset} />);
+
+    fireEvent.click(screen.getByText('team.newTask.button'));
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'team.newTask.freshChatConfirmContent',
+      })
+    );
+
+    await act(async () => {
+      await capturedOnOk!();
+    });
+
+    await waitFor(() => {
+      expect(resetMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          team: aionCliWorkplaceTeam,
+          isWorkplaceTeam: true,
+        })
+      );
+      expect(successSpy).toHaveBeenCalledWith('team.newTask.freshChatSuccess');
+      expect(onTaskReset).toHaveBeenCalledWith({ recreatedTeam: freshTeam });
+    });
+  });
 });

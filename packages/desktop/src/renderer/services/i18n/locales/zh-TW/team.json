@@ -217,7 +217,10 @@
     "skillsSection": "æ²‰æ¾±æŠ€èƒ½",
     "directivesSection": "ç³»çµ±æŒ‡ä»¤",
     "deleteSkill": "åˆªé™¤",
-    "extractedAt": "æå–æ–¼ {{time}}"
+    "extractedAt": "æå–æ–¼ {{time}}",
+    "freshChatConfirmContent": "確定開始新任務嗎？將為所有團隊成員建立全新對話，不使用任何舊權杖或快取上下文。",
+    "freshChatStarting": "正在為所有團隊成員開啟新對話...",
+    "freshChatSuccess": "已為所有團隊成員開啟全新對話。"
   },
   "edit": {
     "title": "ç·¨è¼¯åœ˜éšŠ",

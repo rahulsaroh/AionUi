@@ -565,6 +565,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "使用量の詳細",
+    "currentModel": "現在のモデル",
+    "notReported": "未報告",
+    "recordedTurns": "記録済みのターン数: {{count}}",
+    "recentTurns": "最近のターン（最大24件）",
+    "contextUnavailable": "コンテキスト使用量は不明です",
+    "estimatedNotice": "推定トークン数を含みます。",
     "contextUsed": "コンテキスト使用量",
     "tokensUsed": "{{tokens}} トークン使用済み",
     "windowUnknown": "コンテキストウィンドウのサイズは不明",

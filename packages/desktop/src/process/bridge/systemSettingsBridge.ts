@@ -14,7 +14,7 @@
 
 import { ipcBridge } from '@/common';
 import { ProcessConfig } from '@process/utils/initStorage';
-import { changeLanguage } from '@process/services/i18n';
+import { DEFAULT_LANGUAGE } from '@/common/config/i18n';
 import type { PetSize } from '@process/pet/petTypes';
 import { createOrUpdateTray, destroyTray, setCloseToTrayEnabled } from '@process/utils/tray';
 import { readCloseToTraySetting, writeCloseToTraySetting } from '@process/utils/closeToTraySetting';
@@ -43,18 +43,10 @@ export function initSystemSettingsBridge(): void {
     }
   });
 
-  // 语言变更通知，同步主进程 i18n 并通知托盘重建
-  // Language change notification, sync main process i18n and notify tray rebuild
-  ipcBridge.systemSettings.changeLanguage.provider(async ({ language }) => {
-    // Broadcast to all renderers FIRST (desktop + WebUI) for real-time sync.
-    // This must happen before the potentially slow main-process i18n switch.
-    ipcBridge.systemSettings.languageChanged.emit({ language });
+  // Keep older clients on the application's English locale.
+  ipcBridge.systemSettings.changeLanguage.provider(async () => {
+    ipcBridge.systemSettings.languageChanged.emit({ language: DEFAULT_LANGUAGE });
     _languageChangeListener?.();
-
-    // Update main process i18n (non-blocking – don't let a hang here block the provider)
-    changeLanguage(language).catch((error) => {
-      console.error('[SystemSettings] Main process changeLanguage failed:', error);
-    });
   });
 
   // Desktop pet settings

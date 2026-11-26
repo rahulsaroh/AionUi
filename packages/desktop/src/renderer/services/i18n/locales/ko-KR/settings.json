@@ -1,6 +1,11 @@
 {
   "title": "설정",
   "skillsHub": {
+    "builtinDescriptions": {
+      "xRecruiter": "Create recruitment posts for X, including copy, image prompts, and publishing scripts for AI and design roles.",
+      "xiaohongshuRecruiter": "Create recruitment posts for AI roles on Xiaohongshu, with cover and detail images and publishing scripts.",
+      "weixinFileSend": "Send a local file or image back to the user through Weixin."
+    },
     "title": "스킬 허브",
     "description": "AI 스킬 팩을 중앙에서 관리합니다. 한 번 설치하면 모든 어시스턴트에서 사용할 수 있습니다.",
     "mySkillsTitle": "내 스킬",

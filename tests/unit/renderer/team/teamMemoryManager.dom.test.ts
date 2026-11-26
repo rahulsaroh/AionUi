@@ -17,6 +17,7 @@ import {
   getAgentMemory,
   getTeamMemory,
   injectRetainedSkillsIntoPrompt,
+  isAionCliLeader,
   isTaskMemoryInjected,
   markTaskMemoryInjected,
   parseDistillationOutput,
@@ -26,6 +27,7 @@ import {
   resetTeamForNewTask,
   saveAgentMemory,
   saveTeamMemory,
+  shouldRecreateTeamForFreshTask,
 } from '@/renderer/pages/team/utils/teamMemoryManager';
 
 const loadAllConversationMessagesPagedMock = vi.fn();
@@ -37,6 +39,16 @@ const askSideQuestionMock = vi.fn();
 const cancelRunMock = vi.fn();
 const resetAgentContextMock = vi.fn();
 const resetConversationMock = vi.fn();
+const getConversationMock = vi.fn();
+const createTeamMock = vi.fn();
+const removeTeamMock = vi.fn();
+const stopTeamMock = vi.fn();
+const setSessionModeMock = vi.fn();
+const listAssistantsMock = vi.fn();
+const removeCronJobMock = vi.fn();
+const memberHandbookCreateMock = vi.fn();
+const memberHandbookReadMock = vi.fn();
+const memberHandbookUpdateMock = vi.fn();
 const readAssistantRuleMock = vi.fn();
 const writeAssistantRuleMock = vi.fn();
 
@@ -45,10 +57,21 @@ vi.mock('@/common', () => ({
     conversation: {
       askSideQuestion: { invoke: (...args: unknown[]) => askSideQuestionMock(...args) },
       reset: { invoke: (...args: unknown[]) => resetConversationMock(...args) },
+      get: { invoke: (...args: unknown[]) => getConversationMock(...args) },
     },
     team: {
       cancelRun: { invoke: (...args: unknown[]) => cancelRunMock(...args) },
       resetAgentContext: { invoke: (...args: unknown[]) => resetAgentContextMock(...args) },
+      create: { invoke: (...args: unknown[]) => createTeamMock(...args) },
+      remove: { invoke: (...args: unknown[]) => removeTeamMock(...args) },
+      stop: { invoke: (...args: unknown[]) => stopTeamMock(...args) },
+      setSessionMode: { invoke: (...args: unknown[]) => setSessionModeMock(...args) },
+    },
+    assistants: {
+      list: { invoke: (...args: unknown[]) => listAssistantsMock(...args) },
+    },
+    cron: {
+      removeJob: { invoke: (...args: unknown[]) => removeCronJobMock(...args) },
     },
     fs: {
       readAssistantRule: { invoke: (...args: unknown[]) => readAssistantRuleMock(...args) },
@@ -56,6 +79,14 @@ vi.mock('@/common', () => ({
     },
   },
   uuid: () => 'mock-uuid-1',
+}));
+
+vi.mock('@/common/adapter/ipcBridge', () => ({
+  memberHandbook: {
+    create: (...args: unknown[]) => memberHandbookCreateMock(...args),
+    read: (...args: unknown[]) => memberHandbookReadMock(...args),
+    update: (...args: unknown[]) => memberHandbookUpdateMock(...args),
+  },
 }));
 
 describe('teamMemoryManager', () => {
@@ -68,6 +99,16 @@ describe('teamMemoryManager', () => {
     cancelRunMock.mockResolvedValue({ status: 'ok' });
     resetAgentContextMock.mockResolvedValue({ status: 'ok' });
     resetConversationMock.mockResolvedValue({ status: 'ok' });
+    getConversationMock.mockResolvedValue(null);
+    createTeamMock.mockResolvedValue({ id: 'new-team-1', name: 'Team', assistants: [] });
+    removeTeamMock.mockResolvedValue(undefined);
+    stopTeamMock.mockResolvedValue(undefined);
+    setSessionModeMock.mockResolvedValue(undefined);
+    listAssistantsMock.mockResolvedValue([]);
+    removeCronJobMock.mockResolvedValue(undefined);
+    memberHandbookCreateMock.mockResolvedValue({});
+    memberHandbookReadMock.mockResolvedValue(null);
+    memberHandbookUpdateMock.mockResolvedValue({ success: true });
     readAssistantRuleMock.mockResolvedValue('');
     writeAssistantRuleMock.mockResolvedValue({ status: 'ok' });
     loadAllConversationMessagesPagedMock.mockResolvedValue([]);
@@ -453,6 +494,172 @@ Summary of conventions:
       // Team reset and history refresh events emitted
       expect(resetSpy).toHaveBeenCalledWith(mockTeam.id);
       expect(historySpy).toHaveBeenCalled();
+    });
+  });
+
+  describe('Workplace AionUi CLI fresh chat recreation on New Task', () => {
+    const aionCliTeam: TTeam = {
+      id: 'team-aion-cli-1',
+      user_id: 'user-1',
+      name: 'Workplace Squad',
+      workspace: '/repo/app',
+      workspace_mode: 'shared',
+      leader_assistant_id: 'slot-lead-old',
+      mode: 'workplace',
+      session_mode: 'auto',
+      created_at: 1,
+      updated_at: 2,
+      assistants: [
+        {
+          slot_id: 'slot-lead-old',
+          conversation_id: 'conv-lead-old',
+          role: 'leader',
+          assistant_backend: 'aionrs',
+          assistant_id: 'bare:632f31d2',
+          assistant_name: 'Aion CLI',
+          status: 'idle',
+          model: 'gpt-4o',
+          context_reset: { supported: false, availability: 'leader_not_targetable' },
+        },
+        {
+          slot_id: 'slot-worker-old',
+          conversation_id: 'conv-worker-old',
+          role: 'teammate',
+          assistant_backend: 'claude',
+          assistant_id: 'claude-preset',
+          assistant_name: 'Claude Reviewer',
+          status: 'idle',
+          model: 'claude-sonnet-4-5',
+          knowledgeRepoIds: ['repo-1'],
+          whenToUseHint: 'Code review',
+          context_reset: { supported: true, availability: 'ready' },
+        },
+      ],
+    };
+
+    it('detects AionUi CLI leader and gates recreation to workplace mode', () => {
+      expect(isAionCliLeader(aionCliTeam)).toBe(true);
+      expect(shouldRecreateTeamForFreshTask(aionCliTeam, true)).toBe(true);
+      expect(shouldRecreateTeamForFreshTask(aionCliTeam, false)).toBe(false);
+      expect(shouldRecreateTeamForFreshTask({ ...aionCliTeam, mode: 'organization' })).toBe(false);
+      expect(
+        isAionCliLeader({
+          ...aionCliTeam,
+          assistants: [
+            {
+              ...aionCliTeam.assistants[0],
+              assistant_backend: 'claude',
+              assistant_id: 'claude-1',
+              assistant_name: 'Claude',
+            },
+          ],
+        })
+      ).toBe(false);
+    });
+
+    it('recreates team with fresh conversations for all members and skips old skill distillation', async () => {
+      const clearSpy = vi.fn();
+      emitter.on('conversation.messages.clear', clearSpy);
+
+      localStorage.setItem(`team-view-mode-${aionCliTeam.id}`, 'single');
+      localStorage.setItem(
+        `team-member-colors-${aionCliTeam.id}`,
+        JSON.stringify({ 'slot-lead-old': 0, 'slot-worker-old': 3 })
+      );
+      localStorage.setItem('team-pinned-ids', JSON.stringify([aionCliTeam.id]));
+      localStorage.setItem(
+        `team-memory-${aionCliTeam.id}`,
+        JSON.stringify({
+          teamId: aionCliTeam.id,
+          skills: [{ id: 's1', title: 'Old', description: 'Old', extractedAt: 1 }],
+          systemDirectives: ['Old dir'],
+        })
+      );
+
+      getConversationMock.mockImplementation(({ id }: { id: string }) => {
+        if (id === 'conv-lead-old') {
+          return Promise.resolve({ id, type: 'aionrs', model: { use_model: 'gpt-4.1' }, extra: {} });
+        }
+        return Promise.resolve({ id, type: 'acp', extra: { current_model_id: 'claude-opus-4' } });
+      });
+
+      const createdTeam: TTeam = {
+        ...aionCliTeam,
+        id: 'team-aion-cli-fresh',
+        leader_assistant_id: 'slot-lead-new',
+        assistants: [
+          {
+            ...aionCliTeam.assistants[0],
+            slot_id: 'slot-lead-new',
+            conversation_id: 'conv-lead-new',
+            model: 'gpt-4.1',
+          },
+          {
+            ...aionCliTeam.assistants[1],
+            slot_id: 'slot-worker-new',
+            conversation_id: 'conv-worker-new',
+            model: 'claude-opus-4',
+          },
+        ],
+      };
+      createTeamMock.mockResolvedValue(createdTeam);
+
+      const result = await resetTeamForNewTask({
+        team: aionCliTeam,
+        activeRunId: 'run-old',
+        isWorkplaceTeam: true,
+      });
+
+      expect(result.recreatedTeam?.id).toBe('team-aion-cli-fresh');
+      expect(result.skills).toEqual([]);
+      expect(result.systemDirectives).toEqual([]);
+      expect(askSideQuestionMock).not.toHaveBeenCalled();
+      expect(writeAssistantRuleMock).not.toHaveBeenCalled();
+      expect(resetAgentContextMock).not.toHaveBeenCalled();
+
+      expect(createTeamMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'user-1',
+          name: 'Workplace Squad',
+          workspace: '/repo/app',
+          mode: 'workplace',
+          agents: [
+            expect.objectContaining({ role: 'leader', assistant_id: 'bare:632f31d2', model: 'gpt-4.1' }),
+            expect.objectContaining({
+              role: 'teammate',
+              assistant_id: 'claude-preset',
+              model: 'claude-opus-4',
+              knowledgeRepoIds: ['repo-1'],
+              whenToUseHint: 'Code review',
+            }),
+          ],
+        })
+      );
+      expect(setSessionModeMock).toHaveBeenCalledWith({ team_id: 'team-aion-cli-fresh', session_mode: 'auto' });
+      expect(stopTeamMock).toHaveBeenCalledWith({ team_id: aionCliTeam.id });
+      expect(removeTeamMock).toHaveBeenCalledWith({ id: aionCliTeam.id });
+      expect(clearSpy).toHaveBeenCalledWith('conv-lead-old');
+      expect(clearSpy).toHaveBeenCalledWith('conv-worker-old');
+      expect(localStorage.getItem('team-view-mode-team-aion-cli-fresh')).toBe('single');
+      expect(JSON.parse(localStorage.getItem('team-member-colors-team-aion-cli-fresh') ?? '{}')).toEqual({
+        'slot-lead-new': 0,
+        'slot-worker-new': 3,
+      });
+      expect(JSON.parse(localStorage.getItem('team-pinned-ids') ?? '[]')).toEqual(['team-aion-cli-fresh']);
+      expect(localStorage.getItem(`team-memory-${aionCliTeam.id}`)).toBeNull();
+    });
+
+    it('keeps old team intact if creating the fresh team fails', async () => {
+      createTeamMock.mockResolvedValue({ __bridgeError: true, message: 'Backend create failed' });
+
+      await expect(
+        resetTeamForNewTask({
+          team: aionCliTeam,
+          isWorkplaceTeam: true,
+        })
+      ).rejects.toThrow('Backend create failed');
+
+      expect(removeTeamMock).not.toHaveBeenCalled();
     });
   });
 });

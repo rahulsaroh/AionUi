@@ -8,6 +8,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { OrgConversation, OrgHierarchy, OrgProject } from '@/types/organization';
 
+const teamBackends = vi.hoisted(() => ({ create: vi.fn(), clone: vi.fn() }));
+vi.mock('@/renderer/pages/organization/store/orgBackendTeam', () => ({
+  createProjectBackendTeam: teamBackends.create,
+  createTeamChatBackend: teamBackends.clone,
+}));
+
 vi.mock('@/common', () => ({
   ipcBridge: {
     org: {
@@ -152,11 +158,106 @@ const makeConversation = (): OrgConversation => ({
 describe('useOrgStore.openChat', () => {
   beforeEach(() => {
     vi.resetModules();
+    teamBackends.create.mockReset().mockResolvedValue('native-1');
+    teamBackends.clone.mockReset().mockResolvedValue('native-2');
     localStorage.clear();
     localStorage.setItem(STORAGE_KEYS.VERSION, '6');
     localStorage.setItem(STORAGE_KEYS.HIERARCHY, JSON.stringify(makeHierarchy()));
     localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify([makeProject()]));
     localStorage.setItem(STORAGE_KEYS.CONVERSATIONS, JSON.stringify([]));
+  });
+
+  it('keeps independent native team chats after reload without converting them to projects', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const { result, unmount } = await mountStore();
+    await act(async () => {
+      await result.current.openTeamChat('team-1');
+    });
+    await act(async () => {
+      await result.current.openTeamChat('team-1', true);
+    });
+    expect(readStoredConversations().map((chat) => chat.backendTeamId)).toEqual(['native-2', 'native-1']);
+    const { getOrganizationBackendTeamIds, getOrganizationTeamIdForBackend } =
+      await import('@/renderer/pages/organization/store/useOrgStore');
+    expect(getOrganizationBackendTeamIds()).toEqual(new Set(['native-1', 'native-2']));
+    expect(getOrganizationTeamIdForBackend('native-2')).toBe('team-1');
+    unmount();
+    vi.resetModules();
+    const reloaded = await mountStore();
+    expect(reloaded.result.current.conversations.map((chat) => chat.backendTeamId)).toEqual(['native-2', 'native-1']);
+    expect(reloaded.result.current.conversations.every((chat) => !chat.projectId)).toBe(true);
+  });
+
+  it('preserves the original backend history when New chat is first used on an existing team', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const hierarchy = makeHierarchy();
+    hierarchy.departments[0].teams[0].backendTeamId = 'original-runtime';
+    localStorage.setItem(STORAGE_KEYS.HIERARCHY, JSON.stringify(hierarchy));
+    const { result } = await mountStore();
+    await act(async () => {
+      await result.current.openTeamChat('team-1', true);
+    });
+    expect(readStoredConversations().map((chat) => chat.backendTeamId)).toEqual(['native-2', 'original-runtime']);
+    expect(teamBackends.clone).toHaveBeenCalledWith('original-runtime');
+    expect(teamBackends.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selected chat and history when backend creation fails', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const { result } = await mountStore();
+    await act(async () => {
+      await result.current.openTeamChat('team-1');
+    });
+    teamBackends.clone.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await expect(result.current.openTeamChat('team-1', true)).rejects.toThrow('offline');
+    });
+    expect(result.current.selectedConversationId).toBe('team-chat-native-1');
+    expect(readStoredConversations()).toHaveLength(1);
+  });
+
+  it('deduplicates rapid new-chat clicks and saves to Organization if the user switches modes', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    let finish!: (id: string) => void;
+    teamBackends.create.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const { result } = await mountStore();
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.openTeamChat('team-1', true);
+      second = result.current.openTeamChat('team-1', true);
+    });
+    await waitFor(() => expect(teamBackends.create).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.setActiveScope('workplace');
+    });
+    await act(async () => {
+      finish('native-1');
+      await Promise.all([first, second]);
+    });
+    expect(result.current.conversations.some((chat) => chat.backendTeamId === 'native-1')).toBe(false);
+    expect(readStoredConversations().find((chat) => chat.backendTeamId === 'native-1')?.mode).toBe('organization');
+  });
+
+  it('titles a native chat from its first successful prompt and retains it when other chats are added', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const { result } = await mountStore();
+    await act(async () => {
+      await result.current.openTeamChat('team-1');
+    });
+    act(() => {
+      result.current.recordTeamChatPrompt('team-chat-native-1', 'Build a dashboard');
+      result.current.recordTeamChatPrompt('team-chat-native-1', 'Use dark mode');
+      result.current.addOrgConversation(makeConversation());
+    });
+    expect(readStoredConversations().find((chat) => chat.backendTeamId === 'native-1')?.title).toBe(
+      'Build a dashboard'
+    );
   });
 
   it('creates and selects the department conversation, switches to chat mode, and persists via existing keys', async () => {

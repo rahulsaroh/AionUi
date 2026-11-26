@@ -16,6 +16,7 @@ export type CreateProjectBackendTeamParams = {
   workspacePath: string;
   description?: string;
   preferredAssistantId?: string;
+  preferredBackend?: string;
   preferredModel?: string | import('@/types/organization').OrgAgentModelConfig;
   masterRoot?: string | null;
   userId?: string;
@@ -34,7 +35,7 @@ function isNetworkRefused(err: unknown): boolean {
  * Select an enabled, team-selectable assistant to lead a new project team.
  * Prefers Claude or Gemini assistants, then lead/manager profiles, then any available assistant.
  */
-export async function pickLeadAssistant(preferredAssistantId?: string): Promise<Assistant> {
+export async function pickLeadAssistant(preferredAssistantId?: string, preferredBackend?: string): Promise<Assistant> {
   let assistants: Assistant[] = [];
   try {
     assistants = ((await ipcBridge.assistants.list.invoke()) as Assistant[]) || [];
@@ -56,6 +57,12 @@ export async function pickLeadAssistant(preferredAssistantId?: string): Promise<
 
   const teamEligible = assistants.filter((a) => a.enabled !== false && a.team_selectable !== false);
   const candidates = teamEligible.length > 0 ? teamEligible : assistants;
+
+  if (preferredBackend && preferredBackend !== 'settings') {
+    const match = candidates.find((assistant) => assistantRuntimeKey(assistant) === preferredBackend);
+    if (!match) throw new Error(`No enabled assistant available for ${preferredBackend}.`);
+    return match;
+  }
 
   const preferred =
     candidates.find((a) => a.id.toLowerCase().includes('aion') || a.name.toLowerCase().includes('aion')) ||
@@ -92,7 +99,7 @@ export async function createProjectBackendTeam(params: CreateProjectBackendTeamP
     }
   }
 
-  const lead = await pickLeadAssistant(params.preferredAssistantId);
+  const lead = await pickLeadAssistant(params.preferredAssistantId, params.preferredBackend);
   let model: string;
   if (params.preferredModel) {
     model = typeof params.preferredModel === 'string' ? params.preferredModel : params.preferredModel.modelId;
@@ -139,4 +146,29 @@ export async function createProjectBackendTeam(params: CreateProjectBackendTeamP
   }
 
   return result.id;
+}
+
+/** Start an independent chat with the current roster and folder, preserving the source history. */
+export async function createTeamChatBackend(sourceId: string): Promise<string> {
+  const source = await ipcBridge.team.get.invoke({ id: sourceId });
+  if (!source?.assistants.some((assistant) => assistant.role === 'leader')) {
+    throw new Error('The team has no available leader.');
+  }
+  const created = await ipcBridge.team.create.invoke({
+    name: source.name,
+    user_id: source.user_id,
+    workspace: source.workspace,
+    workspace_mode: source.workspace_mode,
+    mode: 'organization',
+    agents: source.assistants.map(({ role, assistant_id, assistant_name, model, knowledgeRepoIds, whenToUseHint }) => ({
+      role,
+      assistant_id,
+      assistant_name,
+      model,
+      knowledgeRepoIds,
+      whenToUseHint,
+    })),
+  });
+  if (!created?.id) throw new Error('Failed to create team chat.');
+  return created.id;
 }

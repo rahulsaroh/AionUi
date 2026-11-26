@@ -66,8 +66,8 @@ export function tokenUsageFromAcpUsage(data: {
   _meta?: Record<string, unknown>;
   [key: string]: unknown;
 }): TokenUsageData {
-  const usage: TokenUsageData = { total_tokens: data.used };
-  if (data.cost && typeof data.cost.amount === 'number' && data.cost.amount > 0) {
+  const usage: TokenUsageData = { total_tokens: data.used, context_tokens: data.used };
+  if (data.cost && Number.isFinite(data.cost.amount) && data.cost.amount >= 0) {
     usage.cost = { amount: data.cost.amount, currency: data.cost.currency || 'USD' };
   }
   const source = data._meta || data;

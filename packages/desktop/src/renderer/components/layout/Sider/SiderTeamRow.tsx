@@ -13,20 +13,22 @@ import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
 import type { OrgTeamNode, OrgNodeStatus } from '@/types/organization';
 import { ORG_THEME_PALETTE } from '@/renderer/pages/organization/utils/orgTheme';
 
-interface SiderTeamRowProps {
+type SiderTeamRowProps = {
   team: OrgTeamNode;
   status: OrgNodeStatus;
   isSelected: boolean;
+  loading?: boolean;
   onSelect: () => void;
   onEdit: (e?: React.MouseEvent | Event) => void;
   onNewChat?: (e?: React.MouseEvent | Event) => void;
   siderTooltipProps: SiderTooltipProps;
-}
+};
 
 export const SiderTeamRow: React.FC<SiderTeamRowProps> = ({
   team,
   status,
   isSelected,
+  loading = false,
   onSelect,
   onEdit,
   onNewChat,
@@ -39,7 +41,7 @@ export const SiderTeamRow: React.FC<SiderTeamRowProps> = ({
     <div
       onClick={(e) => {
         e.stopPropagation();
-        onSelect();
+        if (!loading) onSelect();
       }}
       className={classNames(
         'group flex items-center justify-between px-6px py-3px rounded cursor-pointer transition-colors text-11px select-none',
@@ -62,6 +64,7 @@ export const SiderTeamRow: React.FC<SiderTeamRowProps> = ({
             position='top'
           >
             <Button
+              loading={loading}
               type='text'
               size='mini'
               className='!size-18px !p-0 rounded flex items-center justify-center text-t-tertiary hover:text-primary hover:bg-fill-3 opacity-80 group-hover:opacity-100 transition-opacity border-none'

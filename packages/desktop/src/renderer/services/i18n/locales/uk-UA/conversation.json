@@ -573,6 +573,13 @@
     "addToQueueBusyHint": "Save to Draft box and send it later."
   },
   "contextUsage": {
+    "usageDetails": "Подробиці використання",
+    "currentModel": "Поточна модель",
+    "notReported": "Не повідомлено",
+    "recordedTurns": "Записано ходів: {{count}}",
+    "recentTurns": "Останні ходи (до 24)",
+    "contextUnavailable": "Використання контексту недоступне",
+    "estimatedNotice": "Містить приблизну кількість токенів.",
     "contextUsed": "контексту використано",
     "tokensUsed": "Використано токенів: {{tokens}}",
     "windowUnknown": "Розмір контекстного вікна невідомий",

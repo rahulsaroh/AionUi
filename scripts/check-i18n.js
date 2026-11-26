@@ -364,17 +364,12 @@ function checkIndexConfig() {
 
   const content = fs.readFileSync(indexFile, 'utf-8');
 
-  if (!content.includes('i18n-config.json')) {
+  if (!content.includes('i18n-config.json') && !content.includes('@/common/config/i18n')) {
     logError('i18n config should load shared constants from src/common/config/i18n-config.json');
   }
 
   if (!content.includes('export const supportedLanguages')) {
     logError('i18n config should export supportedLanguages');
-  }
-
-  // Ensure lazy loading support exists
-  if (!content.includes('loadLocaleModules') && !content.includes('import(')) {
-    logWarning('i18n config may not be using lazy loading');
   }
 
   logSuccess('i18n configuration check passed');

@@ -12,6 +12,7 @@ import {
   touchNodeActivity,
   setOrgNodeStatus,
   getOrgStoreSnapshot,
+  getOrganizationTeamIdForBackend,
   updateMemberBackendSlotId,
   addTeamMember,
   removeTeamMember,
@@ -240,7 +241,8 @@ export async function findOrgMemberBySlot(
     dept.teams.forEach((t) => allTeams.push(t));
   });
 
-  let team = allTeams.find((t) => t.backendTeamId === teamId);
+  const chatTeamId = getOrganizationTeamIdForBackend(teamId);
+  let team = allTeams.find((t) => t.backendTeamId === teamId || t.id === chatTeamId);
   if (!team && project) {
     team = allTeams.find((t) => project.teamIds?.includes(t.id) || t.linkedProjectId === project.id);
   }

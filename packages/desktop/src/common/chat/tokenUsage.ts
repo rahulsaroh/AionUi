@@ -72,6 +72,7 @@ export function sumTokenUsages(turnsUsage: Record<string, TokenUsageData>): Toke
   let totalCostAmount = 0;
   let costCurrency = 'USD';
   let hasBreakdown = false;
+  const reportedKeys = new Set<string>();
 
   for (const usage of Object.values(turnsUsage)) {
     if (!usage) continue;
@@ -87,6 +88,9 @@ export function sumTokenUsages(turnsUsage: Record<string, TokenUsageData>): Toke
     const b = usage.breakdown;
     if (b) {
       hasBreakdown = true;
+      for (const [key, value] of Object.entries(b)) {
+        if (typeof value === 'number') reportedKeys.add(key);
+      }
       if (typeof b.input_tokens === 'number') input_tokens += b.input_tokens;
       if (typeof b.output_tokens === 'number') output_tokens += b.output_tokens;
       if (typeof b.cached_read_tokens === 'number') cached_read_tokens += b.cached_read_tokens;
@@ -97,15 +101,16 @@ export function sumTokenUsages(turnsUsage: Record<string, TokenUsageData>): Toke
   }
 
   const breakdown: TokenUsageBreakdown = {};
-  if (input_tokens > 0) breakdown.input_tokens = input_tokens;
-  if (output_tokens > 0) breakdown.output_tokens = output_tokens;
-  if (cached_read_tokens > 0) breakdown.cached_read_tokens = cached_read_tokens;
-  if (cached_write_tokens > 0) breakdown.cached_write_tokens = cached_write_tokens;
-  if (cached_tokens > 0) breakdown.cached_tokens = cached_tokens;
-  if (thought_tokens > 0) breakdown.thought_tokens = thought_tokens;
+  if (reportedKeys.has('input_tokens')) breakdown.input_tokens = input_tokens;
+  if (reportedKeys.has('output_tokens')) breakdown.output_tokens = output_tokens;
+  if (reportedKeys.has('cached_read_tokens')) breakdown.cached_read_tokens = cached_read_tokens;
+  if (reportedKeys.has('cached_write_tokens')) breakdown.cached_write_tokens = cached_write_tokens;
+  if (reportedKeys.has('cached_tokens')) breakdown.cached_tokens = cached_tokens;
+  if (reportedKeys.has('thought_tokens')) breakdown.thought_tokens = thought_tokens;
 
   const result: TokenUsageData = {
     total_tokens,
+    ...(Object.values(turnsUsage).some((usage) => usage?.estimated) ? { estimated: true } : {}),
     ...(hasBreakdown ? { breakdown } : {}),
   };
 
@@ -126,6 +131,7 @@ export function accumulateTokenUsage(
   if (!previous) {
     return {
       total_tokens: turnUsage.total_tokens,
+      ...(turnUsage.estimated ? { estimated: true } : {}),
       ...(turnUsage.breakdown ? { breakdown: { ...turnUsage.breakdown } } : {}),
       ...(turnUsage.cost ? { cost: { ...turnUsage.cost } } : {}),
     };
@@ -154,6 +160,7 @@ export function accumulateTokenUsage(
 
   return {
     total_tokens,
+    ...(previous.estimated || turnUsage.estimated ? { estimated: true } : {}),
     ...(Object.keys(breakdown).length > 0 ? { breakdown } : {}),
     ...(totalCost > 0 ? { cost: { amount: totalCost, currency } } : {}),
   };
@@ -187,6 +194,7 @@ export function estimateTurnTokenUsage(assistantContent: string, promptText?: st
 
   return {
     total_tokens: totalTokens,
+    estimated: true,
     breakdown: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,

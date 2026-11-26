@@ -297,6 +297,8 @@ vi.mock('@/renderer/pages/conversation/platforms/aionrs/AionrsModelSelector', ()
   default: () => null,
 }));
 vi.mock('@icon-park/react', () => ({
+  Down: () => null,
+  Up: () => null,
   Brain: () => null,
   MagicHat: () => null,
   Shield: () => null,

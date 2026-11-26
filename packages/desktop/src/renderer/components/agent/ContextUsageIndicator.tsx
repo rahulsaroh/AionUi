@@ -4,293 +4,216 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Popover } from '@arco-design/web-react';
-import React, { useMemo } from 'react';
+import { Button } from '@arco-design/web-react';
+import { Down, Up } from '@icon-park/react';
+import React, { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
 import type { TokenUsageCost, TokenUsageData } from '@/common/config/storage';
-import { extractTokenMetrics } from '@/common/chat/tokenUsage';
+import { sumTokenUsages } from '@/common/chat/tokenUsage';
 import { formatCurrency, formatNumber } from '@/renderer/services/i18n/format';
 
-interface ContextUsageIndicatorProps {
+type ContextUsageIndicatorProps = {
   tokenUsage: TokenUsageData | null;
-  /**
-   * Agent-reported context window size. Without it (<= 0) the ring stays a
-   * hollow track and the popover shows the raw token count instead of a
-   * percentage — never a percentage against a guessed denominator.
-   */
   context_limit: number;
-  className?: string;
-  size?: number;
   cumulativeUsage?: TokenUsageData | null;
-}
+  turnsUsage?: Record<string, TokenUsageData>;
+  modelName?: string;
+  providerName?: string;
+  className?: string;
+};
 
+const validCount = (value: number | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Displays reported usage separately from the current context occupancy. */
 const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
   tokenUsage,
   context_limit,
-  className = '',
-  size = 20,
   cumulativeUsage,
+  turnsUsage,
+  modelName,
+  providerName,
+  className = '',
 }) => {
   const { t, i18n } = useTranslation();
   const locale = i18n?.language ?? 'en-US';
-
-  const hasWindow = context_limit > 0;
-  const effectiveUsage = tokenUsage ?? cumulativeUsage;
-
-  const { percentage, displayTotal, displayLimit, isWarning, isDanger } = useMemo(() => {
-    if (!effectiveUsage) {
-      return {
-        percentage: 0,
-        displayTotal: '0',
-        displayLimit: '0',
-        isWarning: false,
-        isDanger: false,
-      };
-    }
-
-    const total = effectiveUsage.total_tokens;
-    if (!hasWindow) {
-      return {
-        percentage: 0,
-        displayTotal: formatTokenCount(total, locale),
-        displayLimit: '0',
-        isWarning: false,
-        isDanger: false,
-      };
-    }
-
-    const pct = (total / context_limit) * 100;
-
-    return {
-      percentage: pct,
-      displayTotal: formatTokenCount(total, locale),
-      displayLimit: formatTokenCount(context_limit, locale, true),
-      isWarning: pct > 70,
-      isDanger: pct > 90,
-    };
-  }, [effectiveUsage, context_limit, hasWindow, locale]);
-
-  const windowMetrics = useMemo(() => {
-    return extractTokenMetrics(cumulativeUsage ?? tokenUsage);
-  }, [cumulativeUsage, tokenUsage]);
-
-  const chatWindowInlineSummary = useMemo(() => {
-    if (windowMetrics.total <= 0) return '';
-    const parts = [
-      `${t('conversation.contextUsage.total', 'Total')}: ${formatTokenCount(windowMetrics.total, locale)}`,
-      `${t('conversation.contextUsage.input', 'In')}: ${formatTokenCount(windowMetrics.input, locale)}`,
-      `${t('conversation.contextUsage.output', 'Out')}: ${formatTokenCount(windowMetrics.output, locale)}`,
-      `${t('conversation.contextUsage.cache', 'Cache')}: ${formatTokenCount(windowMetrics.cache, locale)}`,
-    ];
-    return parts.join(' · ');
-  }, [windowMetrics, locale, t]);
-
-  if (!tokenUsage && !cumulativeUsage) {
-    return null;
-  }
-
-  // 计算圆环参数
-  const strokeWidth = 2;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (percentage / 100) * circumference;
-
-  // 根据状态获取颜色
-  const getStrokeColor = () => {
-    if (isDanger) return 'rgb(var(--danger-6))';
-    if (isWarning) return 'rgb(var(--warning-6))';
-    return 'rgb(var(--primary-6))';
-  };
-
-  // 背景圆环颜色 - 适配深浅主题
-  const getTrackColor = () => {
-    return 'var(--color-fill-3)';
-  };
-
-  const currentUsageForBreakdown = tokenUsage ?? cumulativeUsage;
-  const breakdown = currentUsageForBreakdown?.breakdown;
-  const breakdownParts: string[] = [];
-  if (breakdown) {
-    if (typeof breakdown.input_tokens === 'number') {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.input', 'Input')} ${formatTokenCount(breakdown.input_tokens, locale)}`
-      );
-    }
-    if (typeof breakdown.output_tokens === 'number') {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.output', 'Output')} ${formatTokenCount(breakdown.output_tokens, locale)}`
-      );
-    }
-    if (breakdown.cached_read_tokens) {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.cachedRead', 'Cache read')} ${formatTokenCount(breakdown.cached_read_tokens, locale)}`
-      );
-    }
-    if (breakdown.cached_write_tokens) {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.cachedWrite', 'Cache write')} ${formatTokenCount(breakdown.cached_write_tokens, locale)}`
-      );
-    }
-    if (breakdown.cached_tokens && !breakdown.cached_read_tokens) {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.cache', 'Cache')} ${formatTokenCount(breakdown.cached_tokens, locale)}`
-      );
-    }
-    if (breakdown.thought_tokens) {
-      breakdownParts.push(
-        `${t('conversation.contextUsage.thought', 'Thinking')} ${formatTokenCount(breakdown.thought_tokens, locale)}`
-      );
-    }
-  }
-
-  const details = (
-    <>
-      {currentUsageForBreakdown?.cost && (
-        <div className='text-12px text-t-secondary mt-4px'>
-          {t('conversation.contextUsage.sessionCost', 'Session cost')} ≈{' '}
-          {formatCostAmount(currentUsageForBreakdown.cost, locale)}
-        </div>
-      )}
-      {breakdownParts.length > 0 && (
-        <div className='text-12px text-t-secondary mt-4px'>{breakdownParts.join(' · ')}</div>
-      )}
-    </>
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
+  // ACP's `used` is context occupancy. Only its explicit input/output counters
+  // describe a turn; summing occupancy snapshots would inflate chat usage.
+  const history = useMemo(
+    () =>
+      Object.entries(turnsUsage ?? {}).flatMap(([id, turn]): Array<[string, TokenUsageData]> => {
+        if (!validCount(turn.total_tokens)) return [];
+        if (turn.context_tokens === undefined) return [[id, turn]];
+        const input = turn.breakdown?.input_tokens;
+        const output = turn.breakdown?.output_tokens;
+        return validCount(input) && validCount(output) ? [[id, { ...turn, total_tokens: input + output }]] : [];
+      }),
+    [turnsUsage]
   );
-
-  // Percentages are only honest against an agent-reported window size —
-  // never substitute a hardcoded per-model default here. Without a window
-  // the popover reports the raw count and says the window is unknown.
-  const popoverContent = (
-    <div className='p-8px min-w-180px text-12px'>
-      {cumulativeUsage && (
-        <div className='mb-8px pb-8px border-b border-b-border'>
-          <div className='font-semibold text-13px text-t-primary mb-4px'>
-            {t('conversation.contextUsage.sessionTotal', 'Chat window total')}
-          </div>
-          <div className='flex flex-col gap-3px text-t-secondary'>
-            <div className='flex justify-between font-medium text-t-primary'>
-              <span>{t('conversation.contextUsage.total', 'Total')}</span>
-              <span>{formatNumber(windowMetrics.total, locale)}</span>
-            </div>
-            <div className='flex justify-between'>
-              <span>{t('conversation.contextUsage.input', 'Input')}</span>
-              <span>{formatNumber(windowMetrics.input, locale)}</span>
-            </div>
-            <div className='flex justify-between'>
-              <span>{t('conversation.contextUsage.output', 'Output')}</span>
-              <span>{formatNumber(windowMetrics.output, locale)}</span>
-            </div>
-            {windowMetrics.cacheRead > 0 && (
-              <div className='flex justify-between'>
-                <span>{t('conversation.contextUsage.cachedRead', 'Cache read')}</span>
-                <span>{formatNumber(windowMetrics.cacheRead, locale)}</span>
-              </div>
-            )}
-            {windowMetrics.cacheWrite > 0 && (
-              <div className='flex justify-between'>
-                <span>{t('conversation.contextUsage.cachedWrite', 'Cache write')}</span>
-                <span>{formatNumber(windowMetrics.cacheWrite, locale)}</span>
-              </div>
-            )}
-            {windowMetrics.cache > 0 && windowMetrics.cacheRead === 0 && windowMetrics.cacheWrite === 0 && (
-              <div className='flex justify-between'>
-                <span>{t('conversation.contextUsage.cache', 'Cache')}</span>
-                <span>{formatNumber(windowMetrics.cache, locale)}</span>
-              </div>
-            )}
-            {windowMetrics.thought > 0 && (
-              <div className='flex justify-between'>
-                <span>{t('conversation.contextUsage.thought', 'Thinking')}</span>
-                <span>{formatNumber(windowMetrics.thought, locale)}</span>
-              </div>
-            )}
-            {windowMetrics.cost && (
-              <div className='flex justify-between pt-3px border-t border-t-border mt-2px'>
-                <span>{t('conversation.contextUsage.sessionCost', 'Session cost')}</span>
-                <span>≈ {formatCostAmount(windowMetrics.cost, locale)}</span>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-      {hasWindow ? (
-        <div>
-          {cumulativeUsage && (
-            <div className='font-semibold text-13px text-t-primary mb-4px'>
-              {t('conversation.contextUsage.contextWindow', 'Context window')}
-            </div>
-          )}
-          <div className='text-14px font-medium text-t-primary'>
-            {formatPercentage(percentage, locale)} · {displayTotal} / {displayLimit}{' '}
-            {t('conversation.contextUsage.contextUsed', 'context used')}
-          </div>
-          {details}
-        </div>
-      ) : (
-        <div>
-          {cumulativeUsage && (
-            <div className='font-semibold text-13px text-t-primary mb-4px'>
-              {t('conversation.contextUsage.contextWindow', 'Context window')}
-            </div>
-          )}
-          <div className='text-14px font-medium text-t-primary'>
-            {t('conversation.contextUsage.tokensUsed', '{{tokens}} tokens used', { tokens: displayTotal })}
-          </div>
-          <div className='text-12px text-t-secondary mt-4px'>
-            {t('conversation.contextUsage.windowUnknown', 'Context window size unknown')}
-          </div>
-          {details}
-        </div>
-      )}
-    </div>
+  const recordedUsage = useMemo(() => (history.length ? sumTokenUsages(Object.fromEntries(history)) : null), [history]);
+  const recentHistory = history.slice(-24);
+  const maxTokens = Math.max(1, ...recentHistory.map(([, usage]) => usage.total_tokens));
+  const contextOnly = Boolean(
+    tokenUsage?.context_tokens !== undefined && history.length === 0 && Object.keys(turnsUsage ?? {}).length > 0
   );
+  const usage = recordedUsage ?? (contextOnly ? tokenUsage : (cumulativeUsage ?? tokenUsage));
+  if (!usage) return null;
+
+  const breakdown = usage.breakdown;
+  // Session cost is a running provider snapshot, not the sum of those snapshots.
+  const cost = tokenUsage?.cost;
+  const contextTokens = tokenUsage?.context_tokens;
+  const hasContext = validCount(contextTokens) && Number.isFinite(context_limit) && context_limit > 0;
+  const percentage = hasContext ? (contextTokens / context_limit) * 100 : 0;
+  const estimated = usage.estimated || history.some(([, turn]) => turn.estimated);
+  const rows = [
+    [t('conversation.contextUsage.input'), breakdown?.input_tokens],
+    [t('conversation.contextUsage.output'), breakdown?.output_tokens],
+    [t('conversation.contextUsage.cachedRead'), breakdown?.cached_read_tokens],
+    [t('conversation.contextUsage.cachedWrite'), breakdown?.cached_write_tokens],
+    [t('conversation.contextUsage.cache'), breakdown?.cached_tokens],
+    [t('conversation.contextUsage.thought'), breakdown?.thought_tokens],
+  ] as const;
+  const summary = rows.filter(([, value]) => validCount(value)).slice(0, 3);
 
   return (
-    <Popover content={popoverContent} position='top' trigger='hover' className='context-usage-popover'>
-      <div className={`flex items-center gap-6px ${className}`}>
-        {windowMetrics.total > 0 && (
-          <div
-            data-testid='chat-window-token-usage'
-            className='hidden sm:inline-flex items-center text-11px text-t-secondary select-none px-6px py-2px rounded-4px bg-fill-1 hover:bg-fill-2 transition-colors cursor-pointer'
-          >
-            <span>{chatWindowInlineSummary}</span>
-          </div>
-        )}
-        <div
-          data-testid='context-usage-indicator'
-          className='context-usage-indicator cursor-pointer flex items-center justify-center'
-          style={{ width: 32, height: 32 }}
-        >
-          <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
-            {/* 背景圆环 */}
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill='none'
-              stroke={getTrackColor()}
-              strokeWidth={strokeWidth}
-            />
-            {/* 进度圆环 — only when the denominator is known; otherwise the hollow track alone signals "count available, window unknown" */}
-            {hasWindow && (
-              <circle
-                cx={size / 2}
-                cy={size / 2}
-                r={radius}
-                fill='none'
-                stroke={getStrokeColor()}
-                strokeWidth={strokeWidth}
-                strokeLinecap='round'
-                strokeDasharray={circumference}
-                strokeDashoffset={strokeDashoffset}
-                style={{ transition: 'stroke-dashoffset 0.3s ease, stroke 0.3s ease' }}
-              />
+    <section
+      data-testid='context-usage-indicator'
+      className={`mb-8px rounded-12px border border-solid border-b-base bg-fill-0 overflow-hidden text-12px ${className}`}
+    >
+      <div className='flex items-center justify-between gap-8px px-12px py-6px'>
+        <div className='min-w-0 flex-1'>
+          <div className='flex items-center gap-8px min-w-0'>
+            <span className='font-medium text-t-primary shrink-0'>
+              {contextOnly ? t('conversation.contextUsage.contextWindow') : t('conversation.contextUsage.chatTotal')}
+            </span>
+            <span data-testid='chat-window-token-usage' className='text-t-primary font-semibold shrink-0'>
+              {estimated ? '≈ ' : ''}
+              {formatTokenCount(usage.total_tokens, locale)}
+            </span>
+            {modelName && (
+              <span className='truncate text-t-secondary' title={modelName}>
+                {modelName}
+              </span>
             )}
-          </svg>
+          </div>
+          <div className='flex flex-wrap gap-x-12px gap-y-2px text-t-secondary mt-3px'>
+            {summary.map(([label, value]) => (
+              <span key={label}>
+                {label} {formatTokenCount(value!, locale)}
+              </span>
+            ))}
+            {hasContext && (
+              <span>
+                {t('conversation.contextUsage.contextWindow')} {formatPercentage(percentage, locale)}
+              </span>
+            )}
+          </div>
+        </div>
+        <Button
+          type='text'
+          size='small'
+          aria-label={t('conversation.contextUsage.usageDetails')}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          icon={expanded ? <Up aria-hidden /> : <Down aria-hidden />}
+          onClick={() => setExpanded((value) => !value)}
+        />
+      </div>
+      <div id={detailsId} hidden={!expanded} className='px-12px pb-12px max-h-320px overflow-y-auto'>
+        <div className='border-t border-t-solid border-b-base pt-8px flex flex-col gap-8px'>
+          <div className='flex flex-wrap items-start justify-between gap-8px'>
+            <div className='min-w-0 break-all'>
+              {providerName && <div className='text-t-secondary'>{providerName}</div>}
+              <div className='font-medium text-t-primary'>
+                {t('conversation.contextUsage.currentModel')}: {modelName || t('conversation.contextUsage.notReported')}
+              </div>
+            </div>
+            <div className='text-t-secondary'>
+              {t('conversation.contextUsage.recordedTurns', { count: history.length })}
+              {cost && validCount(cost.amount) && <span> · {formatCostAmount(cost, locale)}</span>}
+            </div>
+          </div>
+          {recentHistory.length > 0 && (
+            <div>
+              <div className='text-t-secondary mb-4px'>{t('conversation.contextUsage.recentTurns')}</div>
+              <div
+                role='img'
+                aria-label={t('conversation.contextUsage.recentTurns')}
+                className='flex items-end gap-3px h-32px'
+              >
+                {recentHistory.map(([id, turn], index) => (
+                  <div
+                    key={id}
+                    title={`${history.length - recentHistory.length + index + 1}: ${turn.estimated ? '≈ ' : ''}${formatNumber(turn.total_tokens, locale)}`}
+                    className='flex-1 max-w-20px rounded-t-3px'
+                    style={{
+                      height: `${Math.max(6, (turn.total_tokens / maxTokens) * 100)}%`,
+                      backgroundColor: turn.estimated ? 'var(--color-fill-4)' : 'rgb(var(--primary-6))',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          <dl className='grid grid-cols-2 gap-x-16px gap-y-4px m-0 text-t-secondary'>
+            {rows.map(([label, value]) => (
+              <React.Fragment key={label}>
+                <dt>{label}</dt>
+                <dd className='m-0 text-end text-t-primary'>
+                  {validCount(value) ? formatNumber(value, locale) : t('conversation.contextUsage.notReported')}
+                </dd>
+              </React.Fragment>
+            ))}
+            <dt>{t('conversation.contextUsage.sessionCost')}</dt>
+            <dd className='m-0 text-end text-t-primary'>
+              {cost && validCount(cost.amount)
+                ? formatCostAmount(cost, locale)
+                : t('conversation.contextUsage.notReported')}
+            </dd>
+          </dl>
+          <div className='text-t-secondary'>
+            {hasContext ? (
+              <>
+                <div className='flex justify-between gap-8px mb-4px'>
+                  <span>{t('conversation.contextUsage.contextWindow')}</span>
+                  <span>
+                    {formatTokenCount(contextTokens, locale)} / {formatTokenCount(context_limit, locale)} ·{' '}
+                    {formatPercentage(percentage, locale)}
+                  </span>
+                </div>
+                <div
+                  role='progressbar'
+                  aria-label={t('conversation.contextUsage.contextWindow')}
+                  aria-valuenow={Math.min(100, percentage)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className='h-4px rounded-full bg-fill-2 overflow-hidden'
+                >
+                  <div
+                    className='h-full rounded-full'
+                    style={{
+                      width: `${Math.min(100, percentage)}%`,
+                      backgroundColor:
+                        percentage > 90
+                          ? 'rgb(var(--danger-6))'
+                          : percentage > 70
+                            ? 'rgb(var(--warning-6))'
+                            : 'rgb(var(--primary-6))',
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              t('conversation.contextUsage.contextUnavailable')
+            )}
+          </div>
+          {estimated && <div className='text-t-secondary'>{t('conversation.contextUsage.estimatedNotice')}</div>}
         </div>
       </div>
-    </Popover>
+    </section>
   );
 };
 

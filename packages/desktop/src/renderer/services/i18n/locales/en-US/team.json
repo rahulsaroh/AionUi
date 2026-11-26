@@ -223,11 +223,11 @@
   "agentNotConfigured": "Assistant not configured yet.",
   "stopAgentFailed": "Failed to stop this assistant. Please try again.",
   "work": {
-    "processingWithQueued": "Processingâ€¦ {{count}} queued",
+    "processingWithQueued": "Processing… {{count}} queued",
     "queued": "{{count}} queued",
-    "runtimeStarting": "Waiting for this assistant to startâ€¦",
+    "runtimeStarting": "Waiting for this assistant to start…",
     "runtimeFailed": "This assistant failed to start.",
-    "removing": "Removing this assistantâ€¦",
+    "removing": "Removing this assistant…",
     "sessionStopped": "The team session has stopped.",
     "retryStart": "Retry start"
   },
@@ -263,7 +263,7 @@
     "teammate": "Teammate",
     "selectAtLeastOneMember": "Select at least one assistant as the Team Leader.",
     "selectOneLeader": "Select one Team Leader",
-    "subtitle": "Let multiple AI assistants team up and collaborate. We suggest one team focuses on a single goal â€” create separate teams for different tasks.",
+    "subtitle": "Let multiple AI assistants team up and collaborate. We suggest one team focuses on a single goal — create separate teams for different tasks.",
     "nameLabel": "Team name",
     "workspaceLabel": "Workspace",
     "allAssistantsWithCount": "All assistants ({{count}})",
@@ -286,7 +286,7 @@
       "expert_review": "Have multiple experts analyze the same problem",
       "add_member": "Help me add a member good at ___ to the team"
     },
-    "leaderGreeting": "Hi, I'm the Leader. I understand your goal and coordinate the team â€” describe what you want and I'll arrange it.",
+    "leaderGreeting": "Hi, I'm the Leader. I understand your goal and coordinate the team — describe what you want and I'll arrange it.",
     "memberGreeting": "Hi, I'm a team member. I take direction from the Leader and you."
   },
   "addMember": {
@@ -307,7 +307,7 @@
     "board": "Board"
   },
   "warmup": {
-    "title": "Waking up the teamâ€¦",
+    "title": "Waking up the team…",
     "subtitle": "Getting members ready",
     "memberFailedTitle": "Member {{name}} failed to start",
     "leaderFailedTitle": "Lead {{name}} failed to start",
@@ -407,7 +407,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "Start a new task? A fresh chat will be created for every team member with no old tokens or cached context.",
+    "freshChatStarting": "Starting fresh chats for all team members...",
+    "freshChatSuccess": "Started a fresh chat for all team members."
   },
   "edit": {
     "title": "Edit Team",

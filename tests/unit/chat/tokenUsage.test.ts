@@ -5,7 +5,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { accumulateTokenUsage, extractTokenMetrics, sumTokenUsages } from '@/common/chat/tokenUsage';
+import {
+  accumulateTokenUsage,
+  estimateTurnTokenUsage,
+  extractTokenMetrics,
+  sumTokenUsages,
+} from '@/common/chat/tokenUsage';
 import type { TokenUsageData } from '@/common/config/storage';
 
 describe('tokenUsage utilities', () => {
@@ -71,6 +76,20 @@ describe('tokenUsage utilities', () => {
   });
 
   describe('sumTokenUsages', () => {
+    it('preserves reported zero counters without inventing missing ones', () => {
+      const result = sumTokenUsages({
+        turn: { total_tokens: 10, breakdown: { input_tokens: 10, cached_write_tokens: 0 } },
+      });
+      expect(result.breakdown?.cached_write_tokens).toBe(0);
+      expect(result.breakdown?.output_tokens).toBeUndefined();
+    });
+    it('retains estimate provenance when mixing reported and estimated turns', () => {
+      const estimated = estimateTurnTokenUsage('A local estimate');
+      const result = sumTokenUsages({ first: estimated, second: { total_tokens: 100 } });
+      expect(result.estimated).toBe(true);
+      expect(result.context_tokens).toBeUndefined();
+      expect(sumTokenUsages({ reported: { total_tokens: 100 } }).estimated).toBeUndefined();
+    });
     it('sums multiple turn usages correctly', () => {
       const turns: Record<string, TokenUsageData> = {
         'msg-1': {

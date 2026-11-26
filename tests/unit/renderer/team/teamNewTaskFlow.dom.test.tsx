@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TMessage } from '@/common/chat/chatLib';
 import type { TTeam } from '@/common/types/team/teamTypes';
@@ -93,9 +93,7 @@ vi.mock('@/renderer/pages/team/hooks/TeamTabsContext', () => ({
 
 import TeamChatView from '@/renderer/pages/team/components/TeamChatView';
 import {
-  clearTeamMemory,
   getTeamMemory,
-  injectRetainedSkillsIntoPrompt,
   isTaskMemoryInjected,
   resetTeamForNewTask,
 } from '@/renderer/pages/team/utils/teamMemoryManager';
@@ -204,100 +202,141 @@ ${'// Massive code dump and stack traces...\n'.repeat(50)}`,
     localStorage.clear();
   });
 
-  it('distills skills, clears message arrays, and verifies only the concise memory block is passed to subsequent prompts', async () => {
-    // 1. Initial State: Memory is empty
-    expect(getTeamMemory(teamId).skills).toHaveLength(0);
-    expect(isTaskMemoryInjected(teamId)).toBe(false);
-
-    // Track message clear events
-    const clearedConversations: string[] = [];
-    emitter.on('conversation.messages.clear', (convId: string) => {
-      clearedConversations.push(convId);
-    });
-
-    // 2. Perform "New Task" reset
-    const result = await resetTeamForNewTask({
-      team: mockTeam,
-      activeRunId: 'run-old-task',
-    });
-
-    // Verify skills were distilled from the multi-turn session
-    expect(result.skills).toHaveLength(1);
-    expect(result.skills[0].title).toBe('JWT Token Security');
-    expect(result.systemDirectives).toEqual(['Always validate JWT signature with RS256 on protected API routes']);
-
-    // Verify conversations were cleared across both agents
-    expect(resetConversationMock).toHaveBeenCalledWith({ id: leaderConvId });
-    expect(resetConversationMock).toHaveBeenCalledWith({ id: workerConvId });
-    expect(clearedConversations).toContain(leaderConvId);
-    expect(clearedConversations).toContain(workerConvId);
-
-    // Verify runtime contexts were reset
-    expect(resetAgentContextMock).toHaveBeenCalledWith({ team_id: teamId, slot_id: 'leader-slot' });
-    expect(resetAgentContextMock).toHaveBeenCalledWith({ team_id: teamId, slot_id: 'worker-slot' });
-
-    // Verify memory is stored
-    const memory = getTeamMemory(teamId);
-    expect(memory.skills).toHaveLength(1);
-    expect(memory.systemDirectives).toHaveLength(1);
-
-    // 3. Mount TeamChatView for Leader
+  it('propagates send failures without recording a successful prompt', async () => {
+    const onPromptSent = vi.fn();
+    sendMessageMock.mockRejectedValueOnce(new Error('offline'));
     render(
       <TeamChatView
+        organizationTeam
         team_id={teamId}
         slot_id='leader-slot'
-        isLeader={true}
-        conversation={{
-          id: leaderConvId,
-          type: 'acp',
-          name: 'Lead Architect',
-          created_at: Date.now(),
-          updated_at: Date.now(),
-        }}
+        isLeader
+        onPromptSent={onPromptSent}
+        conversation={{ id: leaderConvId, type: 'acp', name: 'Leader', created_at: 1, updated_at: 1 }}
       />
     );
-
-    expect(await screen.findByTestId('mock-acp-chat')).toBeInTheDocument();
-    expect(capturedTeamSendMessage).toBeDefined();
-
-    // 4. Send the FIRST prompt of the new task
-    const newTaskPrompt1 = 'Create the user profile database schema.';
     await act(async () => {
-      await capturedTeamSendMessage!({ input: newTaskPrompt1, files: [] });
+      await expect(capturedTeamSendMessage!({ input: 'Build it', files: [] })).rejects.toThrow('offline');
     });
-
-    // Verify what was sent to ipcBridge.team.sendMessage
-    expect(sendMessageMock).toHaveBeenCalledTimes(1);
-    const sentPayload = sendMessageMock.mock.calls[0]?.[0];
-    const outgoingMessage: string = sentPayload.input;
-
-    // A. Verify the concise memory block is included
-    expect(outgoingMessage).toContain('[Retained Team Skills & Operational Directives]');
-    expect(outgoingMessage).toContain('JWT Token Security');
-    expect(outgoingMessage).toContain('Store authentication tokens in httpOnly secure cookies');
-    expect(outgoingMessage).toContain('Always validate JWT signature with RS256');
-    expect(outgoingMessage).toContain(newTaskPrompt1);
-
-    // B. Verify ZERO prior turn-by-turn chat transcripts or debugging dumps are included
-    expect(outgoingMessage).not.toContain('Here is the comprehensive 500-line server implementation');
-    expect(outgoingMessage).not.toContain('Intermediate debugging logs and raw trace data');
-    expect(outgoingMessage).not.toContain('Massive code dump and stack traces');
-
-    // C. Verify concise token footprint (payload is small, under 600 characters)
-    expect(outgoingMessage.length).toBeLessThan(600);
-
-    // 5. Send the SECOND prompt of the same task session
-    const newTaskPrompt2 = 'Add indexed email field to the schema.';
-    await act(async () => {
-      await capturedTeamSendMessage!({ input: newTaskPrompt2, files: [] });
-    });
-
-    expect(sendMessageMock).toHaveBeenCalledTimes(2);
-    const secondPayload = sendMessageMock.mock.calls[1]?.[0];
-    const secondMessage: string = secondPayload.input;
-
-    // Verify memory block is NOT re-injected on subsequent prompts, preventing token accumulation
-    expect(secondMessage).toBe(newTaskPrompt2);
-    expect(secondMessage).not.toContain('[Retained Team Skills & Operational Directives]');
+    expect(onPromptSent).not.toHaveBeenCalled();
   });
+
+  it('sends a direct teammate request unchanged using its native slot', async () => {
+    render(
+      <TeamChatView
+        organizationTeam
+        team_id={teamId}
+        slot_id='worker-slot'
+        isLeader={false}
+        conversation={{ id: workerConvId, type: 'acp', name: 'Worker', created_at: 1, updated_at: 1 }}
+      />
+    );
+    await act(async () => {
+      await capturedTeamSendMessage!({ input: 'Review the code', files: [] });
+    });
+    expect(sendMessageToAgentMock).toHaveBeenCalledWith({
+      team_id: teamId,
+      slot_id: 'worker-slot',
+      input: 'Review the code',
+      files: [],
+    });
+    expect(sendMessageMock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'sends the original request without prompt expansion (organization=%s)',
+    async (organizationTeam) => {
+      // 1. Initial State: Memory is empty
+      expect(getTeamMemory(teamId).skills).toHaveLength(0);
+      expect(isTaskMemoryInjected(teamId)).toBe(false);
+
+      // Track message clear events
+      const clearedConversations: string[] = [];
+      emitter.on('conversation.messages.clear', (convId: string) => {
+        clearedConversations.push(convId);
+      });
+
+      // 2. Perform "New Task" reset
+      const result = await resetTeamForNewTask({
+        team: mockTeam,
+        activeRunId: 'run-old-task',
+      });
+
+      // Verify skills were distilled from the multi-turn session
+      expect(result.skills).toHaveLength(1);
+      expect(result.skills[0].title).toBe('JWT Token Security');
+      expect(result.systemDirectives).toEqual(['Always validate JWT signature with RS256 on protected API routes']);
+
+      // Verify conversations were cleared across both agents
+      expect(resetConversationMock).toHaveBeenCalledWith({ id: leaderConvId });
+      expect(resetConversationMock).toHaveBeenCalledWith({ id: workerConvId });
+      expect(clearedConversations).toContain(leaderConvId);
+      expect(clearedConversations).toContain(workerConvId);
+
+      // Verify runtime contexts were reset
+      expect(resetAgentContextMock).toHaveBeenCalledWith({ team_id: teamId, slot_id: 'leader-slot' });
+      expect(resetAgentContextMock).toHaveBeenCalledWith({ team_id: teamId, slot_id: 'worker-slot' });
+
+      // Verify memory is stored
+      const memory = getTeamMemory(teamId);
+      expect(memory.skills).toHaveLength(1);
+      expect(memory.systemDirectives).toHaveLength(1);
+
+      // 3. Mount TeamChatView for Leader
+      render(
+        <TeamChatView
+          organizationTeam={organizationTeam}
+          team_id={teamId}
+          slot_id='leader-slot'
+          isLeader={true}
+          conversation={{
+            id: leaderConvId,
+            type: 'acp',
+            name: 'Lead Architect',
+            created_at: Date.now(),
+            updated_at: Date.now(),
+          }}
+        />
+      );
+
+      expect(await screen.findByTestId('mock-acp-chat')).toBeInTheDocument();
+      expect(capturedTeamSendMessage).toBeDefined();
+
+      // 4. Send the FIRST prompt of the new task
+      const newTaskPrompt1 = 'Create the user profile database schema.';
+      await act(async () => {
+        await capturedTeamSendMessage!({ input: newTaskPrompt1, files: [] });
+      });
+
+      // Verify what was sent to ipcBridge.team.sendMessage
+      expect(sendMessageMock).toHaveBeenCalledTimes(1);
+      const sentPayload = sendMessageMock.mock.calls[0]?.[0];
+      const outgoingMessage: string = sentPayload.input;
+
+      // Retained memory stays available without rewriting the user's message.
+      expect(outgoingMessage).toBe(newTaskPrompt1);
+
+      // B. Verify ZERO prior turn-by-turn chat transcripts or debugging dumps are included
+      expect(outgoingMessage).not.toContain('Here is the comprehensive 500-line server implementation');
+      expect(outgoingMessage).not.toContain('Intermediate debugging logs and raw trace data');
+      expect(outgoingMessage).not.toContain('Massive code dump and stack traces');
+
+      // C. Verify concise token footprint (payload is small, under 600 characters)
+      expect(outgoingMessage.length).toBeLessThan(600);
+
+      // 5. Send the SECOND prompt of the same task session
+      const newTaskPrompt2 = 'Add indexed email field to the schema.';
+      await act(async () => {
+        await capturedTeamSendMessage!({ input: newTaskPrompt2, files: [] });
+      });
+
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      const secondPayload = sendMessageMock.mock.calls[1]?.[0];
+      const secondMessage: string = secondPayload.input;
+
+      // Verify memory block is NOT re-injected on subsequent prompts, preventing token accumulation
+      expect(secondMessage).toBe(newTaskPrompt2);
+      expect(secondMessage).not.toContain('[Retained Team Skills & Operational Directives]');
+    }
+  );
 });

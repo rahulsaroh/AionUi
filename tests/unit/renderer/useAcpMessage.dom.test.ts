@@ -449,7 +449,7 @@ describe('useAcpMessage', () => {
     const { result } = renderHook(() => useAcpMessage('conv-1'));
 
     await waitFor(() => {
-      expect(result.current.tokenUsage).toEqual({ total_tokens: 52_000 });
+      expect(result.current.tokenUsage).toEqual({ total_tokens: 52_000, context_tokens: 52_000 });
     });
     expect(result.current.context_limit).toBe(1_048_576);
   });
@@ -498,8 +498,8 @@ describe('useAcpMessage', () => {
       // still fill in the context window the live frame did not carry.
       expect(result.current.context_limit).toBe(200_000);
     });
-    expect(result.current.tokenUsage).toEqual({ total_tokens: 90_000 });
-    expect(result.current.turnsTokenUsage['usage-1']).toEqual({ total_tokens: 90_000 });
+    expect(result.current.tokenUsage).toEqual({ total_tokens: 90_000, context_tokens: 90_000 });
+    expect(result.current.turnsTokenUsage['usage-1']).toEqual({ total_tokens: 90_000, context_tokens: 90_000 });
     expect(result.current.cumulativeTokenUsage).toEqual({ total_tokens: 90_000 });
   });
 
@@ -652,11 +652,15 @@ describe('tokenUsageFromAcpUsage', () => {
 
   it('omits cost and breakdown when the payload carries neither', () => {
     const usage = tokenUsageFromAcpUsage({ used: 12_600 });
-    expect(usage).toEqual({ total_tokens: 12_600 });
+    expect(usage).toEqual({ total_tokens: 12_600, context_tokens: 12_600 });
   });
 
-  it('drops a zero-amount cost as unreported', () => {
+  it('preserves a reported zero cost so free usage is distinguishable from unknown cost', () => {
     const usage = tokenUsageFromAcpUsage({ used: 10, cost: { amount: 0, currency: 'USD' } });
-    expect(usage.cost).toBeUndefined();
+    expect(usage.cost).toEqual({ amount: 0, currency: 'USD' });
+  });
+
+  it('rejects an invalid cost', () => {
+    expect(tokenUsageFromAcpUsage({ used: 10, cost: { amount: NaN, currency: 'USD' } }).cost).toBeUndefined();
   });
 });

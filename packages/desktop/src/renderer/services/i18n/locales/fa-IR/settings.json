@@ -1,6 +1,11 @@
 {
   "title": "تنظیمات",
   "skillsHub": {
+    "builtinDescriptions": {
+      "xRecruiter": "Create recruitment posts for X, including copy, image prompts, and publishing scripts for AI and design roles.",
+      "xiaohongshuRecruiter": "Create recruitment posts for AI roles on Xiaohongshu, with cover and detail images and publishing scripts.",
+      "weixinFileSend": "Send a local file or image back to the user through Weixin."
+    },
     "title": "مرکز مهارت‌ها",
     "description": "بسته‌های مهارت هوش مصنوعی را متمرکز مدیریت کنید — یک‌بار نصب، استفاده در همه دستیارها.",
     "mySkillsTitle": "مهارت‌های من",

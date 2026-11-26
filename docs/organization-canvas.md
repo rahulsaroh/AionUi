@@ -2,6 +2,14 @@
 
 ## Overview
 
+### Team chats
+
+Select a team in the Organization sidebar to open its native AionUI team chat. The team uses the same CLI leader, member tools, and message-send path as Workplace. Organization does not prepend its directory, handbook, retained-memory, or routing instructions to native team messages.
+
+Use the team's **New chat** action to start a separate history. Existing chats remain listed beneath the team, including after restarting the app. Each new chat has its own backend team runtime, initialized from the current roster, model choices, and workspace; creating a chat does not reset or cancel an older chat. The first successful message supplies the sidebar title.
+
+Older Organization orchestration chats remain accessible through their existing history entries. CEO, department, project-head, and individual Organization member chats retain their existing orchestration behavior. Native team chat records are not automatically reassigned to projects and remain isolated from Workplace.
+
 The 2D Org-Chart Canvas is an interactive visual command center for the organization. It models leadership hierarchy, department structures, projects, sub-teams, and shared cross-functional specialists.
 
 The canvas is built on `@xyflow/react` v12 and `dagre` layout engine, supplemented by custom upward status propagation and CSS keyframe animations.

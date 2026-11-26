@@ -217,7 +217,10 @@
     "skillsSection": "Learned Skills",
     "directivesSection": "System Directives",
     "deleteSkill": "Delete",
-    "extractedAt": "Extracted at {{time}}"
+    "extractedAt": "Extracted at {{time}}",
+    "freshChatConfirmContent": "Neue Aufgabe starten? Für jedes Teammitglied wird ein neuer Chat ohne alte Tokens oder zwischengespeicherten Kontext erstellt.",
+    "freshChatStarting": "Starte neue Chats für alle Teammitglieder...",
+    "freshChatSuccess": "Neuer Chat für alle Teammitglieder gestartet."
   },
   "edit": {
     "title": "Team bearbeiten",

@@ -90,6 +90,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     selectedConversationId,
     setSelectedConversationId,
     openChat,
+    openTeamChat,
     reorderDepartments,
     reorderProjects,
     activeFilter: storeActiveFilter,
@@ -101,6 +102,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
 
   const [deptSubTabs, setDeptSubTabs] = useState<Record<string, 'teams' | 'projects'>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [openingTeamId, setOpeningTeamId] = useState<string | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(new Set());
   const [collapsedMemberIds, setCollapsedMemberIds] = useState<Set<string>>(new Set());
@@ -482,6 +484,12 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   };
 
   const handleSelectConversation = (conversationId: string) => {
+    const chat = conversations.find((item) => item.id === conversationId);
+    if (chat) {
+      setSelectedTeam(chat.teamId || null);
+      setSelectedProject(chat.projectId || null);
+      if (chat.departmentId) setSelectedDepartment(chat.departmentId);
+    }
     setSelectedConversationId(conversationId);
     setOrgViewMode('chat');
     onSessionClick?.();
@@ -547,41 +555,25 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     );
   };
 
-  const handleSelectTeam = (teamId: string) => {
-    setSelectedTeam(teamId);
-    setSelectedProject(null);
-    const teamChats = conversations.filter((c) => c.teamId === teamId && !c.projectId);
-    if (teamChats.length > 0) {
-      const latest = teamChats[0];
-      setSelectedConversationId(latest.id);
-    } else {
-      setSelectedConversationId(null);
-    }
-    setOrgViewMode('chat');
+  const handleOpenTeamChat = async (teamId: string, createNew = false) => {
+    if (openingTeamId) return;
+    setOpeningTeamId(teamId);
     onSessionClick?.();
     void navigate('/organization');
+    try {
+      await openTeamChat(teamId, createNew);
+    } catch (error) {
+      Message.error(String(error));
+    } finally {
+      setOpeningTeamId(null);
+    }
   };
 
-  const handleNewTeamChat = (deptId: string, team: OrgTeamNode) => {
-    const newConvId = `conv-team-${team.id}-${Date.now()}`;
-    addOrgConversation({
-      id: newConvId,
-      // Step 1b: start as "New chat" — auto-title comes from first user message
-      title: t('team.organization.newChat', { defaultValue: 'New chat' }),
-      type: 'team_execution',
-      sourceNodeId: team.id,
-      targetNodeId: team.id,
-      teamId: team.id,
-      timestamp: Date.now(),
-      summary: '',
-      messages: [],
-    });
-    setSelectedTeam(team.id);
-    setSelectedProject(null);
-    setSelectedConversationId(newConvId);
-    setOrgViewMode('chat');
-    onSessionClick?.();
-    void navigate('/organization');
+  const handleSelectTeam = (teamId: string) => {
+    void handleOpenTeamChat(teamId);
+  };
+  const handleNewTeamChat = (_deptId: string, team: OrgTeamNode) => {
+    void handleOpenTeamChat(team.id, true);
   };
 
   const handleSelectProject = (projectId: string) => {
@@ -1218,6 +1210,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                     <div key={team.id} className='flex flex-col'>
                                       <SiderTeamRow
                                         team={team}
+                                        loading={openingTeamId === team.id}
                                         status={tStatus}
                                         isSelected={isTeamSelected}
                                         onSelect={() => handleSelectTeam(team.id)}
@@ -1234,6 +1227,20 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                         }}
                                         siderTooltipProps={siderTooltipProps}
                                       />
+                                      <div className='flex flex-col gap-1px pl-16px'>
+                                        {conversations
+                                          .filter((chat) => chat.teamId === team.id && !chat.projectId)
+                                          .toSorted((a, b) => b.timestamp - a.timestamp)
+                                          .map((chat) => (
+                                            <SiderChatRow
+                                              key={chat.id}
+                                              conversation={chat}
+                                              isSelected={selectedConversationId === chat.id}
+                                              relativeTime={formatChatTime(chat.timestamp)}
+                                              onSelect={() => handleSelectConversation(chat.id)}
+                                            />
+                                          ))}
+                                      </div>
                                       {teamMembers.length === 0 ? (
                                         <div className='h-24px px-6px flex items-center text-11px text-t-tertiary pl-16px pr-4px border-l border-[var(--color-border-2)]/20 ml-10px'>
                                           {t('team.organization.noProjectMembers', {

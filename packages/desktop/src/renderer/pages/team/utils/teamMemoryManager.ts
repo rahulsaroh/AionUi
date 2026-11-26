@@ -5,12 +5,18 @@
  */
 
 import { ipcBridge } from '@/common';
+import { memberHandbook } from '@/common/adapter/ipcBridge';
+import type { ICreateTeamParams, TeamAssistantInput } from '@/common/adapter/teamMapper';
 import { uuid } from '@/common/utils';
 import type { IMessageText, TMessage } from '@/common/chat/chatLib';
-import type { TeamMemory, TeamMemorySkill, TTeam } from '@/common/types/team/teamTypes';
+import type { TeamAssistant, TeamMemory, TeamMemorySkill, TTeam } from '@/common/types/team/teamTypes';
+import { assistantRuntimeKey, type Assistant } from '@/common/types/agent/assistantTypes';
 import { loadAllConversationMessagesPaged } from '@/renderer/utils/chat/messagePagination';
 import { emitter } from '@/renderer/utils/emitter';
+import { resolveDefaultTeamAgentModel } from '../components/teamCreateModelResolver';
+import { removeTeamWithCronCleanup } from './removeTeamAssistantWithCronCleanup';
 import { buildSubTeamDelegationDirective } from './subTeamDelegationBridge';
+import { TEAM_STORAGE_PREFIXES } from './teamStorage';
 
 function isTextMessage(message: TMessage): message is IMessageText {
   return message.type === 'text' && typeof (message as IMessageText).content?.content === 'string';
@@ -624,15 +630,366 @@ export async function distillTeamSkills(team: TTeam): Promise<{
   };
 }
 
+const AION_CLI_NAME_RE = /^(?:aion(?:\s*|-)?cli|aionui(?:\s*|-)?cli|shiraj(?:\s*|-)?cli)$/i;
+const TEAM_PINNED_STORAGE_KEY = 'team-pinned-ids';
+const TEAM_LEARNED_SKILLS_MARKER_START = '\n\n<!-- TEAM_LEARNED_SKILLS_START -->\n';
+
+/**
+ * Returns true when the team's leader is AionUi CLI (`aionrs`).
+ */
+export function isAionCliLeader(team: TTeam): boolean {
+  const assistants = team.assistants || [];
+  const leader =
+    assistants.find((a) => a.role === 'leader') ??
+    assistants.find((a) => a.slot_id === team.leader_assistant_id) ??
+    assistants[0];
+  if (!leader) return false;
+
+  if (leader.assistant_backend?.toLowerCase() === 'aionrs') return true;
+  if (leader.assistant_id === 'bare:632f31d2' || leader.assistant_id === 'aionui-assistant') return true;
+  return AION_CLI_NAME_RE.test(leader.assistant_name?.trim() ?? '');
+}
+
+/**
+ * In workplace team mode, when the team head is AionUi CLI, starting a new task
+ * must recreate the team so every member (including the leader and any aionrs
+ * teammates) receives a brand-new conversation and runtime session with zero
+ * old tokens or prompt cache.
+ */
+export function shouldRecreateTeamForFreshTask(team: TTeam, isWorkplaceTeam?: boolean): boolean {
+  if (isWorkplaceTeam === false || team.mode === 'organization') {
+    return false;
+  }
+  return isAionCliLeader(team);
+}
+
+function mapSlotPairs(
+  oldAssistants: TeamAssistant[],
+  newAssistants: TeamAssistant[]
+): Array<[TeamAssistant, TeamAssistant]> {
+  const remaining = [...newAssistants];
+  const pairs: Array<[TeamAssistant, TeamAssistant]> = [];
+
+  for (const oldAst of oldAssistants) {
+    let idx = remaining.findIndex(
+      (candidate) =>
+        candidate.role === oldAst.role &&
+        candidate.assistant_id === oldAst.assistant_id &&
+        candidate.assistant_name === oldAst.assistant_name
+    );
+    if (idx === -1) {
+      idx = remaining.findIndex((candidate) => candidate.role === oldAst.role);
+    }
+    if (idx === -1 && remaining.length > 0) {
+      idx = 0;
+    }
+    if (idx !== -1) {
+      const [matched] = remaining.splice(idx, 1);
+      pairs.push([oldAst, matched]);
+    }
+  }
+
+  return pairs;
+}
+
+function migrateTeamPreferences(
+  oldTeamId: string,
+  newTeamId: string,
+  slotPairs: Array<[TeamAssistant, TeamAssistant]>
+): void {
+  if (typeof localStorage === 'undefined') return;
+  const slotIdMap = new Map<string, string>(slotPairs.map(([oldAst, newAst]) => [oldAst.slot_id, newAst.slot_id]));
+
+  try {
+    const viewMode = localStorage.getItem(`team-view-mode-${oldTeamId}`);
+    if (viewMode) {
+      localStorage.setItem(`team-view-mode-${newTeamId}`, viewMode);
+    }
+
+    const watchdogInterval = localStorage.getItem(`team-watchdog-interval-${oldTeamId}`);
+    if (watchdogInterval) {
+      localStorage.setItem(`team-watchdog-interval-${newTeamId}`, watchdogInterval);
+    }
+
+    const rawColors = localStorage.getItem(`team-member-colors-${oldTeamId}`);
+    if (rawColors) {
+      const parsed = JSON.parse(rawColors) as Record<string, number>;
+      const mappedColors: Record<string, number> = {};
+      for (const [oldSlotId, colorIndex] of Object.entries(parsed)) {
+        const newSlotId = slotIdMap.get(oldSlotId);
+        if (newSlotId && typeof colorIndex === 'number') {
+          mappedColors[newSlotId] = colorIndex;
+        }
+      }
+      if (Object.keys(mappedColors).length > 0) {
+        localStorage.setItem(`team-member-colors-${newTeamId}`, JSON.stringify(mappedColors));
+      }
+    }
+
+    const rawOrder = localStorage.getItem(`team-assistant-order-${oldTeamId}`);
+    if (rawOrder) {
+      const parsed = JSON.parse(rawOrder) as string[];
+      if (Array.isArray(parsed)) {
+        const mappedOrder = parsed
+          .map((oldSlotId) => slotIdMap.get(oldSlotId))
+          .filter((slotId): slotId is string => Boolean(slotId));
+        if (mappedOrder.length > 0) {
+          localStorage.setItem(`team-assistant-order-${newTeamId}`, JSON.stringify(mappedOrder));
+        }
+      }
+    }
+
+    const rawPinned = localStorage.getItem(TEAM_PINNED_STORAGE_KEY);
+    if (rawPinned) {
+      const pinnedIds = JSON.parse(rawPinned) as string[];
+      if (Array.isArray(pinnedIds) && pinnedIds.includes(oldTeamId)) {
+        const nextPinned = pinnedIds.map((id) => (id === oldTeamId ? newTeamId : id));
+        localStorage.setItem(TEAM_PINNED_STORAGE_KEY, JSON.stringify(Array.from(new Set(nextPinned))));
+      }
+    }
+  } catch (err) {
+    console.warn('[teamMemory] Failed to migrate team preferences:', err);
+  }
+}
+
+function clearOldTeamStorage(teamId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  for (const prefix of TEAM_STORAGE_PREFIXES) {
+    try {
+      localStorage.removeItem(`${prefix}${teamId}`);
+    } catch {
+      // ignore
+    }
+  }
+  resetTaskMemoryInjected(teamId);
+}
+
+async function resolveRecreatedAssistantInputs(assistants: TeamAssistant[]): Promise<TeamAssistantInput[]> {
+  let availableAssistants: Assistant[] | null = null;
+  const loadAvailableAssistants = async (): Promise<Assistant[]> => {
+    if (availableAssistants) return availableAssistants;
+    try {
+      availableAssistants = ((await ipcBridge.assistants?.list?.invoke?.()) as Assistant[]) ?? [];
+    } catch {
+      availableAssistants = [];
+    }
+    return availableAssistants;
+  };
+
+  return Promise.all(
+    assistants.map(async (assistant): Promise<TeamAssistantInput> => {
+      let assistantId = assistant.assistant_id;
+      if (!assistantId) {
+        const catalog = await loadAvailableAssistants();
+        const match =
+          catalog.find(
+            (item) =>
+              assistantRuntimeKey(item) === assistant.assistant_backend &&
+              item.name.toLowerCase() === assistant.assistant_name.toLowerCase()
+          ) ??
+          catalog.find((item) => assistantRuntimeKey(item) === assistant.assistant_backend) ??
+          catalog.find((item) => item.name.toLowerCase() === assistant.assistant_name.toLowerCase());
+        assistantId = match?.id;
+        if (!assistantId && assistant.assistant_backend?.toLowerCase() === 'aionrs') {
+          assistantId = 'bare:632f31d2';
+        }
+      }
+
+      if (!assistantId) {
+        throw new Error(`Cannot start fresh chat: missing assistant_id for ${assistant.assistant_name}`);
+      }
+
+      let model: string | undefined;
+      if (assistant.conversation_id) {
+        try {
+          const conv = await ipcBridge.conversation?.get?.invoke?.({ id: assistant.conversation_id });
+          if (conv?.type === 'aionrs') {
+            model = conv.model?.use_model;
+          } else {
+            model = (conv?.extra as { current_model_id?: string } | undefined)?.current_model_id;
+          }
+        } catch {
+          // ignore conversation lookup failure and fall back to assistant record
+        }
+      }
+      if (!model && assistant.model !== undefined) {
+        model = assistant.model;
+      }
+      if (model === undefined) {
+        model = await resolveDefaultTeamAgentModel({
+          assistant_id: assistantId,
+          assistant_backend: assistant.assistant_backend,
+        });
+      }
+
+      return {
+        role: assistant.role,
+        assistant_name: assistant.assistant_name,
+        assistant_id: assistantId,
+        model,
+        ...(assistant.knowledgeRepoIds ? { knowledgeRepoIds: assistant.knowledgeRepoIds } : {}),
+        ...(assistant.whenToUseHint ? { whenToUseHint: assistant.whenToUseHint } : {}),
+      };
+    })
+  );
+}
+
+async function recreateWorkplaceTeamForNewTask({ team, activeRunId }: { team: TTeam; activeRunId?: string }): Promise<{
+  skills: TeamMemorySkill[];
+  systemDirectives: string[];
+  recreatedTeam: TTeam;
+}> {
+  // Step 1: Cancel active team run if running
+  if (activeRunId) {
+    try {
+      await ipcBridge.team.cancelRun.invoke({
+        team_id: team.id,
+        team_run_id: activeRunId,
+        reason: 'new_task',
+      });
+    } catch (err) {
+      console.warn('[teamMemory] Failed to cancel active team run:', err);
+    }
+  }
+
+  const assistants = team.assistants || [];
+  const agents = await resolveRecreatedAssistantInputs(assistants);
+
+  // Step 2: Create a brand-new team with fresh conversation_ids and runtime sessions for all members
+  const createPayload: ICreateTeamParams = {
+    user_id: team.user_id || 'system_default_user',
+    name: team.name,
+    workspace: team.workspace ?? '',
+    workspace_mode: team.workspace_mode || 'shared',
+    agents,
+    mode: 'workplace',
+    ...(team.parentId ? { parentId: team.parentId } : {}),
+    ...(team.departmentRole ? { departmentRole: team.departmentRole } : {}),
+    ...(team.description ? { description: team.description } : {}),
+  };
+
+  const createdTeam = await ipcBridge.team.create.invoke(createPayload);
+  const bridgeSentinel = createdTeam as unknown as { __bridgeError?: boolean; message?: string } | null | undefined;
+  if (!createdTeam || bridgeSentinel?.__bridgeError || !createdTeam.id) {
+    throw new Error(bridgeSentinel?.message || 'Failed to create fresh team for new task');
+  }
+
+  // Step 3: Best-effort preserve session_mode and member handbooks (without old learned skills)
+  if (team.session_mode) {
+    try {
+      await ipcBridge.team.setSessionMode?.invoke?.({
+        team_id: createdTeam.id,
+        session_mode: team.session_mode,
+      });
+    } catch (err) {
+      console.warn('[teamMemory] Failed to preserve session mode on fresh team:', err);
+    }
+  }
+
+  const slotPairs = mapSlotPairs(assistants, createdTeam.assistants || []);
+  await Promise.all(
+    slotPairs.map(async ([oldAst, newAst]) => {
+      if (!newAst.slot_id) return;
+      try {
+        await memberHandbook?.create?.({
+          memberKey: `team:${createdTeam.id}:${newAst.slot_id}`,
+          memberName: newAst.assistant_name,
+          role: newAst.role,
+          model: newAst.model,
+        });
+        const oldHandbook = await memberHandbook?.read?.(`team:${team.id}:${oldAst.slot_id}`, oldAst.model);
+        if (oldHandbook?.content) {
+          const cleanContent = oldHandbook.content.split(TEAM_LEARNED_SKILLS_MARKER_START)[0];
+          if (cleanContent.trim()) {
+            await memberHandbook?.update?.({
+              memberKey: `team:${createdTeam.id}:${newAst.slot_id}`,
+              content: cleanContent,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(`[teamMemory] Failed to initialize handbook for ${newAst.assistant_name}:`, err);
+      }
+    })
+  );
+
+  // Step 4: Migrate UI preferences (view mode, colors, order, pin, watchdog) before deleting old team
+  migrateTeamPreferences(team.id, createdTeam.id, slotPairs);
+
+  // Step 5: Stop & delete old team and clear old UI caches
+  try {
+    await ipcBridge.team.stop?.invoke?.({ team_id: team.id });
+  } catch (err) {
+    console.warn('[teamMemory] Failed to stop old team session:', err);
+  }
+
+  try {
+    const getConversation = ipcBridge.conversation?.get?.invoke;
+    const removeCronJob = ipcBridge.cron?.removeJob?.invoke;
+    if (getConversation && removeCronJob) {
+      await removeTeamWithCronCleanup({
+        team,
+        getConversation: async (conversation_id) => (await getConversation({ id: conversation_id })) ?? null,
+        removeCronJob: (job_id) => removeCronJob({ job_id }),
+        removeTeam: (params) => ipcBridge.team.remove.invoke(params),
+      });
+    } else {
+      await ipcBridge.team.remove.invoke({ id: team.id });
+    }
+  } catch (err) {
+    console.warn('[teamMemory] Failed to remove old team after creating fresh team:', err);
+  }
+
+  for (const assistant of assistants) {
+    if (assistant.conversation_id) {
+      emitter.emit('conversation.messages.clear', assistant.conversation_id);
+    }
+  }
+  clearOldTeamStorage(team.id);
+  emitter.emit('sendbox.reply.clear');
+  emitter.emit('team.task.reset', createdTeam.id);
+  emitter.emit('chat.history.refresh');
+
+  const finalTeam: TTeam = {
+    ...createdTeam,
+    ...(team.parentId !== undefined ? { parentId: team.parentId } : {}),
+    ...(team.departmentRole ? { departmentRole: team.departmentRole } : {}),
+    ...(team.description ? { description: team.description } : {}),
+  };
+
+  return {
+    skills: [],
+    systemDirectives: [],
+    recreatedTeam: finalTeam,
+  };
+}
+
 /**
  * Context Reset & Clean Slate:
  * Distills skills, cancels runs, clears all conversation histories and agent runtimes,
  * and resets the team to a pristine empty slate for the next task.
+ *
+ * For workplace teams led by AionUi CLI (`aionrs`), recreates the team so all
+ * members receive brand-new conversations and runtime sessions with zero old
+ * tokens or prompt cache.
  */
-export async function resetTeamForNewTask({ team, activeRunId }: { team: TTeam; activeRunId?: string }): Promise<{
+export async function resetTeamForNewTask({
+  team,
+  activeRunId,
+  isWorkplaceTeam,
+}: {
+  team: TTeam;
+  activeRunId?: string;
+  isWorkplaceTeam?: boolean;
+}): Promise<{
   skills: TeamMemorySkill[];
   systemDirectives: string[];
+  recreatedTeam?: TTeam;
 }> {
+  if (shouldRecreateTeamForFreshTask(team, isWorkplaceTeam)) {
+    return recreateWorkplaceTeamForNewTask({ team, activeRunId });
+  }
+
   // Step 1: Pre-Clear Distillation Hook
   const extracted = await distillTeamSkills(team);
 
