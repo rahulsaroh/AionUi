@@ -14,6 +14,12 @@ import {
 import type { TokenUsageData } from '@/common/config/storage';
 
 describe('tokenUsage utilities', () => {
+  it('does not fabricate cache, thinking, cost, or context measurements when estimating a turn', () => {
+    const usage = estimateTurnTokenUsage('A response', 'A prompt');
+    expect(usage.estimated).toBe(true);
+    expect(usage.breakdown).toEqual({ input_tokens: 423, output_tokens: 3 });
+    expect({ cost: usage.cost, context: usage.context_tokens }).toEqual({ cost: undefined, context: undefined });
+  });
   describe('extractTokenMetrics', () => {
     it('returns zeros for null or undefined', () => {
       expect(extractTokenMetrics(null)).toEqual({

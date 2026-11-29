@@ -17,6 +17,9 @@ import {
 } from '@/renderer/pages/organization/store/useOrgStore';
 import { org } from '@/common/adapter/ipcBridge';
 import { ipcBridge } from '@/common';
+import { knowledgeRepo } from '@/common/adapter/ipcBridge';
+import { buildOrgTeamKnowledge } from '@/renderer/pages/organization/store/orgTeamKnowledge';
+import { createDepartmentShell, createTeamShell } from '@/renderer/pages/organization/utils/orgCoherence';
 
 describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
   beforeEach(() => {
@@ -84,6 +87,41 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
     expect(res.projectsCount).toBe(0);
     expect(res.membersCount).toBe(0);
     expect(res.masterRoot).toBe('/company/master');
+  });
+
+  it('includes the attached Audio Director repo when dispatching to the project team', async () => {
+    const department = createDepartmentShell('Youtube');
+    const team = createTeamShell(department.id, 'Weekly news');
+    team.backendTeamId = 'backend-audio';
+    const audio = {
+      ...team.teamLeadAgent,
+      id: 'audio',
+      name: 'Audio Director',
+      backendSlotId: 'audio-slot',
+      role: 'specialist',
+    };
+    team.specialistMembers = [audio];
+    department.teams = [team];
+    const state = getOrgStoreSnapshot();
+    setOrgStoreSnapshot({ hierarchy: { ...state.hierarchy, departments: [department] } });
+    vi.spyOn(knowledgeRepo, 'getAssignment').mockImplementation(async (key) =>
+      key === 'org:audio' ? { repoIds: ['voice-repo'] } : undefined
+    );
+    vi.spyOn(knowledgeRepo, 'buildInstructions').mockResolvedValue({
+      instructions: 'VoiceStudio local path: C:/knowledge/voice',
+      estimatedTokens: 10,
+      budgetExceeded: false,
+      budgetLimitTokens: 8000,
+      conflicts: [],
+    });
+    const context = await buildOrgTeamKnowledge('backend-audio');
+    expect(context).toContain('Audio Director (slot audio-slot)');
+    expect(context).toContain('C:/knowledge/voice');
+    expect(context).toContain('When delegating, include');
+  });
+
+  it('does not add Organization knowledge to an unrelated backend team', async () => {
+    expect(await buildOrgTeamKnowledge('unrelated-team')).toBe('');
   });
 
   it('executes create_department and persists new department', async () => {

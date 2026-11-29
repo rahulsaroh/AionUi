@@ -22,6 +22,7 @@ export interface TeamNodeData {
   isDescendantWorking?: boolean;
   isDimmed?: boolean;
   isCollapsed?: boolean;
+  externalMembers?: boolean;
   onToggleCollapse?: (teamId: string) => void;
   onSelectNode?: (nodeId: string, nodeType: 'team') => void;
   onSelectMember?: (memberId: string) => void;
@@ -103,7 +104,7 @@ export const TeamNode: React.FC<{ data: TeamNodeData; selected?: boolean }> = ({
       </div>
 
       {/* Body: Team Lead + Members Avatar Row */}
-      <div className='p-8px flex flex-col gap-6px'>
+      <div className={data.externalMembers ? 'hidden' : 'p-8px flex flex-col gap-6px'}>
         {/* Team Lead Indicator */}
         <div className='flex items-center justify-between px-6px py-3px rounded bg-slate-800/40 border border-slate-700/50 text-10px'>
           <div

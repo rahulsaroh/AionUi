@@ -37,6 +37,8 @@ export const TeamPermissionProvider: React.FC<{
   runtimeStartingConversationIds,
 }) => {
   const warmupPromiseRef = useRef<Promise<void> | null>(null);
+  const startingConversationIdsRef = useRef(runtimeStartingConversationIds);
+  startingConversationIdsRef.current = runtimeStartingConversationIds;
 
   const propagateMode = useCallback(
     (mode: string) => {
@@ -73,10 +75,12 @@ export const TeamPermissionProvider: React.FC<{
         setConfigOption: (conversation_id, option_id, value) =>
           ipcBridge.team.setConfigOption.invoke({ team_id, conversation_id, option_id, value }),
         isConfigOptionBlocked: (conversation_id, _option_id, category) =>
-          runtimeStartingConversationIds.has(conversation_id) ||
-          (conversation_id === leaderConversationId && category === 'mode' && runtimeStartingConversationIds.size > 0),
+          startingConversationIdsRef.current.has(conversation_id) ||
+          (conversation_id === leaderConversationId &&
+            category === 'mode' &&
+            startingConversationIdsRef.current.size > 0),
       }),
-    [leaderConversationId, runtimeStartingConversationIds, team_id, warmupSession]
+    [leaderConversationId, team_id, warmupSession]
   );
 
   const value = useMemo<TeamPermissionContextValue>(

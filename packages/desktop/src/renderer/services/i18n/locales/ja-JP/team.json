@@ -420,6 +420,17 @@
       "openAfterMove": "Switch to Organization and open after moving",
       "success": "Moved to Organization",
       "failed": "Failed to move to Organization"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "knowledgeRepos": {
@@ -472,7 +483,8 @@
     "conflictsWarning": "ルールの衝突を検出：優先度の高いリポジトリが適用されました。",
     "refAutoPlaceholder": "ブランチまたはタグ（デフォルトを自動検出）",
     "subpathPlaceholder": "サブパス（任意、例: docs/playbook）",
-    "repoMapIndexed": "ファイルマップをインデックス済み"
+    "repoMapIndexed": "ファイルマップをインデックス済み",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "handbook": {
     "title": "Employee Handbook",

@@ -212,6 +212,17 @@
       "openAfterMove": "Switch to Organization and open after moving",
       "success": "Moved to Organization",
       "failed": "Failed to move to Organization"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "activeMembers": {
@@ -574,7 +585,8 @@
     "conflictsWarning": "Rule conflicts detected: higher-priority repo took precedence.",
     "refAutoPlaceholder": "Branch or tag (auto-detect default)",
     "subpathPlaceholder": "Subpath (optional, e.g. docs/playbook)",
-    "repoMapIndexed": "File map indexed"
+    "repoMapIndexed": "File map indexed",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "watchdog": {
     "title": "Auto-Watchdog",

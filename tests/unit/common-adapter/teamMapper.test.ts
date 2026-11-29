@@ -10,13 +10,47 @@ import {
   fromBackendTeam,
   normalizeTeamStatus,
   toBackendAssistant,
+  resolveTeamProviderModel,
 } from '@/common/adapter/teamMapper';
+import type { IProvider } from '@/common/config/storage';
 
 const contextResetReady = {
   context_reset: { supported: true, availability: 'ready' },
 } as const;
 
 describe('teamMapper', () => {
+  describe('provisioned Aion CLI model recovery', () => {
+    const providers = [
+      { id: 'disabled', enabled: false, models: ['preferred'] },
+      { id: 'first', models: ['fallback'] },
+      { id: 'second', models: ['preferred'] },
+    ] as IProvider[];
+
+    it('keeps the requested model and finds its enabled provider', () => {
+      expect(resolveTeamProviderModel({ provider_id: 'aionrs', model: 'preferred' }, providers)).toEqual({
+        provider_id: 'second',
+        model: 'preferred',
+        use_model: 'preferred',
+      });
+    });
+
+    it('leaves an unavailable explicit model for the user to resolve', () => {
+      expect(resolveTeamProviderModel({ provider_id: 'aionrs', model: 'unavailable' }, providers)).toBeUndefined();
+    });
+
+    it('does not invent a provider when none are configured', () => {
+      expect(resolveTeamProviderModel({ provider_id: 'aionrs', model: 'default' }, [])).toBeUndefined();
+    });
+
+    it('preserves a real provider whose id happens to be aionrs', () => {
+      expect(
+        resolveTeamProviderModel({ provider_id: 'aionrs', model: 'default' }, [
+          ...providers,
+          { id: 'aionrs', models: ['actual'] } as IProvider,
+        ])
+      ).toBeUndefined();
+    });
+  });
   describe('normalizeTeamStatus', () => {
     it.each([
       ['pending', 'pending'],

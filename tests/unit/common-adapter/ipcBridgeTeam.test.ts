@@ -73,6 +73,46 @@ vi.mock('@/common/platform/bridge', () => ({
 describe('ipcBridge team adapter', () => {
   beforeEach(() => {
     httpBridgeMocks.calls.length = 0;
+    httpBridgeMocks.httpRequest.mockReset();
+  });
+
+  it('repairs a provisioned Aion CLI provider before starting the existing team', async () => {
+    const { team } = await import('@/common/adapter/ipcBridge');
+    httpBridgeMocks.httpRequest
+      .mockResolvedValueOnce({ assistants: [{ assistant_backend: 'aionrs', conversation_id: 'lead' }] })
+      .mockResolvedValueOnce([{ id: 'custom', models: ['hydrogen-low'], enabled: true }])
+      .mockResolvedValueOnce({ model: { provider_id: 'aionrs', model: 'default', use_model: null } })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined);
+    await team.ensureSession.invoke({ team_id: 'team-1' });
+    expect(httpBridgeMocks.httpRequest).toHaveBeenNthCalledWith(4, 'PATCH', '/api/conversations/lead', {
+      model: { provider_id: 'custom', model: 'hydrogen-low', use_model: 'hydrogen-low' },
+    });
+    expect(httpBridgeMocks.httpRequest).toHaveBeenNthCalledWith(5, 'POST', '/api/teams/team-1/session', {
+      team_id: 'team-1',
+    });
+  });
+
+  it('preserves an explicitly selected provider even when it is missing', async () => {
+    const { team } = await import('@/common/adapter/ipcBridge');
+    httpBridgeMocks.httpRequest
+      .mockResolvedValueOnce({ assistants: [{ assistant_backend: 'aionrs', conversation_id: 'lead' }] })
+      .mockResolvedValueOnce([{ id: 'custom', models: ['hydrogen-low'] }])
+      .mockResolvedValueOnce({ model: { provider_id: 'deleted-provider', model: 'hydrogen-low' } })
+      .mockRejectedValueOnce(new Error('provider not found'));
+    await expect(team.ensureSession.invoke({ team_id: 'team-1' })).rejects.toThrow('provider not found');
+    expect(httpBridgeMocks.httpRequest.mock.calls.some(([method]) => method === 'PATCH')).toBe(false);
+  });
+
+  it('does not start a team when persisting the repaired model fails', async () => {
+    const { team } = await import('@/common/adapter/ipcBridge');
+    httpBridgeMocks.httpRequest
+      .mockResolvedValueOnce({ assistants: [{ assistant_backend: 'aionrs', conversation_id: 'lead' }] })
+      .mockResolvedValueOnce([{ id: 'custom', models: ['hydrogen-low'] }])
+      .mockResolvedValueOnce({ model: { provider_id: 'aionrs', model: 'hydrogen-low' } })
+      .mockRejectedValueOnce(new Error('save failed'));
+    await expect(team.ensureSession.invoke({ team_id: 'team-1' })).rejects.toThrow('save failed');
+    expect(httpBridgeMocks.httpRequest.mock.calls.some(([method]) => method === 'POST')).toBe(false);
   });
 
   it('getRunState calls GET /api/teams/{team_id}/run-state', async () => {

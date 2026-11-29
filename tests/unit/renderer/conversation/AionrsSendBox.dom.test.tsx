@@ -132,7 +132,9 @@ vi.mock('@/renderer/components/chat/MobileActionSheet', () => ({
   default: () => null,
   useAttachEntry: () => ({ entries: [], hiddenFileInput: null }),
 }));
-vi.mock('@/renderer/components/chat/ThoughtDisplay', () => ({ default: () => null }));
+vi.mock('@/renderer/components/chat/ThoughtDisplay', () => ({
+  default: () => <div data-testid='processing-status' />,
+}));
 vi.mock('@/renderer/components/media/FileAttachButton', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/FilePreview', () => ({ default: () => null }));
 vi.mock('@/renderer/components/media/HorizontalFileList', () => ({
@@ -591,6 +593,10 @@ describe('AionrsSendBox', () => {
     await waitFor(() => expect(ensureConversationRuntimeMock).toHaveBeenCalledWith('conv-1'));
 
     expect(screen.getByTestId('context-usage-indicator')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('context-usage-indicator').compareDocumentPosition(screen.getByTestId('processing-status')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('renders ContextUsageIndicator when cumulativeTokenUsage is reported', async () => {

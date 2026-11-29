@@ -813,7 +813,11 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
 
   useEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container) return;
+    if (!container) {
+      setShowLeftArrow(false);
+      setShowRightArrow(false);
+      return;
+    }
     container.addEventListener('scroll', updateScrollArrows, { passive: true });
     window.addEventListener('resize', updateScrollArrows);
     const observer = new ResizeObserver(updateScrollArrows);
@@ -824,7 +828,9 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
       window.removeEventListener('resize', updateScrollArrows);
       observer.disconnect();
     };
-  }, [updateScrollArrows]);
+    // The parallel viewport is replaced when changing views; adding/removing
+    // slots changes its scroll width without necessarily resizing the viewport.
+  }, [updateScrollArrows, viewMode, assistants.length, team.id]);
 
   const handleTabClick = useCallback(
     (slot_id: string) => {
@@ -1276,6 +1282,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   )}
                   <div
                     ref={scrollContainerRef}
+                    data-testid='team-columns-scroll'
                     className='flex h-full w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none]'
                     style={{ scrollSnapType: 'x proximity' }}
                   >

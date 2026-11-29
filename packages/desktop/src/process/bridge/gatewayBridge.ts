@@ -31,7 +31,8 @@ export function registerGatewayBridge(): void {
   ipcMain.handle('gateway:saveAccount', async (_event, account: GatewayAccount) => {
     try {
       store.saveAccount(account);
-      void service.syncWithBackend();
+      service.getRouter().resetKeys(account.id);
+      await service.syncWithBackend();
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
@@ -41,6 +42,7 @@ export function registerGatewayBridge(): void {
   ipcMain.handle('gateway:deleteAccount', async (_event, id: string) => {
     try {
       store.deleteAccount(id);
+      service.getRouter().resetKeys(id);
       void service.syncWithBackend();
       return { success: true };
     } catch (error) {
@@ -106,6 +108,7 @@ export function registerGatewayBridge(): void {
   ipcMain.handle('gateway:resetCooldown', async (_event, accountId: string) => {
     try {
       store.updateAccountQuota(accountId, undefined, 'active', 0);
+      service.getRouter().resetKeys(accountId);
       return { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };

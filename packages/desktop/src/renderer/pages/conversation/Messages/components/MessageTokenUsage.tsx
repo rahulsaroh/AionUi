@@ -47,6 +47,9 @@ const MessageTokenUsage: React.FC<MessageTokenUsageProps> = ({ tokenUsage, class
         {t('conversation.contextUsage.replyTokens', 'Reply tokens')}
       </div>
       <div className='flex flex-col gap-4px'>
+        {tokenUsage.estimated && (
+          <div className='text-t-secondary'>{t('conversation.contextUsage.estimatedNotice')}</div>
+        )}
         <div className='flex justify-between items-center text-t-primary font-medium'>
           <span>{t('conversation.contextUsage.total', 'Total')}</span>
           <span data-testid='message-token-usage-popover-total'>{formatNumber(total, locale)}</span>
@@ -99,7 +102,10 @@ const MessageTokenUsage: React.FC<MessageTokenUsageProps> = ({ tokenUsage, class
         data-testid='message-token-usage'
         className={`inline-flex items-center text-11px text-t-secondary select-none px-6px py-2px rounded-4px bg-fill-1 hover:bg-fill-2 transition-colors cursor-pointer ${className}`}
       >
-        <span>{inlineSummary}</span>
+        <span>
+          {tokenUsage.estimated ? '≈ ' : ''}
+          {inlineSummary}
+        </span>
       </div>
     </Popover>
   );

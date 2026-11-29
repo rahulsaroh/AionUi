@@ -153,4 +153,25 @@ describe('runAgentTurn', () => {
     expect(mocks.executeDirectMessageMock).toHaveBeenCalledTimes(1);
     expect(events.some((e) => e.type === 'done')).toBe(true);
   });
+
+  it('keeps a failed turn in the error state instead of showing it as finished', async () => {
+    mocks.executeDirectMessageMock.mockRejectedValue(new Error('runtime failed'));
+    const onNodeStatusUpdate = vi.fn();
+    const result = runAgentTurn({
+      hierarchy,
+      projects,
+      threadId: 'failed-turn',
+      target: { type: 'member', id: 'audio' },
+      userText: 'Create audio',
+      agent: { ...hierarchy.rootCeo.ceoAgent, id: 'audio', role: 'specialist' },
+      workspacePath: '/proj',
+      systemContext: '',
+      onNodeStatusUpdate,
+    });
+    const events = [];
+    for await (const event of result.events) events.push(event);
+    expect(events.some((event) => event.type === 'error')).toBe(true);
+    expect(onNodeStatusUpdate).toHaveBeenLastCalledWith('audio', 'error');
+    expect(onNodeStatusUpdate).not.toHaveBeenCalledWith('audio', 'recently_finished');
+  });
 });

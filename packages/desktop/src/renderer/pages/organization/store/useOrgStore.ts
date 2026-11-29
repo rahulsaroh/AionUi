@@ -869,7 +869,7 @@ try {
   console.warn('[useOrgStore] Cron execution subscription warning:', err);
 }
 
-export function setOrgNodeStatus(nodeId: string, status: OrgNodeStatus, durationMs = 2000): void {
+export function setOrgNodeStatus(nodeId: string, status: OrgNodeStatus, durationMs = 30000): void {
   const idsToUpdate = resolveRelatedOrgIds(nodeId, globalState.hierarchy);
 
   const nextStatuses = { ...globalState.nodeStatuses };

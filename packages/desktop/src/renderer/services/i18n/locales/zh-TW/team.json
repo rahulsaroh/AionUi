@@ -420,6 +420,17 @@
       "openAfterMove": "移動後切換至組織並開啟",
       "success": "已移至組織",
       "failed": "移至組織失敗"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "knowledgeRepos": {
@@ -472,7 +483,8 @@
     "conflictsWarning": "檢測到規則衝突：高優先級知識庫優先生效。",
     "refAutoPlaceholder": "分支或標籤（預設自動偵測）",
     "subpathPlaceholder": "子路徑（選填，例如 docs/playbook）",
-    "repoMapIndexed": "已索引檔案目錄"
+    "repoMapIndexed": "已索引檔案目錄",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "handbook": {
     "title": "员工手册",

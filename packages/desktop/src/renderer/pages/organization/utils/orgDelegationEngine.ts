@@ -11,6 +11,7 @@ import { composeMessage, transformMessage, type TMessage } from '@/common/chat/c
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
 import { enforceTaskBreakdownPrompt } from '@/common/chat/slash/antigravityCommands';
 import { loadKnowledgeRepoMaps, resolveEntityKnowledgeInstructions } from '@/renderer/components/knowledge';
+import { buildOrgTeamKnowledge } from '../store/orgTeamKnowledge';
 import { buildOrgDirectory, getOrgDirectoryPrompt } from './orgDirectory';
 import {
   MAX_DELEGATION_DEPTH,
@@ -2913,9 +2914,9 @@ export class OrgDelegationEngine {
           projectId: orgProj?.id || foundProject?.id,
           projectRepoIds: orgProj?.context?.repos,
         });
-        const teamDirective = projKnowledge.instructions
-          ? `${projKnowledge.instructions}\n\n---\n${userPrompt}`
-          : userPrompt;
+        const knowledge = await buildOrgTeamKnowledge(backendTeamId);
+        const instructions = knowledge || projKnowledge.instructions;
+        const teamDirective = instructions ? `${instructions}\n\n---\n${userPrompt}` : userPrompt;
         await ipcBridge.team.sendMessage.invoke({
           team_id: backendTeamId,
           input: teamDirective,

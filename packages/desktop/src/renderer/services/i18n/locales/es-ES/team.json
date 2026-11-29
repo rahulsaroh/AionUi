@@ -420,6 +420,17 @@
       "openAfterMove": "Switch to Organization and open after moving",
       "success": "Moved to Organization",
       "failed": "Failed to move to Organization"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "knowledgeRepos": {
@@ -472,7 +483,8 @@
     "conflictsWarning": "Conflictos de reglas detectados: prevaleció el repositorio de mayor prioridad.",
     "refAutoPlaceholder": "Rama o etiqueta (detectar predeterminada)",
     "subpathPlaceholder": "Subruta (opcional, p. ej. docs/playbook)",
-    "repoMapIndexed": "Mapa de archivos indexado"
+    "repoMapIndexed": "Mapa de archivos indexado",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "handbook": {
     "title": "Employee Handbook",

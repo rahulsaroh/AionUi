@@ -17,6 +17,7 @@ import { validateOrgFolder } from '../utils/orgPathUtils';
 import { buildOrgDirectory, findOrgOwners } from '../utils/orgDirectory';
 import { addProjectMemberSource, createTeamShell, removeProjectMemberSource } from '../utils/orgCoherence';
 import { createProjectBackendTeam } from './orgBackendTeam';
+import { buildOrgTeamKnowledge } from './orgTeamKnowledge';
 import { resolveEntityKnowledgeInstructions } from '@/renderer/components/knowledge';
 import type {
   ITeamRunStateResponse,
@@ -1081,9 +1082,9 @@ export async function executeOrgToolInStore(
             projectId: resolvedProjectId,
             projectRepoIds: matchedProj?.context?.repos,
           });
-          const teamInput = projKnowledge.instructions
-            ? `${projKnowledge.instructions}\n\n---\n${enrichedText}`
-            : enrichedText;
+          const knowledge = await buildOrgTeamKnowledge(backendTeamId);
+          const instructions = knowledge || projKnowledge.instructions;
+          const teamInput = instructions ? `${instructions}\n\n---\n${enrichedText}` : enrichedText;
           await ipcBridge.team.sendMessage.invoke({
             team_id: backendTeamId,
             input: teamInput,

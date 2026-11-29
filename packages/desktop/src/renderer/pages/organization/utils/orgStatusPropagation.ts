@@ -75,14 +75,15 @@ export function computeOrgStatusPropagation(
     // Department CEO agent
     if (dept.departmentCeoAgent) {
       const dCeo = dept.departmentCeoAgent;
-      if (isWorking(dCeo.id) || isWorking(dCeo.canonicalAgentId)) {
+      if (isWorking(dCeo.id) || (!dCeo.backendSlotId && isWorking(dCeo.canonicalAgentId))) {
         deptHasWorking = true;
         workingNodeIds.add(dCeo.id);
         activeWorkingCount++;
       }
-      if (isError(dCeo.id) || isError(dCeo.canonicalAgentId)) errorNodeIds.add(dCeo.id);
-      if (isQueued(dCeo.id) || isQueued(dCeo.canonicalAgentId)) queuedNodeIds.add(dCeo.id);
-      if (isFinished(dCeo.id) || isFinished(dCeo.canonicalAgentId)) finishedNodeIds.add(dCeo.id);
+      if (isError(dCeo.id) || (!dCeo.backendSlotId && isError(dCeo.canonicalAgentId))) errorNodeIds.add(dCeo.id);
+      if (isQueued(dCeo.id) || (!dCeo.backendSlotId && isQueued(dCeo.canonicalAgentId))) queuedNodeIds.add(dCeo.id);
+      if (isFinished(dCeo.id) || (!dCeo.backendSlotId && isFinished(dCeo.canonicalAgentId)))
+        finishedNodeIds.add(dCeo.id);
     }
     if (isWorking(dept.id) || (dept.pmAgentId && isWorking(dept.pmAgentId))) {
       deptHasWorking = true;
@@ -97,26 +98,27 @@ export function computeOrgStatusPropagation(
       // Check Team Lead & HR
       if (team.teamLeadAgent) {
         const lead = team.teamLeadAgent;
-        if (isWorking(lead.id) || isWorking(lead.canonicalAgentId)) {
+        if (isWorking(lead.id) || (!lead.backendSlotId && isWorking(lead.canonicalAgentId))) {
           teamHasWorking = true;
           workingNodeIds.add(lead.id);
           activeWorkingCount++;
         }
-        if (isError(lead.id) || isError(lead.canonicalAgentId)) errorNodeIds.add(lead.id);
-        if (isQueued(lead.id) || isQueued(lead.canonicalAgentId)) queuedNodeIds.add(lead.id);
-        if (isFinished(lead.id) || isFinished(lead.canonicalAgentId)) finishedNodeIds.add(lead.id);
+        if (isError(lead.id) || (!lead.backendSlotId && isError(lead.canonicalAgentId))) errorNodeIds.add(lead.id);
+        if (isQueued(lead.id) || (!lead.backendSlotId && isQueued(lead.canonicalAgentId))) queuedNodeIds.add(lead.id);
+        if (isFinished(lead.id) || (!lead.backendSlotId && isFinished(lead.canonicalAgentId)))
+          finishedNodeIds.add(lead.id);
       }
 
       if (team.hrCoordinatorAgent) {
         const hr = team.hrCoordinatorAgent;
-        if (isWorking(hr.id) || isWorking(hr.canonicalAgentId)) {
+        if (isWorking(hr.id) || (!hr.backendSlotId && isWorking(hr.canonicalAgentId))) {
           teamHasWorking = true;
           workingNodeIds.add(hr.id);
           activeWorkingCount++;
         }
-        if (isError(hr.id) || isError(hr.canonicalAgentId)) errorNodeIds.add(hr.id);
-        if (isQueued(hr.id) || isQueued(hr.canonicalAgentId)) queuedNodeIds.add(hr.id);
-        if (isFinished(hr.id) || isFinished(hr.canonicalAgentId)) finishedNodeIds.add(hr.id);
+        if (isError(hr.id) || (!hr.backendSlotId && isError(hr.canonicalAgentId))) errorNodeIds.add(hr.id);
+        if (isQueued(hr.id) || (!hr.backendSlotId && isQueued(hr.canonicalAgentId))) queuedNodeIds.add(hr.id);
+        if (isFinished(hr.id) || (!hr.backendSlotId && isFinished(hr.canonicalAgentId))) finishedNodeIds.add(hr.id);
       }
 
       if (isWorking(team.id)) {
@@ -135,7 +137,7 @@ export function computeOrgStatusPropagation(
       const allSpecs = [...specialists, ...flatMembers];
 
       allSpecs.forEach((member) => {
-        const memberWorking = isWorking(member.id) || isWorking(member.canonicalAgentId);
+        const memberWorking = isWorking(member.id) || (!member.backendSlotId && isWorking(member.canonicalAgentId));
         if (memberWorking) {
           teamHasWorking = true;
           workingNodeIds.add(member.id);
@@ -152,13 +154,13 @@ export function computeOrgStatusPropagation(
           }
         }
 
-        if (isError(member.id) || isError(member.canonicalAgentId)) {
+        if (isError(member.id) || (!member.backendSlotId && isError(member.canonicalAgentId))) {
           errorNodeIds.add(member.id);
         }
-        if (isQueued(member.id) || isQueued(member.canonicalAgentId)) {
+        if (isQueued(member.id) || (!member.backendSlotId && isQueued(member.canonicalAgentId))) {
           queuedNodeIds.add(member.id);
         }
-        if (isFinished(member.id) || isFinished(member.canonicalAgentId)) {
+        if (isFinished(member.id) || (!member.backendSlotId && isFinished(member.canonicalAgentId))) {
           finishedNodeIds.add(member.id);
         }
       });

@@ -10,6 +10,7 @@ import { buildOrgDirectory, getOrgDirectoryPrompt } from './orgDirectory';
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
 import { createAsyncEventQueue } from '@/common/utils';
 import { memberHandbook } from '@/common/adapter/ipcBridge';
+import { buildOrgTeamKnowledge } from '../store/orgTeamKnowledge';
 import {
   loadKnowledgeRepoMaps,
   resolveEntityKnowledgeInstructions,
@@ -132,6 +133,7 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
   }
 
   let cancelled = false;
+  let failed = false;
   const queue = createAsyncEventQueue<AgentTurnEvent>();
   const startedAt = Date.now();
   let latestToolMessages: ToolMessage[] = [];
@@ -190,7 +192,11 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
         projectRepoIds: targetProject?.context?.repos,
         conversationId: convIdForKnowledge,
       });
-      const knowledgeBlock = knowledgeRes.instructions;
+      const teamKnowledge =
+        agent.role === 'team_lead' && targetProject?.backendTeamId
+          ? await buildOrgTeamKnowledge(targetProject.backendTeamId)
+          : '';
+      const knowledgeBlock = [knowledgeRes.instructions, teamKnowledge].filter(Boolean).join('\n\n');
 
       const priorMessages = !conversation?.backendConversationId
         ? (conversation?.messages ?? [])
@@ -255,12 +261,13 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
       });
     } catch (err) {
       if (cancelled) return;
+      failed = true;
       queue.push({
         type: 'error',
         data: { error: err instanceof Error ? err.message : String(err) },
       });
     } finally {
-      onNodeStatusUpdate?.(agent.id, 'recently_finished');
+      onNodeStatusUpdate?.(agent.id, cancelled ? 'idle' : failed ? 'error' : 'recently_finished');
       queue.close();
     }
   })();

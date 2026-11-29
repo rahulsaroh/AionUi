@@ -104,7 +104,8 @@ class GatewayServiceManager {
         return;
       }
 
-      const providers = (await listRes.json()) as Array<{ id: string }>;
+      const result = (await listRes.json()) as { data?: Array<{ id: string }> } | Array<{ id: string }>;
+      const providers = Array.isArray(result) ? result : result.data;
       const exists = Array.isArray(providers) && providers.some((p) => p.id === 'aionui-native-gateway');
 
       if (models.length === 0) {

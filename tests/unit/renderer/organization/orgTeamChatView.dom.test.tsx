@@ -6,11 +6,15 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { OrgTeamChatHeader } from '@/renderer/pages/organization/components/teamChat/OrgTeamChatHeader';
 import { OrgTeamChatSlot } from '@/renderer/pages/organization/components/teamChat/OrgTeamChatSlot';
+import { OrgMessageContent } from '@/renderer/pages/organization/components/teamChat/OrgMessageContent';
+import { splitMessageActivity } from '@/renderer/pages/organization/components/teamChat/messageActivity';
 import { SiderMemberRow } from '@/renderer/components/layout/Sider/SiderMemberRow';
 import { TASK_BREAKDOWN_MARKER } from '@/common/chat/slash/antigravityCommands';
+import { OrgCanvasToolbar } from '@/renderer/pages/organization/components/OrgCanvasToolbar';
 import type { OrgTeamNode, OrgAgentMember, OrgConversation } from '@/types/organization';
 
 const mockTranslate = (key: string, opts?: Record<string, unknown>): string => {
@@ -75,6 +79,110 @@ const mockTeam: OrgTeamNode = {
   status: 'idle',
   lastActiveAt: Date.now(),
 };
+
+describe('Organization activity and canvas controls', () => {
+  it.each(['working', 'queued_next', 'recently_finished', 'error'])(
+    'shows the %s state for the actual teammate',
+    (status) => {
+      storeState = { nodeStatuses: { [mockSpecialist.id]: status } };
+      const { container } = render(<SiderMemberRow member={mockSpecialist} isSelected={false} onNewChat={vi.fn()} />);
+      expect(container.querySelector('[data-agent-status]')).toHaveAttribute('data-agent-status', status);
+      expect(screen.getByText(status.replaceAll('_', ' '))).toBeVisible();
+    }
+  );
+
+  it('does not light up a different teammate sharing the same assistant profile', () => {
+    storeState = { nodeStatuses: { shared: 'working', other: 'working' } };
+    const { container } = render(
+      <SiderMemberRow
+        member={{ ...mockSpecialist, backendSlotId: 'slot', canonicalAgentId: 'shared' }}
+        isSelected={false}
+        onNewChat={vi.fn()}
+      />
+    );
+    expect(container.querySelector('[data-agent-status]')).toHaveAttribute('data-agent-status', 'idle');
+  });
+
+  it('minimizes and restores the command center without changing the viewport', () => {
+    storeState = { hierarchy: { departments: [] }, nodeStatuses: {} };
+    const onFitView = vi.fn();
+    render(
+      <OrgCanvasToolbar
+        direction='TB'
+        onToggleDirection={vi.fn()}
+        onFitView={onFitView}
+        onToggleExpandAll={vi.fn()}
+        isAllExpanded
+        onNewRootDepartment={vi.fn()}
+        onNewProject={vi.fn()}
+        onOpenSeedModal={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(screen.getByText('Chat View')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore controls' }));
+    expect(screen.getByText('Chat View')).toBeVisible();
+    expect(onFitView).not.toHaveBeenCalled();
+  });
+});
+
+describe('Organization message activity disclosure', () => {
+  it('formats reply headings and tables without enabling unsafe HTML or links', () => {
+    const { container } = render(
+      <OrgMessageContent
+        content={
+          '### Immediate Handoffs Ready\n\n| Specialist | Task |\n| --- | --- |\n| **Pipeline Engineer** | Optimize pipeline |\n\n<script>window.untrusted = true</script>\n\n[Unsafe](javascript:alert(1))'
+        }
+      />
+    );
+    expect(screen.getByRole('heading', { name: 'Immediate Handoffs Ready' })).toBeVisible();
+    expect(screen.getByRole('table')).toHaveTextContent('Pipeline Engineer');
+    expect(container.querySelector('script, a[href^="javascript:"]')).toBeNull();
+  });
+  it('hides legacy notices by default while keeping the answer visible, and toggles both ways', () => {
+    render(
+      <OrgMessageContent
+        content={
+          'Agent is waiting for permission/answer: mcp wants to use: list_dir\n\n[Tool: list_dir] Executing list_dir in C:\\project\n\nProject overview'
+        }
+      />
+    );
+    const toggle = screen.getByRole('button', { name: 'Used tools' });
+    expect(screen.getByText('Project overview')).toBeVisible();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/Executing list_dir/)).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByText(/Executing list_dir/)).toBeVisible();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(screen.queryByText(/Executing list_dir/)).not.toBeInTheDocument();
+  });
+
+  it('does not hide errors or code examples that mention tool notices', () => {
+    const content = '```text\n[Tool: read_file] example\n```\n[Inference Error: file unavailable]\nPlease retry.';
+    render(<OrgMessageContent content={content} />);
+    expect(screen.queryByRole('button', { name: 'Used tools' })).not.toBeInTheDocument();
+    expect(splitMessageActivity(content)).toEqual({ reply: content, activity: '' });
+  });
+
+  it('keeps live activity collapsed as further tool notices and the answer arrive', () => {
+    const { rerender } = render(<OrgMessageContent content={'[Tool: read_file] Reading'} />);
+    rerender(<OrgMessageContent content={'[Tool: read_file] Reading\n[Tool: list_dir] Listing\nDone.'} />);
+    expect(screen.getByRole('button', { name: 'Used tools' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/Listing/)).not.toBeInTheDocument();
+    expect(screen.getByText('Done.')).toBeVisible();
+  });
+
+  it('allows keyboard users to reveal and hide live step details', async () => {
+    const user = userEvent.setup();
+    render(<OrgMessageContent content='Reply' activityText='Reading file.ts' />);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Reading file.ts')).toBeVisible();
+    await user.keyboard(' ');
+    expect(screen.queryByText('Reading file.ts')).not.toBeInTheDocument();
+  });
+});
 
 describe('OrgTeamChatHeader', () => {
   it('renders team name, department tag, and all team member tabs', () => {
@@ -170,6 +278,28 @@ describe('OrgTeamChatHeader', () => {
     fireEvent.click(editBtns[0]);
     expect(onEditMember).toHaveBeenCalled();
   });
+
+  it('selects a specialist from the roster and closes the popup', async () => {
+    const user = userEvent.setup();
+    const onSelectMember = vi.fn();
+    render(
+      <OrgTeamChatHeader
+        team={mockTeam}
+        members={[mockTeamLead, mockSpecialist]}
+        activeMemberId='lead-1'
+        viewMode='single'
+        onChangeViewMode={vi.fn()}
+        onSelectMember={onSelectMember}
+      />
+    );
+    const trigger = screen.getByRole('button', { name: /All Teammates/ });
+    await user.click(trigger);
+    const choices = await screen.findAllByRole('button', { name: /Charlie Dev/ });
+    await waitFor(() => expect(getComputedStyle(choices[choices.length - 1]).pointerEvents).not.toBe('none'));
+    await user.click(choices[choices.length - 1]);
+    expect(onSelectMember).toHaveBeenCalledWith('spec-1');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
 });
 
 describe('OrgTeamChatSlot', () => {
@@ -226,7 +356,7 @@ describe('OrgTeamChatSlot', () => {
     expect(screen.getByText('Hi! Ready to coordinate tasks.')).toBeInTheDocument();
   });
 
-  it('triggers onToggleFullscreen when fullscreen button clicked', () => {
+  it('keeps fullscreen available in the compact actions menu', async () => {
     const onToggleFullscreen = vi.fn();
 
     render(
@@ -244,7 +374,8 @@ describe('OrgTeamChatSlot', () => {
       />
     );
 
-    const fullscreenBtn = screen.getByRole('button', { name: /Full screen/i });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const fullscreenBtn = await screen.findByRole('button', { name: /Full screen/i });
     fireEvent.click(fullscreenBtn);
     expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
   });
@@ -338,6 +469,8 @@ describe('OrgTeamChatSlot', () => {
 
     expect(screen.getByText('Create helper file')).toBeInTheDocument();
     expect(screen.queryByText(TASK_BREAKDOWN_MARKER)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activity-summary')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Used tools' }));
     expect(screen.getByTestId('activity-summary')).toBeInTheDocument();
     expect(screen.getByText('helper.ts')).toBeInTheDocument();
     expect(screen.getByText('+2')).toBeInTheDocument();
@@ -437,6 +570,14 @@ describe('OrgChatView with Team Chat Mode', () => {
 
     // In single mode, the single full-screen member is active
     expect(screen.getAllByText('Alice Lead').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('button', { name: /Bob HR/, pressed: false }));
+    expect(screen.getByRole('button', { name: /Bob HR/, pressed: true })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Message Bob HR...')).toBeVisible();
+
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(screen.getByPlaceholderText('Message Charlie Dev...')).toBeVisible();
+    fireEvent.click(screen.getByText('Parallel'));
+    expect(screen.getByRole('button', { name: /Charlie Dev/, pressed: true })).toBeInTheDocument();
   });
 
   describe('SiderMemberRow', () => {

@@ -10,6 +10,8 @@ import { Button, Tooltip } from '@arco-design/web-react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { OrgAgentMember } from '@/types/organization';
+import { useOrgStore } from '@renderer/pages/organization/store/useOrgStore';
+import { initTelemetryBridge } from '@renderer/pages/organization/store/useOrgTelemetryStore';
 
 interface SiderMemberRowProps {
   member: OrgAgentMember;
@@ -33,6 +35,26 @@ export const SiderMemberRow: React.FC<SiderMemberRowProps> = ({
   onNewChat,
 }) => {
   const { t } = useTranslation();
+  React.useEffect(() => {
+    initTelemetryBridge();
+  }, []);
+  const { nodeStatuses } = useOrgStore();
+  const status =
+    nodeStatuses?.[member.id] ||
+    (!member.backendSlotId && nodeStatuses?.[member.canonicalAgentId]) ||
+    member.status ||
+    'idle';
+  const statusColor =
+    status === 'working'
+      ? 'rgb(var(--link-6))'
+      : status === 'error'
+        ? 'rgb(var(--danger-6))'
+        : status === 'queued_next'
+          ? 'rgb(var(--warning-6))'
+          : status === 'recently_finished'
+            ? 'rgb(var(--success-6))'
+            : 'var(--color-text-3)';
+  const statusLabel = t(`team.organization.activity.${status}`, { defaultValue: status.replaceAll('_', ' ') });
   const displayName = member.name === 'Aion CLI' ? 'Shiraj CLI' : member.name;
 
   return (
@@ -82,12 +104,29 @@ export const SiderMemberRow: React.FC<SiderMemberRowProps> = ({
             {isCollapsed ? <Right size={10} /> : <Down size={10} />}
           </span>
         )}
-        <Robot size={12} theme='outline' className='text-primary shrink-0' />
+        <Tooltip content={statusLabel}>
+          <span
+            aria-label={statusLabel}
+            data-agent-status={status}
+            style={{
+              color: statusColor,
+              filter: status === 'working' ? `drop-shadow(0 0 5px ${statusColor})` : undefined,
+            }}
+            className='flex shrink-0'
+          >
+            <Robot size={14} theme='outline' />
+          </span>
+        </Tooltip>
         <span className='truncate text-12px font-medium' title={displayName}>
           {displayName}
         </span>
       </div>
       <div className='flex items-center gap-4px shrink-0'>
+        {status !== 'idle' && status !== 'dormant' && (
+          <span className='text-10px' style={{ color: statusColor }}>
+            {statusLabel}
+          </span>
+        )}
         <span className='text-10px text-t-tertiary truncate max-w-100px'>{member.title || member.role}</span>
         {onEditMember && (
           <Tooltip content={t('team.organization.editTeammate', { defaultValue: 'Edit teammate & knowledge' })}>

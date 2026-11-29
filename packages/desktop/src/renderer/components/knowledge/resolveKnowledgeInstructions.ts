@@ -29,17 +29,12 @@ export async function resolveEntityKnowledgeInstructions(params: {
   projectRepoIds?: string[];
   conversationId?: string;
   forceFullPlaybook?: boolean;
+  strict?: boolean;
 }): Promise<ResolvedKnowledgeResult> {
   try {
     const [memberAssign, projectAssign] = await Promise.all([
-      params.memberKey
-        ? knowledgeRepo.getAssignment(params.memberKey).catch((): KnowledgeAssignment | undefined => undefined)
-        : undefined,
-      params.projectId
-        ? knowledgeRepo
-            .getAssignment(`project:${params.projectId}`)
-            .catch((): KnowledgeAssignment | undefined => undefined)
-        : undefined,
+      params.memberKey ? knowledgeRepo.getAssignment(params.memberKey) : undefined,
+      params.projectId ? knowledgeRepo.getAssignment(`project:${params.projectId}`) : undefined,
     ]);
 
     const mergedRepoIds = Array.from(
@@ -60,11 +55,21 @@ export async function resolveEntityKnowledgeInstructions(params: {
       forceFullPlaybook: params.forceFullPlaybook,
     });
 
+    if (params.strict && !inst?.instructions) {
+      const { default: i18n } = await import('@renderer/services/i18n');
+      throw new Error(
+        i18n.t('team.knowledgeRepos.instructionsUnavailable', {
+          name: params.memberName,
+          defaultValue: 'Attached knowledge for {{name}} is unavailable. Check repository sync and trust status.',
+        })
+      );
+    }
     return {
       instructions: inst?.instructions || '',
       repoIds: mergedRepoIds,
     };
   } catch (err) {
+    if (params.strict) throw err;
     console.warn('[resolveEntityKnowledgeInstructions] Failed to resolve knowledge:', err);
     return { instructions: '', repoIds: [] };
   }

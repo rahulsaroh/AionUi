@@ -1,5 +1,6 @@
 import { ipcBridge } from '@/common';
 import { KnowledgeChip } from '@/renderer/components/knowledge';
+import { buildOrgTeamKnowledge } from '@renderer/pages/organization/store/orgTeamKnowledge';
 import type { ChatFileRef } from '@/common/types/chatFile';
 import type { IConversationMcpStatus, IProvider, TChatConversation, TProviderWithModel } from '@/common/config/storage';
 import { Message, Spin } from '@arco-design/web-react';
@@ -161,15 +162,16 @@ const TeamChatView: React.FC<TeamChatViewProps> = ({
     async ({ input, files }) => {
       if (!team_id) throw new Error('Missing team id for team send');
 
-      // Both modes use the native team runtime without rewriting the user's request.
+      const knowledge = organizationTeam ? await buildOrgTeamKnowledge(team_id, isLeader ? undefined : slot_id) : '';
+      const nativeInput = knowledge ? `${input}\n\n---\n${knowledge}` : input;
       if (isLeader) {
-        const ack = await ipcBridge.team.sendMessage.invoke({ team_id, input, files });
+        const ack = await ipcBridge.team.sendMessage.invoke({ team_id, input: nativeInput, files });
         onTeamRunAck?.(ack);
         if (organizationTeam) onPromptSent?.({ input, files });
         return;
       }
       if (!slot_id) throw new Error('Missing slot id for team agent send');
-      const ack = await ipcBridge.team.sendMessageToAgent.invoke({ team_id, slot_id, input, files });
+      const ack = await ipcBridge.team.sendMessageToAgent.invoke({ team_id, slot_id, input: nativeInput, files });
       onTeamRunAck?.(ack);
       if (organizationTeam) onPromptSent?.({ input, files, slot_id });
     },

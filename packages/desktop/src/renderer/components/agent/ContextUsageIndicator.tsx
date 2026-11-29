@@ -73,7 +73,10 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
     [t('conversation.contextUsage.output'), breakdown?.output_tokens],
     [t('conversation.contextUsage.cachedRead'), breakdown?.cached_read_tokens],
     [t('conversation.contextUsage.cachedWrite'), breakdown?.cached_write_tokens],
-    [t('conversation.contextUsage.cache'), breakdown?.cached_tokens],
+    [
+      t('conversation.contextUsage.cache'),
+      estimated && breakdown?.cached_tokens === 0 ? undefined : breakdown?.cached_tokens,
+    ],
     [t('conversation.contextUsage.thought'), breakdown?.thought_tokens],
   ] as const;
   const summary = rows.filter(([, value]) => validCount(value)).slice(0, 3);
@@ -81,7 +84,7 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
   return (
     <section
       data-testid='context-usage-indicator'
-      className={`mb-8px rounded-12px border border-solid border-b-base bg-fill-0 overflow-hidden text-12px ${className}`}
+      className={`shrink-0 mb-8px rounded-12px border border-solid border-b-base bg-fill-0 overflow-hidden text-12px ${className}`}
     >
       <div className='flex items-center justify-between gap-8px px-12px py-6px'>
         <div className='min-w-0 flex-1'>
@@ -102,7 +105,8 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
           <div className='flex flex-wrap gap-x-12px gap-y-2px text-t-secondary mt-3px'>
             {summary.map(([label, value]) => (
               <span key={label}>
-                {label} {formatTokenCount(value!, locale)}
+                {label} {estimated ? '≈ ' : ''}
+                {formatTokenCount(value!, locale)}
               </span>
             ))}
             {hasContext && (
@@ -111,6 +115,7 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
               </span>
             )}
           </div>
+          {estimated && <div className='text-t-secondary mt-3px'>{t('conversation.contextUsage.estimatedNotice')}</div>}
         </div>
         <Button
           type='text'
@@ -163,7 +168,9 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
               <React.Fragment key={label}>
                 <dt>{label}</dt>
                 <dd className='m-0 text-end text-t-primary'>
-                  {validCount(value) ? formatNumber(value, locale) : t('conversation.contextUsage.notReported')}
+                  {validCount(value)
+                    ? `${estimated ? '≈ ' : ''}${formatNumber(value, locale)}`
+                    : t('conversation.contextUsage.notReported')}
                 </dd>
               </React.Fragment>
             ))}
@@ -210,7 +217,6 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
               t('conversation.contextUsage.contextUnavailable')
             )}
           </div>
-          {estimated && <div className='text-t-secondary'>{t('conversation.contextUsage.estimatedNotice')}</div>}
         </div>
       </div>
     </section>

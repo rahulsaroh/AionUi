@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Button, Tooltip, Dropdown, Menu, Message } from '@arco-design/web-react';
 import {
   FullScreen,
@@ -43,6 +43,7 @@ export const OrgCanvasToolbar: React.FC<OrgCanvasToolbarProps> = ({
   onOpenSeedModal,
 }) => {
   const { t } = useTranslation();
+  const [minimized, setMinimized] = useState(false);
   const {
     hierarchy,
     nodeStatuses,
@@ -163,15 +164,28 @@ export const OrgCanvasToolbar: React.FC<OrgCanvasToolbarProps> = ({
               <NetworkTree size={25} theme='outline' fill='currentColor' />
             </span>
             <div className='min-w-0'>
-              <div className='font-bold text-20px leading-tight text-t-primary'>2D Org Command Center</div>
-              <div className='mt-2px text-12px text-t-secondary'>Visualize · Plan · Organize</div>
+              <div className='font-bold text-20px leading-tight text-t-primary'>
+                {t('team.organization.canvasCommandCenter', { defaultValue: '2D Org Command Center' })}
+              </div>
+              {!minimized && <div className='mt-2px text-12px text-t-secondary'>Visualize · Plan · Organize</div>}
             </div>
           </div>
-          <div className='hidden lg:flex items-center gap-6px rounded-full border border-[var(--color-border-2)] px-10px py-5px text-12px font-medium text-primary'>
-            <span className='size-7px rounded-full bg-primary animate-pulse' /> Ready
-          </div>
+          <Button
+            size='small'
+            type='text'
+            className='!text-primary'
+            onClick={() => setMinimized((value) => !value)}
+            aria-expanded={!minimized}
+          >
+            {minimized
+              ? t('team.organization.restoreCommandCenter', { defaultValue: 'Restore controls' })
+              : t('team.organization.minimizeCommandCenter', { defaultValue: 'Minimize' })}
+          </Button>
         </div>
-        <div className='flex flex-wrap items-center gap-8px px-16px py-12px'>
+        <div
+          hidden={minimized}
+          className={minimized ? 'hidden' : 'flex flex-wrap items-center gap-8px px-16px py-12px'}
+        >
           {/* Back to Chat button */}
           <Button
             size='small'

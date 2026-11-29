@@ -7,6 +7,7 @@
 import { ipcBridge } from '@/common';
 import { isBackendHttpError } from '@/common/adapter/httpBridge';
 import type { IProvider } from '@/common/config/storage';
+import type { GatewayAccount } from '@/common/types/gateway/gatewayTypes';
 import { supportsOpenAiApiMode } from '@/common/utils/modelCapabilities';
 import { Button, Divider, Message, Popconfirm, Collapse, Tag, Switch, Tooltip } from '@arco-design/web-react';
 import {
@@ -27,6 +28,7 @@ import AddModelModal from '@/renderer/pages/settings/components/AddModelModal';
 import AddPlatformModal from '@/renderer/pages/settings/components/AddPlatformModal';
 import { isNewApiPlatform, NEW_API_PROTOCOL_OPTIONS } from '@/renderer/utils/model/modelPlatforms';
 import EditModeModal from '@/renderer/pages/settings/components/EditModeModal';
+import { AccountModal } from '@/renderer/pages/settings/GatewaySettings/AccountModal';
 import AionScrollArea from '@/renderer/components/base/AionScrollArea';
 import TalkToButlerButton from '@/renderer/components/base/TalkToButlerButton';
 import { useProvidersQuery } from '@/renderer/hooks/agent/useModelProviderList';
@@ -112,6 +114,7 @@ const ModelModalContent: React.FC = () => {
   const viewMode = useSettingsViewMode();
   const isPageMode = viewMode === 'page';
   const [collapseKey, setCollapseKey] = useState<Record<string, boolean>>({});
+  const [multiKeyVisible, setMultiKeyVisible] = useState(false);
   const [healthCheckLoading, setHealthCheckLoading] = useState<Record<string, boolean>>({});
   const { data, mutate } = useProvidersQuery();
   const [message, messageContext] = Message.useMessage();
@@ -347,6 +350,11 @@ const ModelModalContent: React.FC = () => {
 
   const headerActions = (
     <>
+      {window.electronAPI?.gatewaySaveAccount && (
+        <Button type='outline' size='small' onClick={() => setMultiKeyVisible(true)}>
+          {t('settings.addMultipleApiKeys')}
+        </Button>
+      )}
       <Button type='text' size='small' onClick={clearAllHealthData} className='!text-t-secondary hover:!text-t-primary'>
         {t('settings.clearStatus')}
       </Button>
@@ -361,6 +369,15 @@ const ModelModalContent: React.FC = () => {
       />
     </>
   );
+
+  const saveMultiKeyAccount = async (account: GatewayAccount): Promise<void> => {
+    const result = await window.electronAPI?.gatewaySaveAccount?.(account);
+    if (!result?.success) {
+      message.error(t('settings.saveModelConfigFailed'));
+      throw new Error('Failed to save multi-key account');
+    }
+    await mutate();
+  };
 
   const supportNote = (
     <div
@@ -386,6 +403,14 @@ const ModelModalContent: React.FC = () => {
       {messageContext}
       {addPlatformModalContext}
       {editModalContext}
+      {multiKeyVisible && (
+        <AccountModal
+          visible
+          initialPlatform='openrouter'
+          onClose={() => setMultiKeyVisible(false)}
+          onSave={saveMultiKeyAccount}
+        />
+      )}
       {addModelModalContext}
 
       {isPageMode ? (

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import en from '@/renderer/services/i18n/locales/en-US/conversation.json';
 import type { TokenUsageData } from '@/common/config/storage';
+import MessageTokenUsage from '@/renderer/pages/conversation/Messages/components/MessageTokenUsage';
 
 let mockLanguage = 'en-US';
 vi.mock('react-i18next', () => ({
@@ -38,6 +39,32 @@ describe('ContextUsageIndicator', () => {
   it('renders nothing without usage', () => {
     const { container } = render(<ContextUsageIndicator tokenUsage={null} context_limit={1000} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('also identifies estimates on the per-message usage badge', () => {
+    render(
+      <MessageTokenUsage
+        tokenUsage={{ total_tokens: 1111, estimated: true, breakdown: { input_tokens: 420, output_tokens: 691 } }}
+      />
+    );
+    expect(screen.getByTestId('message-token-usage')).toHaveTextContent('≈ Total: 1.1K');
+  });
+
+  it('discloses estimates before opening details and does not present an estimated cache zero as reported', async () => {
+    render(
+      <ContextUsageIndicator
+        tokenUsage={{
+          total_tokens: 1111,
+          estimated: true,
+          breakdown: { input_tokens: 420, output_tokens: 691, cached_tokens: 0 },
+        }}
+        context_limit={0}
+      />
+    );
+    expect(screen.getByText('Includes estimated token counts.')).toBeVisible();
+    expect(screen.getByText('Input ≈ 420')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Usage details' }));
+    expect(screen.getByText('Cache', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Not reported');
   });
 
   it('opens and closes details with the keyboard', async () => {

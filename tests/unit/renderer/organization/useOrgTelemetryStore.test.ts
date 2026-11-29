@@ -75,6 +75,14 @@ describe('useOrgTelemetryStore', () => {
     expect(toOrgNodeStatus('idle')).toBe('idle');
   });
 
+  it.each(['paused', 'waiting', 'awaiting_plan_approval'])('shows %s as waiting instead of idle', (status) => {
+    expect(toOrgNodeStatus(status)).toBe('queued_next');
+  });
+
+  it('shows a blocked slot as an error instead of idle', () => {
+    expect(toOrgNodeStatus('blocked')).toBe('error');
+  });
+
   it('simulates slotWorkChanged for a recruited member and lights up member, team, and edges, clearing on idle', async () => {
     // 1. Setup mock org hierarchy and projects
     const hierarchy: OrgHierarchy = {

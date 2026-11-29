@@ -72,6 +72,14 @@ describe('resolveKnowledgeInstructions', () => {
     expect(mockBuildInstructions).not.toHaveBeenCalled();
   });
 
+  it('blocks a strict send when an assigned repository cannot supply instructions', async () => {
+    mockGetAssignment.mockResolvedValue({ repoIds: ['broken-repo'] });
+    mockBuildInstructions.mockResolvedValue({ instructions: '' });
+    await expect(
+      resolveEntityKnowledgeInstructions({ memberKey: 'org:audio', memberName: 'Audio Director', strict: true })
+    ).rejects.toThrow('Attached knowledge for Audio Director is unavailable');
+  });
+
   it('maps org member and project assignments to repo names', async () => {
     mockList.mockResolvedValue([
       { id: 'r1', name: 'Playbook Repo' },

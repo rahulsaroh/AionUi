@@ -90,7 +90,7 @@ describe('Inactivity-based stale timeout and automations', () => {
     expect(result.current.nodeStatuses['spec-member-1']).toBe('idle');
   });
 
-  it('transitions recently_finished to idle after 2000ms', () => {
+  it('keeps completion visible for 30 seconds before returning to idle', () => {
     const { result } = renderHook(() => useOrgStore());
 
     act(() => {
@@ -100,7 +100,7 @@ describe('Inactivity-based stale timeout and automations', () => {
     expect(result.current.nodeStatuses['spec-member-1']).toBe('recently_finished');
 
     act(() => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(30000);
     });
 
     expect(result.current.nodeStatuses['spec-member-1']).toBe('idle');
@@ -186,9 +186,9 @@ describe('Inactivity-based stale timeout and automations', () => {
     expect(result.current.nodeStatuses[dept.id]).toBe('recently_finished');
     expect(result.current.nodeStatuses[team.id]).toBe('recently_finished');
 
-    // Advance 2000ms: auto-fades to idle
+    // Completion stays visible for 30 seconds.
     act(() => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(30000);
     });
 
     expect(result.current.nodeStatuses[rootCeo.id]).toBe('idle');

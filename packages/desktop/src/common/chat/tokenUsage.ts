@@ -198,7 +198,6 @@ export function estimateTurnTokenUsage(assistantContent: string, promptText?: st
     breakdown: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
-      cached_tokens: 0,
     },
   };
 }

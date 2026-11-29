@@ -5,14 +5,15 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Input, Button, Tag, Tooltip, Spin } from '@arco-design/web-react';
-import { Send, Square, AllApplication, Robot, Peoples, User, Loading, Edit, BookOne, Copy } from '@icon-park/react';
+import { Input, Button, Tag, Tooltip, Popover } from '@arco-design/web-react';
+import { Send, Square, AllApplication, Robot, Peoples, User, Edit, BookOne, Copy, More, Crown } from '@icon-park/react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { stripTaskBreakdownPrompt } from '@/common/chat/slash/antigravityCommands';
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
-import MessageToolGroupSummary from '@/renderer/pages/conversation/Messages/components/MessageToolGroupSummary';
+import { OrgMessageContent } from './OrgMessageContent';
 import { OrgModelSelector } from '../OrgModelSelector';
+import styles from './TeamChat.module.css';
 import { isRoleDuplicate } from './OrgTeamChatHeader';
 import type {
   OrgTeamNode,
@@ -61,6 +62,7 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
   onOpenKnowledge,
 }) => {
   const { t } = useTranslation();
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -125,23 +127,29 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
       : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
 
   return (
-    <div className='flex flex-col h-full w-full bg-[var(--color-bg-1)] min-w-0 select-text overflow-hidden'>
+    <section className={styles.slot}>
       {/* Column Header */}
-      <div className='h-46px px-12px border-b border-[var(--color-border-2)] bg-[var(--color-bg-2)] flex items-center justify-between shrink-0 select-none gap-8px'>
-        <div className='flex items-center gap-8px min-w-0'>
+      <div className={styles.slotHeader}>
+        <div className={styles.slotIdentity}>
           <span
             className={classNames(
               'size-24px rounded-6px flex items-center justify-center text-12px shrink-0 border',
               memberColorClass
             )}
           >
-            {isLeader ? '👑' : isHr ? <Peoples size={13} theme='outline' /> : <Robot size={13} theme='outline' />}
+            {isLeader ? (
+              <Crown size={16} />
+            ) : isHr ? (
+              <Peoples size={13} theme='outline' />
+            ) : (
+              <Robot size={13} theme='outline' />
+            )}
           </span>
-          <div className='flex items-center gap-6px min-w-0'>
-            <span className='font-semibold text-12px text-t-primary truncate' title={memberDisplayName}>
+          <div className={styles.slotName}>
+            <span className='text-t-primary' title={memberDisplayName}>
               {memberDisplayName}
             </span>
-            {!isDuplicateRole && (
+            {(isLeader || isHr) && !isDuplicateRole && (
               <Tag
                 size='small'
                 className={classNames(
@@ -152,95 +160,140 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
                 {roleLabel}
               </Tag>
             )}
-            {onEditTeammate && (
-              <Tooltip content={t('team.organization.editTeammate', { defaultValue: 'Edit teammate' })}>
-                <Button
-                  type='text'
-                  size='mini'
-                  icon={<Edit size={12} theme='outline' />}
-                  onClick={() => onEditTeammate(member)}
-                  aria-label='Edit teammate'
-                  className='!px-2px !h-20px text-t-tertiary hover:text-primary shrink-0'
-                />
-              </Tooltip>
-            )}
           </div>
         </div>
 
-        <div className='flex items-center gap-6px shrink-0'>
-          <OrgModelSelector currentModel={member.model} onSelectModel={onSelectModel} disabled={isExecuting} />
-
-          {onOpenKnowledge && (
-            <Tooltip content={t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}>
-              <Button
-                type='text'
-                size='mini'
-                icon={<BookOne size={13} theme='outline' />}
-                onClick={() => onOpenKnowledge(member)}
-                aria-label='Knowledge & Documents'
-                className='!px-4px !h-24px text-t-secondary hover:text-primary'
-              />
-            </Tooltip>
-          )}
-
-          {onEditTeammate && (
-            <Tooltip content={t('team.organization.editTeammate', { defaultValue: 'Edit teammate & knowledge' })}>
-              <Button
-                type='text'
-                size='mini'
-                icon={<Edit size={13} theme='outline' />}
-                onClick={() => onEditTeammate(member)}
-                aria-label='Edit teammate'
-                className='!px-4px !h-24px text-t-secondary hover:text-primary'
-              />
-            </Tooltip>
-          )}
-
-          {/* Running / Idle dot */}
-          <span
-            className={classNames('size-6px rounded-full shrink-0', {
-              'bg-emerald-400 animate-pulse': isExecuting,
-              'bg-emerald-500': !isExecuting,
-            })}
-            title={isExecuting ? 'Running...' : 'Idle'}
-          />
-
-          {/* Fullscreen toggle button */}
-          <Tooltip
-            content={
-              isFullscreen
-                ? t('team.view.parallel', { defaultValue: 'Exit full screen' })
-                : t('team.view.single', { defaultValue: 'Full screen' })
+        <div className={styles.slotControls}>
+          <Button
+            type='text'
+            size='mini'
+            icon={<Copy size={14} />}
+            aria-label={t('common.copy', { defaultValue: 'Copy' })}
+            disabled={messages.length === 0}
+            onClick={() =>
+              void copyToClipboard(messages.map((message) => message.content).join('\n\n'), 'conversation')
             }
+          />
+          {onEditTeammate && (
+            <Button
+              type='text'
+              size='mini'
+              icon={<Edit size={14} />}
+              aria-label={t('team.organization.editTeammate', { defaultValue: 'Edit teammate' })}
+              onClick={() => onEditTeammate(member)}
+            />
+          )}
+          <Popover
+            popupVisible={optionsOpen}
+            onVisibleChange={setOptionsOpen}
+            trigger='click'
             position='bottom'
+            content={
+              <div className={styles.slotOptions}>
+                <OrgModelSelector currentModel={member.model} onSelectModel={onSelectModel} disabled={isExecuting} />
+
+                {onOpenKnowledge && (
+                  <Tooltip content={t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}>
+                    <Button
+                      type='text'
+                      size='mini'
+                      icon={<BookOne size={13} theme='outline' />}
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        onOpenKnowledge(member);
+                      }}
+                      aria-label='Knowledge & Documents'
+                      className='!px-4px !h-24px text-t-secondary hover:text-primary'
+                    >
+                      {t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}
+                    </Button>
+                  </Tooltip>
+                )}
+
+                {/* Running / Idle dot */}
+                <div className='flex items-center gap-6px text-t-secondary'>
+                  <span
+                    className={classNames('size-6px rounded-full shrink-0', {
+                      'bg-emerald-400 animate-pulse': isExecuting,
+                      'bg-emerald-500': !isExecuting,
+                    })}
+                    title={isExecuting ? 'Running...' : 'Idle'}
+                  />
+                  {isExecuting
+                    ? t('team.organization.statusRunning', { defaultValue: 'Running' })
+                    : t('team.organization.statusIdle', { defaultValue: 'Idle' })}
+                </div>
+
+                {/* Fullscreen toggle button */}
+                <Tooltip
+                  content={
+                    isFullscreen
+                      ? t('team.view.parallel', { defaultValue: 'Exit full screen' })
+                      : t('team.view.single', { defaultValue: 'Full screen' })
+                  }
+                  position='bottom'
+                >
+                  <Button
+                    type='text'
+                    size='mini'
+                    onClick={() => {
+                      setOptionsOpen(false);
+                      onToggleFullscreen();
+                    }}
+                    aria-label={
+                      isFullscreen
+                        ? t('team.view.parallel', { defaultValue: 'Exit full screen' })
+                        : t('team.view.single', { defaultValue: 'Full screen' })
+                    }
+                    className='!px-4px !h-24px text-t-secondary hover:text-t-primary'
+                  >
+                    {isFullscreen ? <AllApplication size={14} theme='outline' /> : <Square size={14} theme='outline' />}
+                    {isFullscreen
+                      ? t('team.view.parallel', { defaultValue: 'Parallel' })
+                      : t('team.view.single', { defaultValue: 'Single' })}
+                  </Button>
+                </Tooltip>
+              </div>
+            }
           >
             <Button
               type='text'
               size='mini'
-              onClick={onToggleFullscreen}
-              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
-              className='!px-4px !h-24px text-t-secondary hover:text-t-primary'
-            >
-              {isFullscreen ? <AllApplication size={14} theme='outline' /> : <Square size={14} theme='outline' />}
-            </Button>
-          </Tooltip>
+              icon={<More size={16} />}
+              aria-expanded={optionsOpen}
+              aria-label={t('team.organization.moreActions', { defaultValue: 'More actions' })}
+            />
+          </Popover>
         </div>
       </div>
 
       {/* Messages area */}
-      <div ref={scrollRef} className='flex-1 p-14px overflow-y-auto space-y-12px min-w-0 [scrollbar-width:thin]'>
+      <div
+        ref={scrollRef}
+        className={classNames(
+          styles.messages,
+          styles.scrollSurface,
+          'flex-1 p-14px overflow-y-auto space-y-12px min-w-0 min-h-0'
+        )}
+      >
         {messages.length === 0 ? (
-          <div className='flex flex-col items-center justify-center h-full text-center px-16px text-t-tertiary select-none my-auto py-32px'>
+          <div className={styles.emptyState}>
             <div
               className={classNames(
                 'size-40px rounded-12px flex items-center justify-center text-20px mb-12px border shadow-sm',
                 memberColorClass
               )}
             >
-              {isLeader ? '👑' : isHr ? <Peoples size={20} theme='outline' /> : <Robot size={20} theme='outline' />}
+              {isLeader ? (
+                <Crown size={16} />
+              ) : isHr ? (
+                <Peoples size={20} theme='outline' />
+              ) : (
+                <Robot size={20} theme='outline' />
+              )}
             </div>
             <h4 className='text-13px font-bold text-t-primary mb-4px'>{memberDisplayName}</h4>
-            <div className='relative group max-w-260px'>
+            <div className={classNames(styles.emptyDescription, 'relative group max-w-260px')}>
               <p className='text-11px leading-normal mb-14px'>
                 {isLeader
                   ? t('team.organization.leadPromptDesc', {
@@ -286,7 +339,11 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
             return (
               <div
                 key={msg.id}
-                className={classNames('flex gap-8px w-full', isUser ? 'ml-auto flex-row-reverse' : 'mr-auto')}
+                className={classNames(
+                  !isUser && styles.assistantRow,
+                  'flex gap-8px w-full',
+                  isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'
+                )}
               >
                 <div
                   className={classNames(
@@ -307,7 +364,7 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
 
                 <div
                   className={classNames(
-                    'flex flex-col gap-3px min-w-0 max-w-[85%]',
+                    'flex flex-col gap-3px min-w-0 max-w-full',
                     isUser ? 'items-end' : 'items-start'
                   )}
                 >
@@ -328,14 +385,9 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
                     {copiedId === msg.id && <span className='text-9px text-emerald-400 ml-2px'>Copied</span>}
                   </div>
 
-                  {!isUser && msg.toolMessages && msg.toolMessages.length > 0 && (
-                    <div className='w-full'>
-                      <MessageToolGroupSummary messages={msg.toolMessages} durationMs={msg.durationMs} />
-                    </div>
-                  )}
-
                   <div
                     className={classNames(
+                      styles.messageBubble,
                       'p-10px rounded-12px text-12px leading-relaxed border shadow-xs select-text whitespace-pre-wrap break-words',
                       isUser
                         ? 'bg-message-user border-primary/15 text-t-primary rounded-tr-2px'
@@ -344,7 +396,15 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
                           : 'bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px'
                     )}
                   >
-                    {displayContent}
+                    {isUser ? (
+                      displayContent
+                    ) : (
+                      <OrgMessageContent
+                        content={displayContent}
+                        toolMessages={msg.toolMessages}
+                        durationMs={msg.durationMs}
+                      />
+                    )}
 
                     {msg.createdEntities && msg.createdEntities.length > 0 && (
                       <div className='mt-8px flex flex-wrap gap-4px'>
@@ -378,40 +438,29 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
                 memberColorClass
               )}
             >
-              {isLeader ? '👑' : isHr ? <Peoples size={13} theme='outline' /> : <Robot size={13} theme='outline' />}
+              {isLeader ? (
+                <Crown size={16} />
+              ) : isHr ? (
+                <Peoples size={13} theme='outline' />
+              ) : (
+                <Robot size={13} theme='outline' />
+              )}
             </div>
 
-            <div className='flex flex-col gap-4px min-w-0 max-w-[85%]'>
-              {liveToolMessages && liveToolMessages.length > 0 && (
-                <div className='w-full'>
-                  <MessageToolGroupSummary messages={liveToolMessages} />
-                </div>
-              )}
-
-              {liveStepText && (
-                <div className='inline-flex items-center gap-6px px-8px py-3px rounded-full bg-emerald-500/10 border border-emerald-500/20 text-11px text-emerald-400 font-mono self-start'>
-                  <Spin loading size={10} icon={<Loading theme='outline' className='animate-spin' />} />
-                  <span className='truncate'>{liveStepText}</span>
-                  <Button
-                    type='text'
-                    size='mini'
-                    icon={<Copy size={10} theme='outline' />}
-                    onClick={() => void copyToClipboard(liveStepText || '', 'live-step')}
-                    aria-label='Copy step'
-                    className='!px-2px !h-16px text-emerald-400/70 hover:text-emerald-300 ml-2px'
-                  />
-                </div>
-              )}
-
-              {streamingContent && (
+            <div className='flex flex-col gap-4px min-w-0 max-w-full'>
+              {(streamingContent || liveToolMessages?.length || liveStepText) && (
                 <div className='p-10px rounded-12px text-12px leading-relaxed border shadow-xs select-text whitespace-pre-wrap break-words bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px relative group'>
-                  {streamingContent}
+                  <OrgMessageContent
+                    content={streamingContent || ''}
+                    toolMessages={liveToolMessages}
+                    activityText={liveStepText}
+                  />
                   <span className='inline-block w-6px h-12px bg-emerald-400 ml-2px animate-pulse' />
                   <Button
                     type='text'
                     size='mini'
                     icon={<Copy size={11} theme='outline' />}
-                    onClick={() => void copyToClipboard(streamingContent, 'streaming')}
+                    onClick={() => void copyToClipboard(streamingContent || '', 'streaming')}
                     aria-label='Copy streaming content'
                     className='!px-2px !h-16px text-t-tertiary hover:text-primary absolute top-6px right-6px opacity-0 group-hover:opacity-100 transition-opacity'
                   />
@@ -423,8 +472,8 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
       </div>
 
       {/* Input area */}
-      <div className='p-10px border-t border-[var(--color-border-2)] bg-[var(--color-bg-2)] shrink-0'>
-        <div className='flex items-end gap-8px'>
+      <div className={styles.composer}>
+        <div className={styles.inputRow}>
           <Input.TextArea
             value={inputText}
             onChange={setInputText}
@@ -437,7 +486,7 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
             className='!bg-[var(--color-bg-1)] !border-[var(--color-border-2)] focus:!border-primary !rounded-8px text-12px'
             disabled={isExecuting}
           />
-          <div className='flex flex-col gap-4px shrink-0'>
+          <div className={styles.inputActions}>
             <Button
               type='primary'
               size='small'
@@ -459,7 +508,7 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };
 

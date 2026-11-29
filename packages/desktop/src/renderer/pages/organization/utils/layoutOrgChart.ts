@@ -12,6 +12,7 @@ const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   department: { width: 320, height: 170 },
   project: { width: 280, height: 120 },
   team: { width: 280, height: 130 },
+  member: { width: 220, height: 100 },
   sharedMember: { width: 220, height: 80 },
   sharedMemberHeader: { width: 560, height: 36 },
 };

@@ -14,6 +14,24 @@ import type {
   TTeam,
   WorkspaceMode,
 } from '../types/team/teamTypes';
+import type { IProvider } from '../config/storage';
+import type { ApiProviderWithModel } from './apiModelMapper';
+
+/** Resolve the backend placeholder used when provisioning an Aion CLI team member. */
+export function resolveTeamProviderModel(
+  model: ApiProviderWithModel | undefined,
+  providers: IProvider[]
+): ApiProviderWithModel | undefined {
+  if (model?.provider_id !== 'aionrs' || providers.some((provider) => provider.id === model.provider_id)) return;
+  const requested = model.use_model || model.model;
+  const enabled = providers.filter((provider) => provider.enabled !== false && provider.models?.length);
+  const provider =
+    enabled.find((candidate) => candidate.models.includes(requested)) ??
+    (requested === 'default' ? enabled[0] : undefined);
+  if (!provider) return;
+  const selected = provider.models.includes(requested) ? requested : provider.models[0];
+  return { provider_id: provider.id, model: selected, use_model: selected };
+}
 
 // ── Parameter types for team API calls ─────────────────────────────────
 

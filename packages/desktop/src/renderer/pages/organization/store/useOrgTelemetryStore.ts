@@ -46,6 +46,9 @@ export function toOrgNodeStatus(status: string): OrgNodeStatus {
     case 'delegating':
       return 'working';
     case 'queued':
+    case 'paused':
+    case 'waiting':
+    case 'awaiting_plan_approval':
     case 'queued_next':
       return 'queued_next';
     case 'completed':
@@ -53,6 +56,7 @@ export function toOrgNodeStatus(status: string): OrgNodeStatus {
     case 'recently_finished':
       return 'recently_finished';
     case 'error':
+    case 'blocked':
     case 'failed':
       return 'error';
     case 'dormant':

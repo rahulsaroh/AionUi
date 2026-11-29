@@ -41,7 +41,6 @@ import SharedMemberHeaderNode from './components/SharedMemberHeaderNode';
 import OrgCanvasTitleBlock from './components/OrgCanvasTitleBlock';
 import OrgCanvasLegend from './components/OrgCanvasLegend';
 import { layoutOrgChart } from './utils/layoutOrgChart';
-import { generateSharedMemberTethers } from './utils/orgTethers';
 import { createDepartmentShell, createTeamShell } from './utils/orgCoherence';
 import './orgGlow.css';
 import { computeOrgStatusPropagation } from './utils/orgStatusPropagation';
@@ -57,6 +56,7 @@ const nodeTypes: NodeTypes = {
   team: TeamNode,
   project: ProjectNode,
   sharedMember: SharedMemberNode,
+  member: SharedMemberNode,
   sharedMemberHeader: SharedMemberHeaderNode,
 };
 
@@ -64,6 +64,8 @@ const edgeTypes: EdgeTypes = {
   delegation: DelegationEdge,
   tether: SharedMemberTetherEdge,
 };
+
+let lastCanvasViewport = { x: 80, y: 80, zoom: 1 };
 
 const CanvasInner: React.FC = () => {
   const { t } = useTranslation();
@@ -135,12 +137,13 @@ const CanvasInner: React.FC = () => {
     hierarchy.departments.forEach((dept) => {
       dept.teams.forEach((team) => {
         team.specialistMembers.forEach((spec) => {
-          counts[spec.canonicalAgentId] = (counts[spec.canonicalAgentId] || 0) + 1;
-          if (!locations[spec.canonicalAgentId]) locations[spec.canonicalAgentId] = [];
-          if (!locations[spec.canonicalAgentId].includes(team.id)) locations[spec.canonicalAgentId].push(team.id);
-          if (!deptsMap[spec.canonicalAgentId]) deptsMap[spec.canonicalAgentId] = new Set();
-          deptsMap[spec.canonicalAgentId].add(dept.name);
-          memberObjMap[spec.canonicalAgentId] = spec;
+          const identity = spec.backendSlotId || spec.id;
+          counts[identity] = (counts[identity] || 0) + 1;
+          if (!locations[identity]) locations[identity] = [];
+          if (!locations[identity].includes(team.id)) locations[identity].push(team.id);
+          if (!deptsMap[identity]) deptsMap[identity] = new Set();
+          deptsMap[identity].add(dept.name);
+          memberObjMap[identity] = spec;
         });
       });
     });
@@ -417,6 +420,7 @@ const CanvasInner: React.FC = () => {
               type: 'team',
               data: {
                 team,
+                externalMembers: true,
                 departmentName: dept.name,
                 orientation: direction,
                 sharedCountsMap,
@@ -459,6 +463,7 @@ const CanvasInner: React.FC = () => {
             type: 'team',
             data: {
               team,
+              externalMembers: true,
               departmentName: dept.name,
               orientation: direction,
               sharedCountsMap,
@@ -494,43 +499,63 @@ const CanvasInner: React.FC = () => {
       }
     });
 
-    // Tier 5: Shared Members Bottom Strip
-    if (sharedPoolMembers.length > 0) {
-      rawNodes.push({
-        id: 'shared-member-header',
-        type: 'sharedMemberHeader',
-        data: {},
-        position: { x: 0, y: 0 },
-      });
-
-      sharedPoolMembers.forEach((sharedItem) => {
-        rawNodes.push({
-          id: `shared-${sharedItem.canonicalId}`,
-          type: 'sharedMember',
-          data: {
-            member: sharedItem.member,
-            departmentsServed: sharedItem.departments,
-            sharedCount: sharedItem.count,
-            onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
-            onHoverMember: (canonicalId: string | null) => setHoveredCanonicalAgentId(canonicalId),
-          },
-          position: { x: 0, y: 0 },
+    // Render each actual teammate once, with a separate connection to each assigned project.
+    const visibleTeamIds = new Set(rawNodes.filter((node) => node.type === 'team').map((node) => node.id));
+    const memberNodeIds = new Set<string>();
+    const connectionIds = new Set<string>();
+    hierarchy.departments.forEach((department) =>
+      department.teams.forEach((team) => {
+        if (!visibleTeamIds.has(team.id) || collapsedTeamMemberIds.has(team.id)) return;
+        const roster = [
+          team.teamLeadAgent,
+          ...(team.hrCoordinatorAgent ? [team.hrCoordinatorAgent] : []),
+          ...team.specialistMembers,
+        ];
+        const projectParents = rawEdges
+          .filter((edge) => edge.target === team.id && edge.source.startsWith('project-'))
+          .map((edge) => edge.source);
+        const parents = projectParents.length > 0 ? projectParents : [team.id];
+        roster.forEach((member) => {
+          const memberNodeId = `member-${member.backendSlotId || member.id}`;
+          if (!memberNodeIds.has(memberNodeId)) {
+            memberNodeIds.add(memberNodeId);
+            rawNodes.push({
+              id: memberNodeId,
+              type: 'member',
+              position: { x: 0, y: 0 },
+              data: {
+                member,
+                orientation: direction,
+                departmentsServed: [],
+                sharedCount: 1,
+                onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
+                onHoverMember: (canonicalId: string | null) => setHoveredCanonicalAgentId(canonicalId),
+              },
+            });
+          }
+          parents.forEach((parent) => {
+            const edgeId = `edge-${parent}->${memberNodeId}`;
+            if (connectionIds.has(edgeId)) return;
+            connectionIds.add(edgeId);
+            rawEdges.push({
+              id: edgeId,
+              source: parent,
+              target: memberNodeId,
+              type: 'delegation',
+              data: { deptColor: department.color },
+            });
+          });
         });
-      });
-
-      // Generate tethers cleanly connecting each shared member to their teams
-      const existingNodeIdSet = new Set(rawNodes.map((n) => n.id));
-      const tethers = generateSharedMemberTethers(sharedPoolMembers, existingNodeIdSet);
-      rawEdges.push(...tethers);
-    }
+      })
+    );
 
     const layouted = layoutOrgChart(rawNodes, rawEdges, direction);
     setNodes(layouted.nodes);
     setEdges(layouted.edges);
-    setTimeout(() => void fitView({ padding: 0.25, duration: 400 }), 50);
   }, [
     hierarchy,
     collapsedBranchIds,
+    collapsedTeamMemberIds,
     direction,
     hoveredCanonicalAgentId,
     setHoveredCanonicalAgentId,
@@ -546,7 +571,6 @@ const CanvasInner: React.FC = () => {
     addSubTeam,
     openProjectModal,
     projects,
-    fitView,
     setNodes,
     setEdges,
     t,
@@ -582,7 +606,12 @@ const CanvasInner: React.FC = () => {
     return edges.map((edge) => {
       if (edge.type === 'delegation') {
         const isPathHighlighted = highlightedEdgeIdSet.has(edge.id);
-        const isWorkingPath = propagation.workingEdgeIds.has(edge.id);
+        const targetMember = nodes.find((node) => node.id === edge.target && node.type === 'member')?.data.member as
+          | OrgAgentMember
+          | undefined;
+        const isWorkingPath =
+          propagation.workingEdgeIds.has(edge.id) ||
+          Boolean(targetMember && nodeStatuses[targetMember.id] === 'working');
         const isDimmed = Boolean(hoveredNodeId) && !isPathHighlighted && !isWorkingPath;
         return {
           ...edge,
@@ -616,13 +645,34 @@ const CanvasInner: React.FC = () => {
 
       return edge;
     });
-  }, [edges, highlightedEdgeIdSet, hoveredNodeId, activeSharedAgentId, propagation]);
+  }, [edges, nodes, nodeStatuses, highlightedEdgeIdSet, hoveredNodeId, activeSharedAgentId, propagation]);
 
   // Compute matching nodes based on activeFilter (All / Active / Dormant / Shared)
   const matchingNodeIdSet = useMemo(() => {
     if (activeFilter === 'all') return null;
 
     const matched = new Set<string>();
+    nodes
+      .filter((node) => node.type === 'member')
+      .forEach((node) => {
+        const member = node.data.member as OrgAgentMember;
+        const status = nodeStatuses[member.id] || member.status;
+        const appearsInTeams = hierarchy.departments
+          .flatMap((department) => department.teams)
+          .filter((team) =>
+            [
+              team.teamLeadAgent,
+              ...(team.hrCoordinatorAgent ? [team.hrCoordinatorAgent] : []),
+              ...team.specialistMembers,
+            ].some((candidate) => (candidate.backendSlotId || candidate.id) === (member.backendSlotId || member.id))
+          );
+        if (
+          (activeFilter === 'active' && status === 'working') ||
+          (activeFilter === 'dormant' && computeLifecycleStatus(member.lastActiveAt, status) === 'dormant') ||
+          (activeFilter === 'shared' && appearsInTeams.length > 1)
+        )
+          matched.add(node.id);
+      });
 
     if (activeFilter === 'active') {
       // Active = any node directly working or with a working descendant
@@ -650,7 +700,7 @@ const CanvasInner: React.FC = () => {
     }
 
     return matched;
-  }, [activeFilter, propagation.workingNodeIds, hierarchy, nodeStatuses, sharedPoolMembers, agentLocationMap]);
+  }, [activeFilter, nodes, propagation.workingNodeIds, hierarchy, nodeStatuses, sharedPoolMembers, agentLocationMap]);
 
   // Display nodes with filter dimming applied: non-matching nodes are dimmed while structure remains visible
   const displayNodes = useMemo(() => {
@@ -748,8 +798,10 @@ const CanvasInner: React.FC = () => {
         edgeTypes={edgeTypes}
         minZoom={0.2}
         maxZoom={1.6}
-        fitView
-        fitViewOptions={{ padding: 0.25 }}
+        defaultViewport={lastCanvasViewport}
+        onMoveEnd={(_event, viewport) => {
+          lastCanvasViewport = viewport;
+        }}
         proOptions={{ hideAttribution: true }}
       >
         <Background color='rgba(99, 102, 241, 0.15)' gap={24} size={1} />

@@ -8,6 +8,7 @@ import React from 'react';
 import { Tag, Tooltip } from '@arco-design/web-react';
 import { Handle, Position } from '@xyflow/react';
 import { LinkOne } from '@icon-park/react';
+import { useTranslation } from 'react-i18next';
 import type { OrgAgentMember, OrgNodeStatus } from '@/types/organization';
 import { ORG_THEME_PALETTE, computeLifecycleStatus, getMemberAccentColor } from '../utils/orgTheme';
 import { useOrgStore } from '../store/useOrgStore';
@@ -35,19 +36,21 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
   onHover,
   onClick,
 }) => {
+  const { t } = useTranslation();
   const { nodeStatuses, hoveredCanonicalAgentId, selectedCanonicalAgentId, isSimulating, simulationMessage } =
     useOrgStore();
   const { activityTicker } = useOrgTelemetryStore();
 
+  const memberIdentity = member.backendSlotId ? member.id : member.canonicalAgentId || member.id;
   const isShared = sharedCount > 1 || departmentsServed.length > 1;
   const isHighlighted =
     externalHighlighted ||
-    (hoveredCanonicalAgentId && hoveredCanonicalAgentId === member.canonicalAgentId) ||
-    (selectedCanonicalAgentId && selectedCanonicalAgentId === member.canonicalAgentId);
+    (hoveredCanonicalAgentId && hoveredCanonicalAgentId === memberIdentity) ||
+    (selectedCanonicalAgentId && selectedCanonicalAgentId === memberIdentity);
 
   // Check live status
   const currentStatus: OrgNodeStatus =
-    nodeStatuses[member.id] || nodeStatuses[member.canonicalAgentId] || member.status || 'idle';
+    nodeStatuses[member.id] || (!member.backendSlotId && nodeStatuses[memberIdentity]) || member.status || 'idle';
   const effectiveStatus = computeLifecycleStatus(member.lastActiveAt, currentStatus);
   const theme = ORG_THEME_PALETTE[effectiveStatus];
 
@@ -57,7 +60,7 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
   const isFinished = effectiveStatus === 'recently_finished';
   const isDormant = effectiveStatus === 'dormant';
 
-  const memberAccent = getMemberAccentColor(member.canonicalAgentId || member.id);
+  const memberAccent = getMemberAccentColor(memberIdentity || member.id);
 
   // If busy in another department
   const isBusyElsewhere =
@@ -65,7 +68,7 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
     currentDepartmentName &&
     member.busyInDepartmentName !== currentDepartmentName;
 
-  const currentActivity = activityTicker[member.id] || activityTicker[member.canonicalAgentId];
+  const currentActivity = activityTicker[member.id] || activityTicker[memberIdentity];
   const activeDirective =
     currentActivity?.message || (isSimulating ? simulationMessage : null) || 'Executing autonomous specialist turn';
 
@@ -141,11 +144,11 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
     return (
       <Tooltip content={tooltipContent} position='top' triggerProps={{ mouseEnterDelay: 200, mouseLeaveDelay: 100 }}>
         <div
-          onMouseEnter={() => onHover?.(member.canonicalAgentId)}
+          onMouseEnter={() => onHover?.(memberIdentity)}
           onMouseLeave={() => onHover?.(null)}
           onClick={(e) => {
             e.stopPropagation();
-            onClick?.(member.canonicalAgentId);
+            onClick?.(memberIdentity);
           }}
           style={{
             borderColor: isError ? '#EF4444' : isWorking || isHighlighted ? memberAccent : `${memberAccent}88`,
@@ -167,7 +170,7 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
           <Handle
             type='source'
             position={Position.Top}
-            id={`shared-${member.canonicalAgentId}-top`}
+            id={`shared-${memberIdentity}-top`}
             className='!bg-indigo-400 !w-8px !h-8px !border-2 !border-[var(--color-bg-2)] hover:!scale-125 transition-transform'
           />
 
@@ -216,7 +219,9 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
               }}
               className='text-9px font-semibold px-4px py-0 rounded shrink-0 font-mono'
             >
-              Shared
+              {isShared
+                ? t('team.organization.filterShared')
+                : t(`team.organization.activity.${effectiveStatus}`, { defaultValue: theme.label })}
             </Tag>
           </div>
 
@@ -255,14 +260,14 @@ export const AgentMemberPill: React.FC<AgentMemberPillProps> = ({
     <Tooltip content={tooltipContent} position='top' triggerProps={{ mouseEnterDelay: 200, mouseLeaveDelay: 100 }}>
       <div
         onMouseEnter={() => {
-          if (isShared) onHover?.(member.canonicalAgentId);
+          if (isShared) onHover?.(memberIdentity);
         }}
         onMouseLeave={() => {
           if (isShared) onHover?.(null);
         }}
         onClick={(e) => {
           e.stopPropagation();
-          onClick?.(member.canonicalAgentId);
+          onClick?.(memberIdentity);
         }}
         style={{
           borderColor: isError

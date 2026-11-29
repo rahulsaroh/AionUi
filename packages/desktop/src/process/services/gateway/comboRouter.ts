@@ -9,6 +9,7 @@ import type { GatewayAccount, GatewayCombo, GatewayTelemetryLog } from '@/common
 import type { GatewayStore } from './gatewayStore';
 import type { QuotaMonitor } from './quotaMonitor';
 import { isAnthropicNative, convertOpenAiToAnthropicPayload } from './anthropicAdapter';
+import { KeyPool } from './keyPool';
 
 type FallbackRecord = {
   accountId: string;
@@ -31,6 +32,12 @@ export class ComboRouter {
   private store: GatewayStore;
   private quotaMonitor: QuotaMonitor;
   private roundRobinIndices: Map<string, number> = new Map();
+  private keyPool = new KeyPool();
+
+  /** Clear remembered key failures for one account. */
+  resetKeys(accountId: string): void {
+    this.keyPool.reset(accountId);
+  }
 
   constructor(store: GatewayStore, quotaMonitor: QuotaMonitor) {
     this.store = store;
@@ -164,20 +171,22 @@ export class ComboRouter {
         };
 
         if (isAnthropic) {
-          headers['x-api-key'] = account.apiKey;
           headers['anthropic-version'] = '2023-06-01';
-        } else {
-          headers.Authorization = `Bearer ${account.apiKey}`;
         }
 
         const payload = isAnthropic ? convertOpenAiToAnthropicPayload(reqBody, model) : { ...reqBody, model };
 
         // oxlint-disable-next-line eslint/no-await-in-loop
-        const res = await fetch(upstreamUrl, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload),
-        });
+        const res = await this.keyPool.execute(account.id, account.apiKey, (key) =>
+          fetch(upstreamUrl, {
+            method: 'POST',
+            headers: {
+              ...headers,
+              ...(isAnthropic ? { 'x-api-key': key } : { Authorization: `Bearer ${key}` }),
+            },
+            body: JSON.stringify(payload),
+          })
+        );
 
         // Record headers for quota tracking
         const resHeaders: Record<string, string> = {};

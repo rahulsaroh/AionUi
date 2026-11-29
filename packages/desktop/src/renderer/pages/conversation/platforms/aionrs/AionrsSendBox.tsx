@@ -774,15 +774,6 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
         onRemove={remove}
         onClear={clear}
       />
-      <ThoughtDisplay
-        thought={thought}
-        running={teamRuntime?.loading ?? running}
-        statusText={teamRuntime?.statusText}
-        externalElapsedSource={Boolean(teamRuntime) || turnStartedAtMs != null}
-        startedAtMs={teamRuntime ? (teamRuntime.startedAtMs ?? null) : turnStartedAtMs}
-        onStop={effectiveHandleStop}
-        onRetryStart={teamRuntime?.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
-      />
       <ContextUsageIndicator
         key={conversation_id}
         tokenUsage={tokenUsage}
@@ -791,6 +782,15 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
         context_limit={current_model?.context_limit ?? 0}
         modelName={current_model?.use_model}
         providerName={current_model?.name}
+      />
+      <ThoughtDisplay
+        thought={thought}
+        running={teamRuntime?.loading ?? running}
+        statusText={teamRuntime?.statusText}
+        externalElapsedSource={Boolean(teamRuntime) || turnStartedAtMs != null}
+        startedAtMs={teamRuntime ? (teamRuntime.startedAtMs ?? null) : turnStartedAtMs}
+        onStop={effectiveHandleStop}
+        onRetryStart={teamRuntime?.onRetryStart ? () => void teamRuntime.onRetryStart?.() : undefined}
       />
       <CrossSessionDisabledBanner />
       <SendBox

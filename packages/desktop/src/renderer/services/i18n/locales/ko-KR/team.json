@@ -420,6 +420,17 @@
       "openAfterMove": "Switch to Organization and open after moving",
       "success": "Moved to Organization",
       "failed": "Failed to move to Organization"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "knowledgeRepos": {
@@ -472,7 +483,8 @@
     "conflictsWarning": "규칙 충돌 감지: 우선순위가 높은 저장소가 적용되었습니다.",
     "refAutoPlaceholder": "브랜치 또는 태그 (기본값 자동 감지)",
     "subpathPlaceholder": "하위 경로 (선택 사항, 예: docs/playbook)",
-    "repoMapIndexed": "파일 맵 인덱싱됨"
+    "repoMapIndexed": "파일 맵 인덱싱됨",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "handbook": {
     "title": "Employee Handbook",

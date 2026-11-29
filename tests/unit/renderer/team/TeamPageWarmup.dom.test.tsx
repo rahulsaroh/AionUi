@@ -1,10 +1,26 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type { TChatConversation } from '@/common/config/storage';
 import type { TTeam } from '@/common/types/team/teamTypes';
+
+const viewModeControl = vi.hoisted(() => ({
+  set: undefined as ((mode: 'single' | 'parallel' | 'board') => void) | undefined,
+}));
+vi.mock('@/renderer/pages/team/hooks/useTeamViewMode', async () => {
+  const actual = await vi.importActual<typeof import('@/renderer/pages/team/hooks/useTeamViewMode')>(
+    '@/renderer/pages/team/hooks/useTeamViewMode'
+  );
+  return {
+    useTeamViewMode: (id: string) => {
+      const result = actual.useTeamViewMode(id);
+      viewModeControl.set = result[1];
+      return result;
+    },
+  };
+});
 
 const {
   getConversationOrNullMock,
@@ -197,6 +213,69 @@ import TeamPage from '@/renderer/pages/team/TeamPage';
 import { resetWarmedUpTeamsForTest } from '@/renderer/pages/team/hooks/useTeamWarmup';
 
 describe('TeamPage teammate warmup wiring', () => {
+  it('reattaches navigation after switching from single chat to overflowing columns', async () => {
+    ensureSessionMock.mockResolvedValue(undefined);
+    localStorage.setItem('team-view-mode-team-1', 'single');
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1200);
+    try {
+      render(
+        <MemoryRouter>
+          <TeamPage team={team()} />
+        </MemoryRouter>
+      );
+      act(() => viewModeControl.set?.('parallel'));
+      const viewport = await screen.findByTestId('team-columns-scroll');
+      await waitFor(() => expect(viewport.parentElement?.querySelector('.end-0')).not.toBeNull());
+      viewport.scrollLeft = 700;
+      fireEvent.scroll(viewport);
+      await waitFor(() => expect(viewport.parentElement?.querySelector('.start-0')).not.toBeNull());
+      expect(viewport.parentElement?.querySelector('.end-0')).toBeNull();
+    } finally {
+      width.mockRestore();
+      scrollWidth.mockRestore();
+    }
+  });
+
+  it('rechecks overflow when teammates are added without resizing the viewport', async () => {
+    ensureSessionMock.mockResolvedValue(undefined);
+    let contentWidth = 500;
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => contentWidth);
+    try {
+      const roster = team();
+      const { rerender } = render(
+        <MemoryRouter>
+          <TeamPage team={roster} />
+        </MemoryRouter>
+      );
+      const viewport = await screen.findByTestId('team-columns-scroll');
+      expect(viewport.parentElement?.querySelector('.end-0')).toBeNull();
+      contentWidth = 1200;
+      rerender(
+        <MemoryRouter>
+          <TeamPage
+            team={{
+              ...roster,
+              assistants: [
+                ...roster.assistants,
+                {
+                  ...roster.assistants[1],
+                  slot_id: 'new-slot',
+                  conversation_id: 'new-conv',
+                  assistant_name: 'New member',
+                },
+              ],
+            }}
+          />
+        </MemoryRouter>
+      );
+      await waitFor(() => expect(viewport.parentElement?.querySelector('.end-0')).not.toBeNull());
+    } finally {
+      width.mockRestore();
+      scrollWidth.mockRestore();
+    }
+  });
   beforeEach(() => {
     resetWarmedUpTeamsForTest();
     vi.clearAllMocks();

@@ -5,6 +5,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button, Form, Input, InputNumber, Message, Modal, Select, Tag } from '@arco-design/web-react';
 import { GATEWAY_PLATFORM_OPTIONS, type GatewayAccount, type GatewayPlatform } from './types';
 
@@ -13,12 +14,14 @@ type AccountModalProps = {
   account?: GatewayAccount | null;
   initialPlatform?: GatewayPlatform;
   onClose: () => void;
-  onSave: (account: GatewayAccount) => void;
+  onSave: (account: GatewayAccount) => void | Promise<void>;
 };
 
 export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, initialPlatform, onClose, onSave }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
   const [googleConnectedEmail, setGoogleConnectedEmail] = useState<string | null>(null);
@@ -110,7 +113,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
 
   const handleFetchModels = async () => {
     const baseUrl = form.getFieldValue('baseUrl') || '';
-    const apiKey = form.getFieldValue('apiKey') || '';
+    const apiKey =
+      ((form.getFieldValue('apiKey') || '') as string)
+        .split(/[,\n]/)
+        .map((key) => key.trim())
+        .find(Boolean) || '';
     if (!baseUrl) {
       Message.warning('Please enter a Base URL first');
       return;
@@ -154,6 +161,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
   };
 
   const handleOk = async () => {
+    setSaving(true);
     try {
       const values = await form.validate();
       const updated: GatewayAccount = {
@@ -172,10 +180,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
         status: account?.status ?? 'active',
         cooldownUntil: account?.cooldownUntil,
       };
-      onSave(updated);
+      await onSave(updated);
       onClose();
     } catch (err) {
       console.warn('[AccountModal] Validation failed:', err);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -194,6 +204,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
       title={account ? 'Edit Provider Account' : 'Connect New Account'}
       visible={visible}
       onOk={handleOk}
+      confirmLoading={saving}
       onCancel={onClose}
       okText='Save Account'
       cancelText='Cancel'
@@ -296,8 +307,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
           </div>
         )}
 
-        <Form.Item label='API Key / Token' field='apiKey'>
-          <Input.Password placeholder='Auto-filled via Google login above, or enter API key manually' />
+        <Form.Item label={t('settings.apiKey')} field='apiKey' extra={t('settings.gatewayMultiApiKeyTip')}>
+          <Input.TextArea rows={4} placeholder={t('settings.apiKeyPlaceholder')} />
         </Form.Item>
 
         <div className='flex items-center justify-between mb-4px'>

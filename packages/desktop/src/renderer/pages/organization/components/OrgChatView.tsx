@@ -30,7 +30,7 @@ import { useNavigate } from 'react-router-dom';
 import { ipcBridge } from '@/common';
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
 import { stripTaskBreakdownPrompt } from '@/common/chat/slash/antigravityCommands';
-import MessageToolGroupSummary from '@/renderer/pages/conversation/Messages/components/MessageToolGroupSummary';
+import { OrgMessageContent } from './teamChat/OrgMessageContent';
 import { useOrgStore, type AutoApprovePermissionsMode } from '../store/useOrgStore';
 import { OrgModelSelector } from './OrgModelSelector';
 import { runAgentTurn, buildAgentSystemContext, type OrgChatTarget } from '../utils/agentTurn';
@@ -38,6 +38,7 @@ import { OrgMasterFolderModal } from './OrgMasterFolderModal';
 import { OrgProposalCard, type StructureProposalData } from './OrgProposalCard';
 import { OrgTeamChatHeader } from './teamChat/OrgTeamChatHeader';
 import { OrgTeamChatSlot } from './teamChat/OrgTeamChatSlot';
+import teamChatStyles from './teamChat/TeamChat.module.css';
 import type { OrgTeamChatViewMode } from './teamChat/types';
 import OrgEntityEditModal from './OrgEntityEditModal';
 import { MemberKnowledgePanel } from '@/renderer/components/knowledge';
@@ -526,13 +527,22 @@ export const OrgChatView: React.FC = () => {
     [effectiveTeam]
   );
 
+  const memberSelectionContextRef = useRef('');
   useEffect(() => {
-    if (activeTargetAgent && teamMembers.some((m) => m.id === activeTargetAgent.id)) {
-      setActiveMemberId(activeTargetAgent.id);
-    } else if (teamMembers.length > 0 && (!activeMemberId || !teamMembers.some((m) => m.id === activeMemberId))) {
-      setActiveMemberId(teamMembers[0].id);
-    }
-  }, [activeTargetAgent, teamMembers, activeMemberId]);
+    const context = `${effectiveTeam?.id}:${activeConversation?.id}:${activeTargetAgent?.id}`;
+    const contextChanged = memberSelectionContextRef.current !== context;
+    memberSelectionContextRef.current = context;
+    setActiveMemberId((previous) => {
+      if (
+        (contextChanged || !teamMembers.some((m) => m.id === previous)) &&
+        activeTargetAgent &&
+        teamMembers.some((m) => m.id === activeTargetAgent.id)
+      ) {
+        return activeTargetAgent.id;
+      }
+      return teamMembers.some((m) => m.id === previous) ? previous : teamMembers[0]?.id || '';
+    });
+  }, [effectiveTeam?.id, activeConversation?.id, activeTargetAgent?.id, teamMembers]);
 
   const activeMemberIdx = teamMembers.findIndex((m) => m.id === activeMemberId);
   const currentMember = teamMembers[activeMemberIdx] || teamMembers[0];
@@ -1552,7 +1562,7 @@ export const OrgChatView: React.FC = () => {
 
   if (isTeamChat && effectiveTeam) {
     return (
-      <div className='flex flex-col h-full w-full bg-[var(--color-bg-1)] overflow-hidden select-text'>
+      <div className={teamChatStyles.workspaceShell}>
         <OrgChatErrorPanel error={openChatError} onDismiss={clearOpenChatError} />
 
         <OrgTeamChatHeader
@@ -1579,7 +1589,7 @@ export const OrgChatView: React.FC = () => {
                   position='right'
                 >
                   <div
-                    className='absolute start-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group select-none'
+                    className='absolute start-8px top-1/2 -translate-y-1/2 h-36px w-36px z-20 flex items-center justify-center cursor-pointer group select-none'
                     style={{ background: 'linear-gradient(90deg, var(--color-bg-1) 40%, transparent)' }}
                     onClick={scrollToPrev}
                   >
@@ -1628,7 +1638,7 @@ export const OrgChatView: React.FC = () => {
               {hasNext && (
                 <Tooltip content={`${t('team.nextMember', { defaultValue: 'Next member' })} (Alt+→)`} position='left'>
                   <div
-                    className='absolute end-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group select-none'
+                    className='absolute end-8px top-1/2 -translate-y-1/2 h-36px w-36px z-20 flex items-center justify-center cursor-pointer group select-none'
                     style={{ background: 'linear-gradient(270deg, var(--color-bg-1) 40%, transparent)' }}
                     onClick={scrollToNext}
                   >
@@ -1644,7 +1654,7 @@ export const OrgChatView: React.FC = () => {
               {canScrollParallelLeft && (
                 <Tooltip content={`${t('team.scrollLeft', { defaultValue: 'Scroll left' })} (Alt+←)`} position='right'>
                   <div
-                    className='absolute start-0 top-0 bottom-0 w-44px z-20 flex items-center justify-center cursor-pointer group select-none pointer-events-auto'
+                    className='absolute start-8px top-1/2 -translate-y-1/2 h-36px w-36px z-20 flex items-center justify-center cursor-pointer group select-none pointer-events-auto'
                     style={{ background: 'linear-gradient(90deg, var(--color-bg-1) 35%, transparent)' }}
                     onClick={() => scrollParallel('left')}
                   >
@@ -1657,7 +1667,11 @@ export const OrgChatView: React.FC = () => {
 
               <div
                 ref={teamScrollContainerRef}
-                className='flex h-full w-full overflow-x-auto overflow-y-hidden [scrollbar-width:thin]'
+                className={classNames(
+                  teamChatStyles.columns,
+                  teamChatStyles.scrollSurface,
+                  'flex h-full w-full overflow-x-auto overflow-y-hidden'
+                )}
                 style={{ scrollSnapType: 'x proximity' }}
               >
                 {teamMembers.map((member, index) => {
@@ -1673,7 +1687,7 @@ export const OrgChatView: React.FC = () => {
                         memberSlotRefs.current[member.id] = el;
                       }}
                       data-slot-id={member.id}
-                      className={classNames('relative h-full flex flex-col', {
+                      className={classNames(teamChatStyles.column, 'relative h-full flex flex-col', {
                         'border-r border-[var(--color-border-2)]': !isLast,
                       })}
                       style={{
@@ -1712,7 +1726,7 @@ export const OrgChatView: React.FC = () => {
               {canScrollParallelRight && (
                 <Tooltip content={`${t('team.scrollRight', { defaultValue: 'Scroll right' })} (Alt+→)`} position='left'>
                   <div
-                    className='absolute end-0 top-0 bottom-0 w-44px z-20 flex items-center justify-center cursor-pointer group select-none pointer-events-auto'
+                    className='absolute end-8px top-1/2 -translate-y-1/2 h-36px w-36px z-20 flex items-center justify-center cursor-pointer group select-none pointer-events-auto'
                     style={{ background: 'linear-gradient(270deg, var(--color-bg-1) 35%, transparent)' }}
                     onClick={() => scrollParallel('right')}
                   >
@@ -2286,12 +2300,6 @@ export const OrgChatView: React.FC = () => {
                       {copiedId === msg.id && <span className='text-9px text-emerald-400 ml-2px'>Copied</span>}
                     </div>
 
-                    {!isUser && msg.toolMessages && msg.toolMessages.length > 0 && (
-                      <div className='w-full'>
-                        <MessageToolGroupSummary messages={msg.toolMessages} durationMs={msg.durationMs} />
-                      </div>
-                    )}
-
                     <div
                       className={classNames(
                         'p-14px rounded-14px text-13px leading-relaxed border shadow-sm select-text whitespace-pre-wrap break-words',
@@ -2302,7 +2310,15 @@ export const OrgChatView: React.FC = () => {
                             : 'bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px'
                       )}
                     >
-                      {displayContent}
+                      {isUser ? (
+                        displayContent
+                      ) : (
+                        <OrgMessageContent
+                          content={displayContent}
+                          toolMessages={msg.toolMessages}
+                          durationMs={msg.durationMs}
+                        />
+                      )}
                       {msg.createdEntities && msg.createdEntities.length > 0 && (
                         <div className='mt-10px flex flex-wrap gap-6px'>
                           {msg.createdEntities.map((ref) => (
@@ -2523,18 +2539,19 @@ export const OrgChatView: React.FC = () => {
                       : t('team.organization.responding', { defaultValue: 'Responding...' })}
                     )
                   </span>
-                  {liveToolMessages.length > 0 && (
-                    <div className='w-full'>
-                      <MessageToolGroupSummary messages={liveToolMessages} />
-                    </div>
-                  )}
                   <div className='p-12px rounded-14px bg-[var(--color-bg-2)] border border-primary/30 text-t-primary rounded-tl-2px flex items-center gap-10px shadow-sm text-12px font-mono relative group'>
                     <Spin dot size={12} />
-                    <span className='text-primary truncate'>
-                      {streamingContent ||
-                        liveStepText ||
-                        t('team.organization.processingDirective', { defaultValue: 'Processing directive...' })}
-                    </span>
+                    <div className='text-primary min-w-0'>
+                      {streamingContent || liveToolMessages.length || liveStepText ? (
+                        <OrgMessageContent
+                          content={streamingContent}
+                          toolMessages={liveToolMessages}
+                          activityText={liveStepText}
+                        />
+                      ) : (
+                        t('team.organization.processingDirective', { defaultValue: 'Processing directive...' })
+                      )}
+                    </div>
                     {streamingContent && (
                       <Button
                         size='mini'

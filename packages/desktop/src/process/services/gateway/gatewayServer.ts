@@ -111,6 +111,7 @@ export class GatewayServer {
 
               // If streaming requested, pipe upstream stream
               if (reqBody.stream) {
+                const { response, targetAccount, targetModel, isAnthropic } = await this.router.executeChat(reqBody);
                 res.writeHead(200, {
                   'Content-Type': 'text/event-stream',
                   'Cache-Control': 'no-cache',
@@ -122,14 +123,6 @@ export class GatewayServer {
                 let totalCachedTokens = 0;
                 let thoughtTokens = 0;
                 let streamedChars = 0;
-
-                const { response, targetAccount, targetModel, isAnthropic } = await this.router.executeChat(
-                  reqBody,
-                  (chunk) => {
-                    streamedChars += chunk.length;
-                    res.write(chunk);
-                  }
-                );
 
                 if (response.body) {
                   const reader = response.body.getReader();

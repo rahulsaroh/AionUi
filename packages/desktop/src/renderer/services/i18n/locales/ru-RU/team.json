@@ -422,6 +422,17 @@
       "openAfterMove": "Switch to Organization and open after moving",
       "success": "Moved to Organization",
       "failed": "Failed to move to Organization"
+    },
+    "canvasCommandCenter": "2D Org Command Center",
+    "minimizeCommandCenter": "Minimize",
+    "restoreCommandCenter": "Restore controls",
+    "activity": {
+      "working": "Working",
+      "queued_next": "Waiting",
+      "recently_finished": "Finished",
+      "error": "Blocked / error",
+      "idle": "Idle",
+      "dormant": "Dormant"
     }
   },
   "knowledgeRepos": {
@@ -474,7 +485,8 @@
     "conflictsWarning": "Обнаружен конфликт правил: приоритет отдан более важному репозиторию.",
     "refAutoPlaceholder": "Ветка или тег (автоопределение по умолчанию)",
     "subpathPlaceholder": "Подпуть (необязательно, напр. docs/playbook)",
-    "repoMapIndexed": "Карта файлов проиндексирована"
+    "repoMapIndexed": "Карта файлов проиндексирована",
+    "instructionsUnavailable": "Attached knowledge for {{name}} is unavailable. Check repository sync and trust status."
   },
   "handbook": {
     "title": "Employee Handbook",

@@ -6,6 +6,8 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { TeamPermissionProvider, useTeamPermission } from '@/renderer/pages/team/hooks/TeamPermissionContext';
 
 const ensureSessionMock = vi.fn();
 // 捕获 agentRuntimeStatusChanged 的订阅回调，供测试手动推送逐个成员事件。
@@ -37,6 +39,25 @@ vi.mock('@/common', () => ({
 import { resetWarmedUpTeamsForTest, useTeamWarmup } from '@/renderer/pages/team/hooks/useTeamWarmup';
 
 describe('useTeamWarmup', () => {
+  it('keeps the config port stable while member readiness changes and reads current blockers', () => {
+    let starting = new Set<string>();
+    const { result, rerender } = renderHook(() => useTeamPermission(), {
+      wrapper: ({ children }) =>
+        createElement(TeamPermissionProvider, {
+          team_id: 'team-1',
+          isLeaderAgent: true,
+          leaderConversationId: 'lead',
+          allConversationIds: ['lead'],
+          runtimeStartingConversationIds: starting,
+          children,
+        }),
+    });
+    const port = result.current!.configOptionsPort;
+    starting = new Set(['lead']);
+    rerender();
+    expect(result.current!.configOptionsPort).toBe(port);
+    expect(port.isConfigOptionBlocked?.('lead', 'model', 'model')).toBe(true);
+  });
   beforeEach(() => {
     resetWarmedUpTeamsForTest();
     ensureSessionMock.mockReset();

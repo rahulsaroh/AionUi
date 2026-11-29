@@ -32,6 +32,7 @@ import {
   teamRoster,
 } from '@/renderer/pages/organization/utils/orgRoster';
 
+import organizationStyles from '@/renderer/pages/organization/components/teamChat/TeamChat.module.css';
 import SiderCommandCard from './SiderCommandCard';
 import SiderNavRow from './SiderNavRow';
 import SiderSearchInput from './SiderSearchInput';
@@ -874,7 +875,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   }
 
   return (
-    <div className='flex flex-col h-full overflow-hidden'>
+    <div className={classNames(organizationStyles.sidebar, 'flex flex-col h-full overflow-hidden')}>
       <div className='flex-1 overflow-y-auto custom-scrollbar'>
         {/* Primary Actions */}
         <div className='px-8px mb-4px flex flex-col gap-2px'>

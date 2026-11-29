@@ -1,4 +1,6 @@
 {
+  "addMultipleApiKeys": "Add multiple API keys",
+  "gatewayMultiApiKeyTip": "Enter keys from your accounts for this provider, one per line or separated by commas. The Hub switches to the next key on invalid credentials, exhausted credits, or rate limits, and keeps using the working key. Select a model under Model Provider Hub (Gateway) in chats.",
   "title": "Settings",
   "skillsHub": {
     "builtinDescriptions": {
@@ -389,8 +391,8 @@
   "pleaseEnterApiKey": "Please enter API Key",
   "pleaseEnterBaseUrl": "Please enter Base URL",
   "pleaseSelectProvider": "Please select a model provider",
-  "multiApiKeyTip": "💡 To add multiple API Keys for auto-rotation, configure in platform edit later",
-  "multiApiKeyEditTip": "Support multiple API Keys, one per line, system will auto-rotate",
+  "multiApiKeyTip": "For automatic fallback across multiple API keys in chats, add your keys in Model Provider Hub.",
+  "multiApiKeyEditTip": "For automatic fallback across multiple API keys in chats, add your keys in Model Provider Hub.",
   "apiKeyPlaceholder": "Enter API Key(s), one per line for multiple keys",
   "editApiKey": "Edit API Keys",
   "testKey": "Test Key",

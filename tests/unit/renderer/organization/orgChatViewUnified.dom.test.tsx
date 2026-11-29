@@ -581,6 +581,8 @@ describe('OrgChatView unified agent turn', () => {
 
     expect(screen.getByText('Clean prompt')).toBeInTheDocument();
     expect(screen.queryByText(TASK_BREAKDOWN_MARKER)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activity-summary')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Used tools' }));
     expect(screen.getByTestId('activity-summary')).toBeInTheDocument();
     expect(screen.getByText('navigation.ts')).toBeInTheDocument();
     expect(screen.getByText('+2')).toBeInTheDocument();

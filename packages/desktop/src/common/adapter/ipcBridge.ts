@@ -105,6 +105,7 @@ import {
   fromApiPaginatedConversations,
   toApiModelOptional,
 } from './apiModelMapper';
+import type { ApiProviderWithModel } from './apiModelMapper';
 import {
   httpDelete,
   httpGet,
@@ -126,6 +127,7 @@ import {
   fromBackendTeamList,
   fromBackendTeamOptional,
   toBackendAssistant,
+  resolveTeamProviderModel,
 } from './teamMapper';
 import {
   absoluteToRelativePath,
@@ -2314,7 +2316,27 @@ export const team = {
     (p) => `/api/teams/${p.team_id}/agents/${p.slot_id}`
   ),
   stop: httpDelete<void, { team_id: string }>((p) => `/api/teams/${p.team_id}/session`),
-  ensureSession: httpPost<void, { team_id: string }>((p) => `/api/teams/${p.team_id}/session`),
+  ensureSession: {
+    provider: () => {},
+    invoke: async ({ team_id }: { team_id: string }): Promise<void> => {
+      const rawTeam = await httpRequest<TTeam>('GET', `/api/teams/${team_id}`);
+      const members = rawTeam.assistants.filter((assistant) => assistant.assistant_backend === 'aionrs');
+      if (members.length) {
+        const providers = await httpRequest<IProvider[]>('GET', '/api/providers');
+        for (const member of members) {
+          const memberConversation = await httpRequest<{ model?: ApiProviderWithModel }>(
+            'GET',
+            `/api/conversations/${member.conversation_id}`
+          );
+          const model = resolveTeamProviderModel(memberConversation.model, providers);
+          if (model) {
+            await httpRequest('PATCH', `/api/conversations/${member.conversation_id}`, { model });
+          }
+        }
+      }
+      await httpRequest<void>('POST', `/api/teams/${team_id}/session`, { team_id });
+    },
+  },
   getConfigOptions: httpGet<GetConfigOptionsResponse, { team_id: string; conversation_id: string }>(
     (p) => `/api/teams/${p.team_id}/conversations/${encodeURIComponent(p.conversation_id)}/config-options`
   ),
