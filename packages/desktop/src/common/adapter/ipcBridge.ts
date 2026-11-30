@@ -2957,7 +2957,11 @@ export const org = {
     }
     return [];
   },
-  saveProjects: async (params: { projects: unknown[]; mode?: 'workplace' | 'organization' }): Promise<boolean> => {
+  saveProjects: async (params: {
+    projects: unknown[];
+    mode?: 'workplace' | 'organization';
+    deletedProjectId?: string;
+  }): Promise<boolean> => {
     if (typeof window !== 'undefined' && window.electronAPI?.orgSaveProjects) {
       return window.electronAPI.orgSaveProjects(params);
     }

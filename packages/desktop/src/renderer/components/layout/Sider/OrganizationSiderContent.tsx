@@ -506,8 +506,13 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     });
   };
 
-  const renderMemberThread = (member: OrgAgentMember, memberChats: OrgConversation[], projectId?: string) => {
-    const memberKey = `${projectId ?? 'dept'}:${member.canonicalAgentId || member.id}`;
+  const renderMemberThread = (
+    member: OrgAgentMember,
+    memberChats: OrgConversation[],
+    projectId?: string,
+    scopeId = projectId ?? member.departmentId ?? 'org'
+  ) => {
+    const memberKey = `${scopeId}:${member.id}`;
     const isCollapsed =
       memberChats.length === 0 ? !collapsedMemberIds.has(memberKey) : collapsedMemberIds.has(memberKey);
     return (
@@ -525,7 +530,11 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
               context: { departmentId: selectedDepartmentId || undefined, projectId },
             })
           }
-          onNewChat={() => handleOpenMemberChat(member.id, projectId, true)}
+          onNewChat={
+            scopeId !== projectId && scopeId !== (member.departmentId ?? 'org')
+              ? undefined
+              : () => handleOpenMemberChat(member.id, projectId, true)
+          }
         />
         {!isCollapsed && (
           <div className='flex flex-col gap-0.5px pl-16px pr-4px py-1px border-l border-[var(--color-border-2)]/20 ml-10px'>
@@ -1230,7 +1239,10 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                       />
                                       <div className='flex flex-col gap-1px pl-16px'>
                                         {conversations
-                                          .filter((chat) => chat.teamId === team.id && !chat.projectId)
+                                          .filter(
+                                            (chat) =>
+                                              chat.teamId === team.id && !chat.projectId && chat.type !== 'agent_direct'
+                                          )
                                           .toSorted((a, b) => b.timestamp - a.timestamp)
                                           .map((chat) => (
                                             <SiderChatRow
@@ -1255,7 +1267,11 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                               member,
                                               chatsWithMember(conversations, member, allAgentMembers, {
                                                 departments: hierarchy.departments,
-                                              }).filter((c) => c.messages.length > 0 || c.id === selectedConversationId)
+                                              }).filter(
+                                                (c) => c.messages.length > 0 || c.id === selectedConversationId
+                                              ),
+                                              undefined,
+                                              team.id
                                             )
                                           )}
                                         </div>

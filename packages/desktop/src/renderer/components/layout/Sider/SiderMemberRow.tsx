@@ -21,7 +21,7 @@ interface SiderMemberRowProps {
   onToggleCollapse?: () => void;
   onSelectMember?: () => void;
   onEditMember?: () => void;
-  onNewChat: () => void;
+  onNewChat?: () => void;
 }
 
 export const SiderMemberRow: React.FC<SiderMemberRowProps> = ({
@@ -143,27 +143,29 @@ export const SiderMemberRow: React.FC<SiderMemberRowProps> = ({
             />
           </Tooltip>
         )}
-        <Tooltip
-          content={t('team.organization.newMemberChat', {
-            defaultValue: 'New chat with {{name}}',
-            name: member.name,
-          })}
-        >
-          <Button
-            type='text'
-            size='mini'
-            icon={<Plus size={12} theme='outline' />}
-            aria-label={t('team.organization.newMemberChat', {
+        {onNewChat && (
+          <Tooltip
+            content={t('team.organization.newMemberChat', {
               defaultValue: 'New chat with {{name}}',
               name: member.name,
             })}
-            className='!size-18px !p-0 rounded flex items-center justify-center text-t-tertiary hover:text-primary hover:bg-fill-3 opacity-80 group-hover:opacity-100 transition-opacity'
-            onClick={(event) => {
-              event.stopPropagation();
-              onNewChat();
-            }}
-          />
-        </Tooltip>
+          >
+            <Button
+              type='text'
+              size='mini'
+              icon={<Plus size={12} theme='outline' />}
+              aria-label={t('team.organization.newMemberChat', {
+                defaultValue: 'New chat with {{name}}',
+                name: member.name,
+              })}
+              className='!size-18px !p-0 rounded flex items-center justify-center text-t-tertiary hover:text-primary hover:bg-fill-3 opacity-80 group-hover:opacity-100 transition-opacity'
+              onClick={(event) => {
+                event.stopPropagation();
+                onNewChat();
+              }}
+            />
+          </Tooltip>
+        )}
       </div>
     </div>
   );

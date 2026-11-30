@@ -250,6 +250,23 @@ describe('Organization SQLite Persistence & Migration v33', () => {
     expect(loaded?.mode).toBe('organization');
   });
 
+  it('deletes a project only from the requested scope and keeps its sibling', async () => {
+    const service = new OrgStorageService(db);
+    const kept: OrgProject = {
+      id: 'keep-assignment',
+      name: 'News',
+      departmentId: 'dept-eng',
+      teamIds: ['team-news'],
+      status: 'active',
+    };
+    const duplicate: OrgProject = { ...kept, id: 'remove-assignment', teamIds: [] };
+    await service.saveProjects([kept, duplicate], 'organization');
+    await service.saveProjects([], 'workplace', duplicate.id);
+    expect((await service.getProjects('organization')).map((project) => project.id)).toContain(duplicate.id);
+    await service.saveProjects([], 'organization', duplicate.id);
+    expect((await service.getProjects('organization')).map((project) => project.id)).toEqual([kept.id]);
+  });
+
   it('skips invalid project rows during saveProjects without rejecting valid rows', async () => {
     const service = new OrgStorageService(db);
     const validProj: OrgProject = {

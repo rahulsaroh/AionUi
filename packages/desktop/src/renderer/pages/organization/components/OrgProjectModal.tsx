@@ -255,8 +255,11 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
       okText: t('common.delete', { defaultValue: 'Delete' }),
       cancelText: t('common.cancel', { defaultValue: 'Cancel' }),
       okButtonProps: { status: 'danger' },
-      onOk: () => {
-        deleteOrgProject(project.id);
+      onOk: async () => {
+        if (!(await deleteOrgProject(project.id))) {
+          Message.error(t('common.deleteFailed'));
+          return false;
+        }
         Message.success(t('team.organization.projectDeleted', { defaultValue: 'Project deleted' }));
         onClose();
       },

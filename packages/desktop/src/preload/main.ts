@@ -277,7 +277,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   orgGetMembers: () => ipcRenderer.invoke('org:getMembers'),
   orgSaveMembers: (members: unknown[]) => ipcRenderer.invoke('org:saveMembers', members),
   orgGetProjects: (params?: { mode?: 'workplace' | 'organization' }) => ipcRenderer.invoke('org:getProjects', params),
-  orgSaveProjects: (params: { projects: unknown[]; mode?: 'workplace' | 'organization' }) =>
+  orgSaveProjects: (params: { projects: unknown[]; mode?: 'workplace' | 'organization'; deletedProjectId?: string }) =>
     ipcRenderer.invoke('org:saveProjects', params),
   orgScanFolder: (params: {
     targetDir: string;

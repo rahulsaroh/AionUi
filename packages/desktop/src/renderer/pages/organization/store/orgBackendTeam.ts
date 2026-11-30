@@ -5,6 +5,10 @@
  */
 
 import { ipcBridge } from '@/common';
+import type { TeamAssistant, TTeam } from '@/common/types/team/teamTypes';
+import type { OrgAgentMember, OrgTeamNode } from '@/types/organization';
+import { teamRoster } from '../utils/orgRoster';
+import { getAssignmentSlots, saveAssignmentSlots } from './useOrgStore';
 import type { ICreateTeamParams, TeamAssistantInput } from '@/common/adapter/teamMapper';
 import { assistantRuntimeKey, type Assistant } from '@/common/types/agent/assistantTypes';
 import { resolveDefaultTeamAgentModel } from '@renderer/pages/team/components/teamCreateModelResolver';
@@ -148,9 +152,79 @@ export async function createProjectBackendTeam(params: CreateProjectBackendTeamP
   return result.id;
 }
 
+/** Map a permanent employee to their slot in this assignment. Legacy copies carry the employee name and profile. */
+export function assignmentSlotForMember(
+  assignment: TTeam,
+  team: OrgTeamNode,
+  member: OrgAgentMember
+): TeamAssistant | undefined {
+  const bindings = getAssignmentSlots(assignment.id);
+  const binding = bindings?.[member.id];
+  if (binding) return assignment.assistants.find((slot) => slot.slot_id === binding);
+  if (member.id === team.teamLeadAgent.id) return assignment.assistants.find((slot) => slot.role === 'leader');
+  const exact = assignment.assistants.find((slot) => slot.slot_id === member.backendSlotId);
+  if (exact) return exact;
+  const matches = assignment.assistants.filter(
+    (slot) =>
+      slot.role !== 'leader' &&
+      !Object.values(bindings ?? {}).includes(slot.slot_id) &&
+      slot.assistant_name?.trim().toLowerCase() === member.name.trim().toLowerCase() &&
+      (!member.canonicalAgentId ||
+        member.canonicalAgentId === slot.assistant_id ||
+        member.canonicalAgentId === `canonical-${slot.assistant_id}`)
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+const rosterUpdates = new Map<string, Promise<TTeam>>();
+
+export function isSyncingAssignmentRoster(backendTeamId: string): boolean {
+  return rosterUpdates.has(backendTeamId);
+}
+
+/** Provision employees missing from an assignment while retaining its existing conversations. */
+export function syncAssignmentRoster(assignment: TTeam, team: OrgTeamNode): Promise<TTeam> {
+  const pending = rosterUpdates.get(assignment.id);
+  if (pending) return pending;
+  const operation = (async () => {
+    const result = { ...assignment, assistants: [...assignment.assistants] };
+    const bindings = { ...getAssignmentSlots(result.id) };
+    for (const employee of teamRoster(team)) {
+      const existing = assignmentSlotForMember(result, team, employee);
+      if (existing && !Object.entries(bindings).some(([id, slot]) => slot === existing.slot_id && id !== employee.id)) {
+        bindings[employee.id] = existing.slot_id;
+        continue;
+      }
+      if (employee.id === team.teamLeadAgent.id) continue;
+      const assistantId = employee.canonicalAgentId?.replace(/^canonical-/, '');
+      if (!employee.backendSlotId || !assistantId) continue;
+      const created = await ipcBridge.team.addAgent.invoke({
+        team_id: result.id,
+        assistant: {
+          role: 'teammate',
+          assistant_id: assistantId,
+          assistant_name: employee.name,
+          model: employee.model?.modelId,
+          whenToUseHint: employee.title,
+        },
+      });
+      if (!created?.slot_id) throw new Error('Could not add employee to the assignment.');
+      result.assistants.push(created);
+      bindings[employee.id] = created.slot_id;
+      saveAssignmentSlots(result.id, bindings);
+    }
+    saveAssignmentSlots(result.id, bindings);
+    return result;
+  })();
+  rosterUpdates.set(assignment.id, operation);
+  void operation.finally(() => rosterUpdates.delete(assignment.id)).catch(() => {});
+  return operation;
+}
+
 /** Start an independent chat with the current roster and folder, preserving the source history. */
-export async function createTeamChatBackend(sourceId: string): Promise<string> {
-  const source = await ipcBridge.team.get.invoke({ id: sourceId });
+export async function createTeamChatBackend(sourceId: string, orgTeam?: OrgTeamNode): Promise<string> {
+  const existing = await ipcBridge.team.get.invoke({ id: sourceId });
+  const source = existing && orgTeam ? await syncAssignmentRoster(existing, orgTeam) : existing;
   if (!source?.assistants.some((assistant) => assistant.role === 'leader')) {
     throw new Error('The team has no available leader.');
   }

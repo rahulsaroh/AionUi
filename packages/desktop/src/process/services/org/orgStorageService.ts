@@ -478,7 +478,11 @@ export class OrgStorageService {
     }
   }
 
-  public async saveProjects(projects: OrgProject[], mode?: 'workplace' | 'organization'): Promise<boolean> {
+  public async saveProjects(
+    projects: OrgProject[],
+    mode?: 'workplace' | 'organization',
+    deletedProjectId?: string
+  ): Promise<boolean> {
     if (!Array.isArray(projects)) {
       console.error('[OrgStorageService] Invalid projects payload shape: not an array');
       return false;
@@ -503,6 +507,12 @@ export class OrgStorageService {
            updated_at = excluded.updated_at`
       );
       db.transaction(() => {
+        if (deletedProjectId && mode) {
+          db.prepare("DELETE FROM org_projects WHERE id = ? AND COALESCE(mode, 'organization') = ?").run(
+            deletedProjectId,
+            mode
+          );
+        }
         for (const p of projects) {
           if (!validateProjectShape(p)) {
             console.warn('[OrgStorageService] Skipping invalid project row:', p);

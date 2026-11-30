@@ -198,7 +198,7 @@ describe('useOrgStore.openChat', () => {
       await result.current.openTeamChat('team-1', true);
     });
     expect(readStoredConversations().map((chat) => chat.backendTeamId)).toEqual(['native-2', 'original-runtime']);
-    expect(teamBackends.clone).toHaveBeenCalledWith('original-runtime');
+    expect(teamBackends.clone).toHaveBeenCalledWith('original-runtime', expect.objectContaining({ id: 'team-1' }));
     expect(teamBackends.create).not.toHaveBeenCalled();
   });
 

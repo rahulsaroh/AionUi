@@ -506,7 +506,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
       okText: t('common.delete', { defaultValue: 'Delete' }),
       cancelText: t('common.cancel', { defaultValue: 'Cancel' }),
       okButtonProps: { status: 'danger' },
-      onOk: () => {
+      onOk: async () => {
         let deleted = false;
         if (isDept) deleted = removeDepartment(data.id);
         else if (isTeam) deleted = removeOrgTeam(data.id);
@@ -519,8 +519,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
           deleteMember(data.id);
           deleted = true;
         } else if (isProject) {
-          deleteOrgProject(data.id);
-          deleted = true;
+          deleted = await deleteOrgProject(data.id);
         }
         if (!deleted) {
           Message.error(t('common.deleteFailed', { defaultValue: 'Could not delete this item.' }));

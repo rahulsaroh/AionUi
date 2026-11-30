@@ -459,20 +459,16 @@ export const OrgChatView: React.FC = () => {
     if (effectiveTeam?.teamLeadAgent) {
       membersList.push({ ...effectiveTeam.teamLeadAgent, role: effectiveTeam.teamLeadAgent.role || 'lead' });
       seenIds.add(effectiveTeam.teamLeadAgent.id);
-      if (effectiveTeam.teamLeadAgent.canonicalAgentId) seenIds.add(effectiveTeam.teamLeadAgent.canonicalAgentId);
     }
     if (effectiveTeam?.hrCoordinatorAgent) {
       membersList.push({ ...effectiveTeam.hrCoordinatorAgent, role: effectiveTeam.hrCoordinatorAgent.role || 'hr' });
       seenIds.add(effectiveTeam.hrCoordinatorAgent.id);
-      if (effectiveTeam.hrCoordinatorAgent.canonicalAgentId)
-        seenIds.add(effectiveTeam.hrCoordinatorAgent.canonicalAgentId);
     }
     if (effectiveTeam?.specialistMembers) {
-      for (const spec of effectiveTeam.specialistMembers) {
-        if (!seenIds.has(spec.id) && (!spec.canonicalAgentId || !seenIds.has(spec.canonicalAgentId))) {
+      for (const spec of teamRoster(effectiveTeam)) {
+        if (!seenIds.has(spec.id)) {
           membersList.push({ ...spec, role: spec.role || 'specialist' });
           seenIds.add(spec.id);
-          if (spec.canonicalAgentId) seenIds.add(spec.canonicalAgentId);
         }
       }
     }
@@ -480,10 +476,9 @@ export const OrgChatView: React.FC = () => {
     if (activeProject) {
       const projMembers = listProjectTeamMembers(activeProject, activeDept, allAgentMembers);
       for (const m of projMembers) {
-        if (!seenIds.has(m.id) && (!m.canonicalAgentId || !seenIds.has(m.canonicalAgentId))) {
+        if (!seenIds.has(m.id)) {
           membersList.push({ ...m, role: m.role || 'specialist' });
           seenIds.add(m.id);
-          if (m.canonicalAgentId) seenIds.add(m.canonicalAgentId);
         }
       }
     }

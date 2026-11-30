@@ -6,7 +6,7 @@
 
 import React, { useMemo, useState } from 'react';
 import useSWR from 'swr';
-import { Button, Message, Spin } from '@arco-design/web-react';
+import { Button, Spin } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import TeamPage from '@renderer/pages/team/TeamPage';
@@ -14,6 +14,7 @@ import OrganizationCanvasView from './OrganizationCanvasView';
 import OrgChatView from './components/OrgChatView';
 import { OrgMasterFolderModal } from './components/OrgMasterFolderModal';
 import { useOrgStore } from './store/useOrgStore';
+import { syncAssignmentRoster } from './store/orgBackendTeam';
 
 export const OrganizationPage: React.FC = () => {
   const {
@@ -24,24 +25,13 @@ export const OrganizationPage: React.FC = () => {
     selectedProjectId,
     selectedTeamId,
     selectedConversationId,
-    openTeamChat,
     recordTeamChatPrompt,
   } = useOrgStore();
   const { t } = useTranslation();
   const selectedChat = conversations.find((chat) => chat.id === selectedConversationId);
-  const [creatingChat, setCreatingChat] = useState(false);
-  const handleNewChat = async () => {
-    const teamId = selectedChat?.teamId || selectedTeamId;
-    if (!teamId || creatingChat) return;
-    setCreatingChat(true);
-    try {
-      await openTeamChat(teamId, true);
-    } catch (error) {
-      Message.error(String(error));
-    } finally {
-      setCreatingChat(false);
-    }
-  };
+  const orgTeam = hierarchy.departments
+    .flatMap((department) => department.teams)
+    .find((team) => team.id === (selectedChat?.teamId || selectedTeamId));
   const [masterModalDismissed, setMasterModalDismissed] = useState(false);
   const [hasMountedCanvas, setHasMountedCanvas] = useState(() => orgViewMode === 'canvas');
 
@@ -82,8 +72,12 @@ export const OrganizationPage: React.FC = () => {
   } = useSWR(activeBackendTeamId ? `team/${activeBackendTeamId}` : null, async () => {
     const team = await ipcBridge.team.get.invoke({ id: activeBackendTeamId! });
     if (!team?.id) throw new Error('Team is unavailable.');
-    return team;
+    return orgTeam ? syncAssignmentRoster(team, orgTeam) : team;
   });
+  const rosterVersion = orgTeam?.specialistMembers.map((member) => member.id).join(',');
+  React.useEffect(() => {
+    if (activeBackendTeamId && rosterVersion) void retryTeam();
+  }, [activeBackendTeamId, rosterVersion, retryTeam]);
 
   return (
     <>
@@ -96,25 +90,11 @@ export const OrganizationPage: React.FC = () => {
         (selectedConversationId && !selectedChat?.backendTeamId ? (
           <OrgChatView />
         ) : activeBackendTeamId && backendTeam ? (
-          <div className='relative size-full' aria-busy={creatingChat}>
-            <TeamPage
-              key={backendTeam.id}
-              team={backendTeam}
-              onNewChat={
-                selectedChat?.teamId || selectedTeamId
-                  ? () => {
-                      void handleNewChat();
-                    }
-                  : undefined
-              }
-              onChatPromptSent={selectedChat ? (input) => recordTeamChatPrompt(selectedChat.id, input) : undefined}
-            />
-            {creatingChat && (
-              <div className='absolute inset-0 flex items-center justify-center bg-base z-10'>
-                <Spin loading />
-              </div>
-            )}
-          </div>
+          <TeamPage
+            key={backendTeam.id}
+            team={backendTeam}
+            onChatPromptSent={selectedChat ? (input) => recordTeamChatPrompt(selectedChat.id, input) : undefined}
+          />
         ) : activeBackendTeamId && teamError ? (
           <div className='flex flex-col items-center justify-center h-full gap-12px'>
             <span>{t('team.organization.openChatFailed')}</span>

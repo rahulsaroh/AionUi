@@ -141,6 +141,8 @@ let lastActiveConversationByScope: Record<OrgScope, string | null> = {
   organization: null,
 };
 
+const deletedProjectIds = new Set<string>();
+
 function mergeProjects(local: OrgProject[], remote: OrgProject[]): { merged: OrgProject[]; hasChanges: boolean } {
   const map = new Map<string, OrgProject>();
   for (const p of local) {
@@ -148,6 +150,7 @@ function mergeProjects(local: OrgProject[], remote: OrgProject[]): { merged: Org
   }
   let hasChanges = false;
   for (const r of remote) {
+    if (deletedProjectIds.has(r.id)) continue;
     const existing = map.get(r.id);
     if (!existing) {
       map.set(r.id, r);
@@ -579,8 +582,7 @@ function saveScopedConversations(conversations: OrgConversation[], scope = globa
   }, 300);
 }
 
-function saveScopedProjects(projects: OrgProject[]): void {
-  const scope = globalState.activeScope;
+function saveScopedProjects(projects: OrgProject[], scope = globalState.activeScope): void {
   projectsByScope[scope] = projects;
   const scopedProjects = projects
     .filter((project) => belongsToScope(project, scope))
@@ -1923,7 +1925,7 @@ export function useOrgStore() {
       }
       if (!chat || createNew) {
         const backendTeamId = chat?.backendTeamId
-          ? await createTeamChatBackend(chat.backendTeamId)
+          ? await createTeamChatBackend(team.backendTeamId || chat.backendTeamId, team)
           : await createProjectBackendTeam({
               name: team.name,
               workspacePath:
@@ -2070,29 +2072,57 @@ export function useOrgStore() {
     [upsertOrgProject]
   );
 
-  const deleteOrgProject = useCallback((projectId: string) => {
-    const activeScope = globalState.activeScope;
-    const next = applyProjectRemoval(globalState.hierarchy, globalState.projects, projectId);
-    const nextConversations = globalState.conversations.filter((conversation) => conversation.projectId !== projectId);
-    const nextSelection = nextConversations.some(
-      (conversation) => conversation.id === globalState.selectedConversationId
-    )
-      ? globalState.selectedConversationId
-      : (nextConversations[0]?.id ?? null);
-    projectsByScope[activeScope] = next.projects;
-    conversationsByScope[activeScope] = nextConversations;
-    globalState = {
-      ...globalState,
-      ...next,
-      conversations: nextConversations,
-      selectedConversationId: nextSelection,
-      selectedProjectId: globalState.selectedProjectId === projectId ? null : globalState.selectedProjectId,
-    };
-    persistHierarchyAndProjects(next, activeScope);
-    saveScopedConversations(nextConversations);
-    saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, nextSelection);
-    notify();
-  }, []);
+  const deleteOrgProject = useCallback(
+    (projectId: string) =>
+      enqueueOrgMutation(async () => {
+        const activeScope = globalState.activeScope;
+        try {
+          if (!(await ipcBridge.org.saveProjects({ projects: [], mode: activeScope, deletedProjectId: projectId })))
+            return false;
+        } catch (error) {
+          console.warn('[useOrgStore] Failed to delete project:', error);
+          return false;
+        }
+        if (globalState.activeScope !== activeScope) {
+          const next = applyProjectRemoval(globalState.hierarchy, projectsByScope[activeScope], projectId);
+          deletedProjectIds.add(projectId);
+          globalState = { ...globalState, hierarchy: next.hierarchy };
+          saveStored(STORAGE_KEYS.HIERARCHY, next.hierarchy);
+          saveScopedProjects(next.projects, activeScope);
+          saveScopedConversations(
+            conversationsByScope[activeScope].filter((chat) => chat.projectId !== projectId),
+            activeScope
+          );
+          notify();
+          return true;
+        }
+        deletedProjectIds.add(projectId);
+        const next = applyProjectRemoval(globalState.hierarchy, globalState.projects, projectId);
+        const nextConversations = globalState.conversations.filter(
+          (conversation) => conversation.projectId !== projectId
+        );
+        const nextSelection = nextConversations.some(
+          (conversation) => conversation.id === globalState.selectedConversationId
+        )
+          ? globalState.selectedConversationId
+          : (nextConversations[0]?.id ?? null);
+        projectsByScope[activeScope] = next.projects;
+        conversationsByScope[activeScope] = nextConversations;
+        globalState = {
+          ...globalState,
+          ...next,
+          conversations: nextConversations,
+          selectedConversationId: nextSelection,
+          selectedProjectId: globalState.selectedProjectId === projectId ? null : globalState.selectedProjectId,
+        };
+        persistHierarchyAndProjects(next, activeScope);
+        saveScopedConversations(nextConversations);
+        saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, nextSelection);
+        notify();
+        return true;
+      }),
+    []
+  );
 
   const upsertMember = useCallback((member: OrgAgentMember) => {
     const currentMembers = globalState.members || [];
@@ -2642,6 +2672,23 @@ export type OrganizationImportPayload = {
 };
 
 /** Resolve a chat's native runtime back to its owning Organization team. */
+/** Read the saved slot mapping for an assignment. */
+export function getAssignmentSlots(backendTeamId: string): Record<string, string> | undefined {
+  return conversationsByScope.organization.find((chat) => chat.backendTeamId === backendTeamId)?.assignmentSlots;
+}
+
+/** Keep employee IDs linked to runtime slots independently of assistant profiles. */
+export function saveAssignmentSlots(backendTeamId: string, assignmentSlots: Record<string, string>): void {
+  const chats = conversationsByScope.organization;
+  const current = chats.find((chat) => chat.backendTeamId === backendTeamId);
+  if (!current || JSON.stringify(current.assignmentSlots) === JSON.stringify(assignmentSlots)) return;
+  const next = chats.map((chat) => (chat === current ? { ...chat, assignmentSlots: { ...assignmentSlots } } : chat));
+  conversationsByScope.organization = next;
+  if (globalState.activeScope === 'organization') globalState = { ...globalState, conversations: next };
+  saveScopedConversations(next, 'organization');
+  notify();
+}
+
 export function getOrganizationTeamIdForBackend(backendTeamId: string): string | undefined {
   const chats =
     globalState.activeScope === 'organization' ? globalState.conversations : conversationsByScope.organization || [];

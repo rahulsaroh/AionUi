@@ -5,6 +5,8 @@
  */
 
 import React, { useMemo } from 'react';
+import useSWR from 'swr';
+import { ipcBridge } from '@/common';
 import { MessageOne, Robot } from '@icon-park/react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
@@ -51,6 +53,22 @@ export const SiderChatRow: React.FC<SiderChatRowProps> = ({
 }) => {
   const { t } = useTranslation();
 
+  const backendId = conversation.backendTeamId;
+  const { data: run } = useSWR(
+    backendId ? ['org-chat-run', backendId] : null,
+    ([, team_id]) => ipcBridge.team.getRunState.invoke({ team_id }),
+    { refreshInterval: 5000 }
+  );
+  const slots = run?.slot_work ?? run?.active_run?.slot_work ?? [];
+  const status =
+    slots.some((slot) => slot.state === 'running' || slot.state === 'starting') || run?.active_run?.status === 'running'
+      ? 'working'
+      : slots.some((slot) => slot.state === 'queued' || slot.state === 'paused') || run?.active_run
+        ? 'queued_next'
+        : run
+          ? 'idle'
+          : undefined;
+
   // Step 1c: show last user/assistant message text, never engine status text
   const preview = useMemo(() => getLastMessagePreview(conversation), [conversation]);
 
@@ -78,7 +96,9 @@ export const SiderChatRow: React.FC<SiderChatRowProps> = ({
             {conversation.title}
           </span>
         </div>
-        <span className='text-9px text-t-tertiary shrink-0'>{relativeTime}</span>
+        <span className='text-9px text-t-tertiary shrink-0' title={relativeTime}>
+          {status ? t(`team.organization.activity.${status}`) : relativeTime}
+        </span>
       </div>
       {/* Step 1c: last message preview (plain text, 1 line, no engine status) */}
       {preview && (

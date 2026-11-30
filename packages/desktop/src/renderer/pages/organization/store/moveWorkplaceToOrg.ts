@@ -453,6 +453,28 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
       createdAt: now,
       updatedAt: now,
     };
+    const workspacePath = workspaceResult.workspacePath;
+    const savedProjects = workspacePath
+      ? ((await ipcBridge.org.getProjects?.({ mode: 'organization' })) as OrgProject[] | undefined)
+      : undefined;
+    const existing = workspacePath
+      ? [...getOrgStoreSnapshot().projects, ...(savedProjects ?? [])].find(
+          (candidate) =>
+            candidate.mode !== 'workplace' &&
+            candidate.departmentId === department.id &&
+            [candidate.workspacePath, candidate.path, ...(candidate.workspacePaths ?? [])].some(
+              (path) => path && pathsEqual(path, workspacePath)
+            )
+        )
+      : undefined;
+    if (existing) {
+      project = {
+        ...existing,
+        teamIds: Array.from(new Set([...existing.teamIds, rootOrgTeam.id])),
+        backendTeamId: existing.backendTeamId || params.team.id,
+        updatedAt: now,
+      };
+    }
     for (const member of [rootOrgTeam.teamLeadAgent, ...rootOrgTeam.specialistMembers]) {
       project = addProjectMemberSource(project, member.id, rootOrgTeam.id);
     }

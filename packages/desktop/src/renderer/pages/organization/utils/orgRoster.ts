@@ -149,6 +149,7 @@ export function chatsWithMember(
 
   return conversations
     .filter((conversation) => {
+      if (conversation.backendTeamId) return false;
       if (options?.projectId && conversation.projectId !== options.projectId) return false;
       const refs = conversationRefs(conversation);
       if (refs.some((id) => keys.has(id))) return true;
@@ -162,7 +163,7 @@ function uniqueMembersByCanonical(members: OrgAgentMember[]): OrgAgentMember[] {
   const seen = new Set<string>();
   const result: OrgAgentMember[] = [];
   for (const member of members) {
-    const key = member.canonicalAgentId || member.id;
+    const key = member.backendSlotId || member.canonicalAgentId || member.id;
     if (!key || seen.has(key)) continue;
     seen.add(key);
     result.push(member);
@@ -173,11 +174,17 @@ function uniqueMembersByCanonical(members: OrgAgentMember[]): OrgAgentMember[] {
 function memberIdentityKeys(member: OrgAgentMember, allMembers: OrgAgentMember[]): Set<string> {
   const keys = new Set<string>();
   if (member.id) keys.add(member.id);
+  if (member.backendSlotId) {
+    keys.add(member.backendSlotId);
+    return keys;
+  }
   if (member.canonicalAgentId) keys.add(member.canonicalAgentId);
   for (const candidate of allMembers) {
     const samePerson =
       candidate.id === member.id ||
-      (Boolean(member.canonicalAgentId) && candidate.canonicalAgentId === member.canonicalAgentId);
+      (!candidate.backendSlotId &&
+        Boolean(member.canonicalAgentId) &&
+        candidate.canonicalAgentId === member.canonicalAgentId);
     if (!samePerson) continue;
     if (candidate.id) keys.add(candidate.id);
     if (candidate.canonicalAgentId) keys.add(candidate.canonicalAgentId);
@@ -199,7 +206,10 @@ function leadTeamIdsFor(member: OrgAgentMember, departments: OrgDepartmentNode[]
       if (!lead) continue;
       const samePerson =
         lead.id === member.id ||
-        (Boolean(member.canonicalAgentId) && lead.canonicalAgentId === member.canonicalAgentId);
+        (!member.backendSlotId &&
+          !lead.backendSlotId &&
+          Boolean(member.canonicalAgentId) &&
+          lead.canonicalAgentId === member.canonicalAgentId);
       if (samePerson) ids.push(team.id);
     }
   }

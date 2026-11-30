@@ -5,6 +5,7 @@
  */
 
 import { ipcMain, dialog, BrowserWindow } from 'electron';
+import type { OrgProject } from '@/types/organization';
 import { assertWithinScope, type ScopeCheckResult } from '../services/org/pathGuard';
 import { orgStorageService, isValidOrgStorageKey, MAX_STORAGE_VALUE_BYTES } from '../services/org/orgStorageService';
 import { discoverProjectsInFolder, type DiscoveredProject } from '../services/org/projectDiscovery';
@@ -259,12 +260,15 @@ export function registerOrgBridge(): void {
 
   ipcMain.handle(
     'org:saveProjects',
-    async (_event, params: { projects: any[]; mode?: 'workplace' | 'organization' }): Promise<boolean> => {
+    async (
+      _event,
+      params: { projects: OrgProject[]; mode?: 'workplace' | 'organization'; deletedProjectId?: string }
+    ): Promise<boolean> => {
       try {
         if (!Array.isArray(params.projects)) {
           return false;
         }
-        return await orgStorageService.saveProjects(params.projects, params.mode);
+        return await orgStorageService.saveProjects(params.projects, params.mode, params.deletedProjectId);
       } catch (err) {
         console.error('[OrgBridge] saveProjects failed:', err);
         return false;

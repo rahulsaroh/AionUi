@@ -14,13 +14,14 @@ import {
 import {
   createProjectBackendTeam,
   createTeamChatBackend,
+  assignmentSlotForMember,
   pickLeadAssistant,
 } from '@/renderer/pages/organization/store/orgBackendTeam';
 import type { TTeam } from '@/common/types/team/teamTypes';
 import { normalizeOrgProject } from '@/renderer/pages/organization/utils/orgCoherence';
 import { migrateOrgStorageV2 } from '@/renderer/pages/organization/utils/orgMigration';
 import { ipcBridge } from '@/common';
-import type { OrgProject, OrgHierarchy } from '@/types/organization';
+import type { OrgProject, OrgHierarchy, OrgTeamNode, OrgAgentMember } from '@/types/organization';
 
 describe('Organization Backend Teams Integration (Real AionCore Team Engine)', () => {
   it('starts a fresh runtime using the source folder and roster without resetting the old chat', async () => {
@@ -40,6 +41,25 @@ describe('Organization Backend Teams Integration (Real AionCore Team Engine)', (
       expect.objectContaining({ workspace: '/workspace', mode: 'organization', agents: source.assistants })
     );
     expect(reset).not.toHaveBeenCalled();
+  });
+
+  it('matches an imported employee to their assignment slot without using a shared profile as identity', () => {
+    const employee = {
+      id: 'audio',
+      name: 'Audio Director',
+      canonicalAgentId: 'canonical-profile',
+      backendSlotId: 'old-audio-slot',
+    } as OrgAgentMember;
+    const team = { teamLeadAgent: { id: 'lead' } } as OrgTeamNode;
+    const assignment = {
+      id: 'new-assignment',
+      assistants: [
+        { slot_id: 'new-motion-slot', assistant_name: 'Motion Designer', assistant_id: 'profile', role: 'teammate' },
+        { slot_id: 'new-audio-slot', assistant_name: 'Audio Director', assistant_id: 'profile', role: 'teammate' },
+      ],
+    } as TTeam;
+    expect(assignmentSlotForMember(assignment, team, employee)?.slot_id).toBe('new-audio-slot');
+    expect(assignmentSlotForMember(assignment, team, { ...employee, name: 'Unknown employee' })).toBeUndefined();
   });
 
   it('rejects new chat creation if the source leader is unavailable', async () => {

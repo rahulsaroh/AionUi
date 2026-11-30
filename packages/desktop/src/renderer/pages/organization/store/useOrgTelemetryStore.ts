@@ -12,11 +12,14 @@ import {
   touchNodeActivity,
   setOrgNodeStatus,
   getOrgStoreSnapshot,
+  getAssignmentSlots,
   getOrganizationTeamIdForBackend,
   updateMemberBackendSlotId,
   addTeamMember,
   removeTeamMember,
 } from './useOrgStore';
+
+import { assignmentSlotForMember, isSyncingAssignmentRoster } from './orgBackendTeam';
 
 type OrgTelemetryState = {
   nodeStatuses: Record<string, NodeExecutionStatus>;
@@ -277,8 +280,10 @@ export async function findOrgMemberBySlot(
     return { project, team };
   }
 
-  // Check if any candidate has matching backendSlotId
-  let member = candidateMembers.find((m) => m.backendSlotId === slotId);
+  const bindings = getAssignmentSlots(teamId);
+  let member = candidateMembers.find(
+    (candidate) => bindings?.[candidate.id] === slotId || candidate.backendSlotId === slotId
+  );
   if (member) {
     return { project, team, member };
   }
@@ -300,6 +305,12 @@ export async function findOrgMemberBySlot(
   try {
     const backendTeam = await ipcBridge.team?.get?.invoke?.({ id: teamId });
     if (backendTeam) {
+      if (team?.backendTeamId && team.backendTeamId !== teamId) {
+        const matches = candidateMembers.filter(
+          (candidate) => assignmentSlotForMember(backendTeam, team, candidate)?.slot_id === slotId
+        );
+        return { project, team, member: matches.length === 1 ? matches[0] : undefined };
+      }
       const assistants = backendTeam.assistants || backendTeam.agents || [];
       if (Array.isArray(assistants)) {
         for (const ast of assistants) {
@@ -489,8 +500,8 @@ export function initTelemetryBridge() {
     ipcBridge.team.agentSpawned?.on(async (e) => {
       const assistant = e?.assistant || (e as any)?.agent;
       if (e?.team_id && assistant) {
-        const { team } = await findOrgMemberBySlot(e.team_id);
-        if (team) {
+        const { team, member } = await findOrgMemberBySlot(e.team_id, assistant.slot_id);
+        if (team && (!member || team.backendTeamId === e.team_id)) {
           const candidates: OrgAgentMember[] = [
             ...(team.specialistMembers || []),
             ...(team.teamLeadAgent ? [team.teamLeadAgent] : []),
@@ -514,6 +525,16 @@ export function initTelemetryBridge() {
               updateMemberBackendSlotId(matched.id, assistant.slot_id);
             }
           } else {
+            // Provisioning an existing employee in another assignment can emit the same event as a hire.
+            const existingEmployee = candidates.some(
+              (candidate) =>
+                candidate.backendSlotId &&
+                candidate.name.trim().toLowerCase() === assistant.assistant_name?.trim().toLowerCase() &&
+                [assistant.assistant_id, `canonical-${assistant.assistant_id}`].includes(candidate.canonicalAgentId)
+            );
+            const knownSlots = Object.values(getAssignmentSlots(e.team_id) ?? {});
+            if (knownSlots.includes(assistant.slot_id) || (existingEmployee && isSyncingAssignmentRoster(e.team_id)))
+              return;
             const newMemberId = assistant.slot_id
               ? `member-${assistant.slot_id}`
               : assistant.assistant_id
@@ -523,6 +544,9 @@ export function initTelemetryBridge() {
               id: newMemberId,
               canonicalAgentId: assistant.assistant_id || newMemberId,
               name: assistant.assistant_name || 'Specialist',
+              title: assistant.whenToUseHint,
+              assistant_backend: assistant.assistant_backend,
+              model: assistant.model ? { modelId: assistant.model } : undefined,
               role: 'specialist',
               backendSlotId: assistant.slot_id,
               assignedTeamIds: [team.id],
@@ -539,8 +563,8 @@ export function initTelemetryBridge() {
     ipcBridge.team.agentRemoved?.on(async (e) => {
       if (e?.team_id && e?.slot_id) {
         const { team, member } = await findOrgMemberBySlot(e.team_id, e.slot_id);
-        if (team) {
-          const targetId = member?.id || e.slot_id;
+        if (team?.backendTeamId === e.team_id && member) {
+          const targetId = member.id;
           removeTeamMember(team.id, targetId);
           if (member?.id) {
             setOrgNodeStatus(member.id, 'dormant');

@@ -609,6 +609,7 @@ const AssistantChatSlot: React.FC<{
             <TeamChatView
               conversation={conversation as TChatConversation}
               organizationTeam={organizationTeam}
+              hideSendBox={organizationTeam && !isLeader}
               team_id={team_id}
               slot_id={assistant.slot_id}
               assistant_name={assistant.assistant_name}
@@ -1086,16 +1087,21 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   onClick={() => setIsBrowserOpen((prev) => !prev)}
                 />
               </Tooltip>
-              <Tooltip content={t('team.subTeam.add', { defaultValue: 'Add Sub-Team / Department' })} position='bottom'>
-                <Button
-                  size='small'
-                  icon={<Plus theme='outline' size='14' />}
-                  onClick={() => setIsCreateSubTeamVisible(true)}
-                  data-testid='team-header-add-subteam-btn'
+              {isWorkplaceTeam && (
+                <Tooltip
+                  content={t('team.subTeam.add', { defaultValue: 'Add Sub-Team / Department' })}
+                  position='bottom'
                 >
-                  {t('team.subTeam.btn', { defaultValue: 'Sub-Team' })}
-                </Button>
-              </Tooltip>
+                  <Button
+                    size='small'
+                    icon={<Plus theme='outline' size='14' />}
+                    onClick={() => setIsCreateSubTeamVisible(true)}
+                    data-testid='team-header-add-subteam-btn'
+                  >
+                    {t('team.subTeam.btn', { defaultValue: 'Sub-Team' })}
+                  </Button>
+                </Tooltip>
+              )}
               {isWorkplaceTeam && (
                 <Tooltip
                   content={t('team.sider.moveToOrg', { defaultValue: 'Move to Organization' })}
@@ -1111,27 +1117,30 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   </Button>
                 </Tooltip>
               )}
-              {onNewChat ? (
-                <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
-                  {t('team.organization.newChat')}
-                </Button>
-              ) : (
-                <TeamNewTaskButton
-                  team={team}
-                  isWorkplaceTeam={isWorkplaceTeam}
-                  teamRunView={teamRun.state}
-                  onTaskReset={(result) => {
-                    if (result?.recreatedTeam) {
-                      void globalMutate(`team/${result.recreatedTeam.id}`, result.recreatedTeam, { revalidate: false });
-                      void mutateTeams();
-                      navigate(`/team/${result.recreatedTeam.id}`, { replace: true });
-                      return;
-                    }
-                    setTaskEpoch((prev) => prev + 1);
-                    void mutateDispatchConversation();
-                  }}
-                />
-              )}
+              {isWorkplaceTeam &&
+                (onNewChat ? (
+                  <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
+                    {t('team.organization.newChat')}
+                  </Button>
+                ) : (
+                  <TeamNewTaskButton
+                    team={team}
+                    isWorkplaceTeam={isWorkplaceTeam}
+                    teamRunView={teamRun.state}
+                    onTaskReset={(result) => {
+                      if (result?.recreatedTeam) {
+                        void globalMutate(`team/${result.recreatedTeam.id}`, result.recreatedTeam, {
+                          revalidate: false,
+                        });
+                        void mutateTeams();
+                        navigate(`/team/${result.recreatedTeam.id}`, { replace: true });
+                        return;
+                      }
+                      setTaskEpoch((prev) => prev + 1);
+                      void mutateDispatchConversation();
+                    }}
+                  />
+                ))}
             </div>
           }
           headerLeading={

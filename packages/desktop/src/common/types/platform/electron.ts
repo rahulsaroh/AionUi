@@ -382,7 +382,11 @@ export interface ElectronBridgeAPI {
   orgGetMembers?: () => Promise<unknown[]>;
   orgSaveMembers?: (members: unknown[]) => Promise<boolean>;
   orgGetProjects?: (params?: { mode?: 'workplace' | 'organization' }) => Promise<unknown[]>;
-  orgSaveProjects?: (params: { projects: unknown[]; mode?: 'workplace' | 'organization' }) => Promise<boolean>;
+  orgSaveProjects?: (params: {
+    projects: unknown[];
+    mode?: 'workplace' | 'organization';
+    deletedProjectId?: string;
+  }) => Promise<boolean>;
   orgScanFolder?: (params: {
     targetDir: string;
     allowedWorkspace: string;

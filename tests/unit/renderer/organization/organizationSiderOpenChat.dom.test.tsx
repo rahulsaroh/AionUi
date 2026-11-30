@@ -20,6 +20,10 @@ vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
   useOrgStore: () => storeState,
 }));
 
+vi.mock('@/renderer/pages/organization/store/useOrgTelemetryStore', () => ({
+  initTelemetryBridge: vi.fn(),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
@@ -225,13 +229,12 @@ describe('OrganizationSiderContent openChat wiring', () => {
     expect(storeState.addOrgConversation).not.toHaveBeenCalled();
   });
 
-  it('opens a member chat via the plus icon in the team roster and does not open on clicking member name', () => {
+  it('shows the team roster without offering a new direct member chat', () => {
     renderSider();
     fireEvent.click(screen.getByText('Member'));
     expect(openChatMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByLabelText('New chat with Member'));
-    expect(openChatMock).toHaveBeenCalledWith({ type: 'member', id: 'agent-member', createNew: true });
+    expect(screen.queryByLabelText('New chat with Member')).not.toBeInTheDocument();
   });
 
   it('does not open a chat when the expand chevron is clicked', () => {
