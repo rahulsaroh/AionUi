@@ -1699,6 +1699,170 @@ const migration_v35: IMigration = {
 };
 
 /**
+ * Migration v35 -> v36: Add Organization Command Center tables (org_goals, org_milestones, org_tasks, org_task_events)
+ */
+const migration_v36: IMigration = {
+  version: 36,
+  name: 'Add Organization Command Center tables (goals, milestones, tasks, task events)',
+  up: (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS org_goals (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      outcome TEXT,
+      target_date TEXT,
+      department_id TEXT,
+      owner_member_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      linked_project_ids TEXT NOT NULL DEFAULT '[]',
+      linked_task_ids TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_goals_dept ON org_goals(department_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_goals_status ON org_goals(status)');
+
+    db.exec(`CREATE TABLE IF NOT EXISTS org_milestones (
+      id TEXT PRIMARY KEY,
+      goal_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      target_date TEXT,
+      completed INTEGER NOT NULL DEFAULT 0,
+      completed_at INTEGER,
+      order_index INTEGER NOT NULL DEFAULT 0,
+      linked_project_ids TEXT NOT NULL DEFAULT '[]',
+      linked_task_ids TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (goal_id) REFERENCES org_goals(id) ON DELETE CASCADE
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_milestones_goal ON org_milestones(goal_id, order_index)');
+
+    db.exec(`CREATE TABLE IF NOT EXISTS org_tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT,
+      department_id TEXT,
+      project_id TEXT,
+      goal_id TEXT,
+      milestone_id TEXT,
+      team_id TEXT,
+      owner_member_id TEXT,
+      owner_name TEXT,
+      conversation_id TEXT,
+      backend_team_id TEXT,
+      backend_task_id TEXT,
+      backend_slot_id TEXT,
+      priority TEXT NOT NULL DEFAULT 'normal',
+      status TEXT NOT NULL DEFAULT 'planned',
+      blocker_reason TEXT,
+      cancel_reason TEXT,
+      due_date TEXT,
+      due_at INTEGER,
+      scheduled_start_at INTEGER,
+      scheduled_for_today INTEGER NOT NULL DEFAULT 0,
+      depends_on_task_ids TEXT NOT NULL DEFAULT '[]',
+      deliverables TEXT NOT NULL DEFAULT '[]',
+      acceptance_criteria TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      started_at INTEGER,
+      review_requested_at INTEGER,
+      completed_at INTEGER,
+      completion_history_known INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT,
+      updated_by TEXT
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_status ON org_tasks(status)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_project ON org_tasks(project_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_dept ON org_tasks(department_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_owner ON org_tasks(owner_member_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_due ON org_tasks(due_at)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_completed ON org_tasks(completed_at)');
+    db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_org_tasks_backend ON org_tasks(backend_team_id, backend_task_id) WHERE backend_team_id IS NOT NULL AND backend_task_id IS NOT NULL'
+    );
+
+    db.exec(`CREATE TABLE IF NOT EXISTS org_task_events (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      actor_id TEXT,
+      actor_name TEXT,
+      actor_kind TEXT NOT NULL DEFAULT 'user',
+      from_status TEXT,
+      to_status TEXT,
+      payload TEXT,
+      timestamp INTEGER NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES org_tasks(id) ON DELETE CASCADE
+    )`);
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_task_events_task ON org_task_events(task_id, timestamp DESC)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_org_task_events_type_ts ON org_task_events(type, timestamp DESC)');
+  },
+  down: (db) => {
+    db.exec('DROP TABLE IF EXISTS org_task_events');
+    db.exec('DROP TABLE IF EXISTS org_tasks');
+    db.exec('DROP TABLE IF EXISTS org_milestones');
+    db.exec('DROP TABLE IF EXISTS org_goals');
+  },
+};
+
+/**
+ * Migration v36 -> v37: Add recurrence and recurrence_parent_id columns to org_tasks
+ */
+const migration_v37: IMigration = {
+  version: 37,
+  name: 'Add recurrence columns to org_tasks',
+  up: (db) => {
+    const cols = new Set((db.pragma('table_info(org_tasks)') as Array<{ name: string }>).map((c) => c.name));
+    if (!cols.has('recurrence')) {
+      db.exec('ALTER TABLE org_tasks ADD COLUMN recurrence TEXT');
+    }
+    if (!cols.has('recurrence_parent_id')) {
+      db.exec('ALTER TABLE org_tasks ADD COLUMN recurrence_parent_id TEXT');
+    }
+  },
+  down: (_db) => {
+    console.warn('[Migration v37] Rollback skipped: Cannot safely drop recurrence columns');
+  },
+};
+
+/**
+ * Migration v37 -> v38: Add backend_status column to org_tasks
+ */
+const migration_v38: IMigration = {
+  version: 38,
+  name: 'Add backend_status column to org_tasks',
+  up: (db) => {
+    const cols = new Set((db.pragma('table_info(org_tasks)') as Array<{ name: string }>).map((c) => c.name));
+    if (!cols.has('backend_status')) {
+      db.exec('ALTER TABLE org_tasks ADD COLUMN backend_status TEXT');
+    }
+  },
+  down: (_db) => {
+    console.warn('[Migration v38] Rollback skipped: Cannot safely drop backend_status column');
+  },
+};
+
+/**
+ * Migration v38 -> v39: Add correlation_id column to org_tasks
+ */
+const migration_v39: IMigration = {
+  version: 39,
+  name: 'Add correlation_id column to org_tasks',
+  up: (db) => {
+    const cols = new Set((db.pragma('table_info(org_tasks)') as Array<{ name: string }>).map((c) => c.name));
+    if (!cols.has('correlation_id')) {
+      db.exec('ALTER TABLE org_tasks ADD COLUMN correlation_id TEXT');
+    }
+  },
+  down: (_db) => {
+    console.warn('[Migration v39] Rollback skipped: Cannot safely drop correlation_id column');
+  },
+};
+
+/**
  * All migrations in order
  */
 // prettier-ignore
@@ -1708,7 +1872,8 @@ export const ALL_MIGRATIONS: IMigration[] = [
   migration_v13, migration_v14, migration_v15, migration_v16, migration_v17, migration_v18,
   migration_v19, migration_v20, migration_v21, migration_v22, migration_v23, migration_v24,
   migration_v25, migration_v26, migration_v27, migration_v28, migration_v29, migration_v30,
-  migration_v31, migration_v32, migration_v33, migration_v34, migration_v35,
+  migration_v31, migration_v32, migration_v33, migration_v34, migration_v35, migration_v36,
+  migration_v37, migration_v38, migration_v39,
 ];
 
 /**

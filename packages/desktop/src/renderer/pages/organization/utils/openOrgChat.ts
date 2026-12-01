@@ -12,7 +12,6 @@ import type {
   OrgProject,
   OrgTeamNode,
 } from '@/types/organization';
-import { createTeamShell } from './orgCoherence';
 import type { OrgChatTarget } from './agentTurn';
 
 export interface ResolvedChatTarget {
@@ -34,16 +33,32 @@ function findLatestThread(
   return conversations.filter(predicate).toSorted((a, b) => b.timestamp - a.timestamp)[0];
 }
 
-function projectHeadAgent(
-  project: OrgProject,
-  hierarchy: OrgHierarchy
-): { agent: OrgAgentMember | null; team?: OrgTeamNode; dept?: OrgDepartmentNode } {
-  const dept = hierarchy.departments.find((d) => d.id === project.departmentId);
-  const team = dept?.teams.find((t) => project.teamIds?.includes(t.id));
-  if (team?.teamLeadAgent) return { agent: team.teamLeadAgent, team, dept };
-  if (dept?.departmentCeoAgent) return { agent: dept.departmentCeoAgent, dept };
-  if (dept?.pmAgent) return { agent: dept.pmAgent, dept };
-  return { agent: hierarchy.rootCeo.ceoAgent, dept };
+/**
+ * Returns true if the conversation is a Root CEO thread, including legacy
+ * threads that were previously misclassified as `agent_direct`.
+ */
+export function isRootCeoConversation(conv: OrgConversation, rootCeoAgentId?: string): boolean {
+  if (conv.projectId || conv.backendTeamId) return false;
+  if (conv.type === 'ceo_directive') return true;
+  if (conv.targetNodeId === 'root-ceo') return true;
+  if (rootCeoAgentId && conv.targetAgentId === rootCeoAgentId) return true;
+  return false;
+}
+
+export function resolveProjectHead(project: OrgProject, hierarchy: OrgHierarchy): OrgAgentMember {
+  const department = hierarchy.departments.find((item) => item.id === project.departmentId);
+  const fallback = department?.departmentCeoAgent ?? hierarchy.rootCeo.ceoAgent;
+  return {
+    id: `project-head-${project.id}`,
+    name: project.name,
+    role: 'project_head',
+    canonicalAgentId: project.leadAssistantId || '',
+    model: project.model || fallback.model,
+    workspacePath: project.workspacePath || project.path || undefined,
+    status: 'idle',
+    assignedTeamIds: [],
+    lastActiveAt: null,
+  };
 }
 
 export function resolveOrgChatTarget(
@@ -61,13 +76,7 @@ export function resolveOrgChatTarget(
     const agent = hierarchy.rootCeo.ceoAgent;
     const existing = target.createNew
       ? undefined
-      : findLatestThread(
-          conversations,
-          (c) =>
-            c.type === 'ceo_directive' &&
-            !c.projectId &&
-            (c.targetAgentId === agent.id || c.targetNodeId === 'root-ceo')
-        );
+      : findLatestThread(conversations, (c) => isRootCeoConversation(c, agent.id));
     const conv: OrgConversation = existing ?? {
       id: `conv-ceo-${now}`,
       title: t('team.organization.newChat', { defaultValue: 'New chat' }),
@@ -122,81 +131,44 @@ export function resolveOrgChatTarget(
     const project = projects.find((p) => p.id === target.id);
     if (!project)
       return { error: t('team.organization.agentNotFound', { defaultValue: 'Agent could not be resolved' }) };
-    let mutatedHierarchy: OrgHierarchy | undefined;
-    let hierarchyRef = hierarchy;
-    let updatedProject: OrgProject | undefined;
-    const dept = hierarchyRef.departments.find((d) => d.id === project.departmentId);
-    let team = dept?.teams.find((tm) => project.teamIds?.includes(tm.id));
-
-    if (!team && dept) {
-      // Reuse an existing team in the department (by id or case-insensitive name) instead of creating one.
-      team =
-        dept.teams.find((tm) => tm.id === project.id) ||
-        dept.teams.find((tm) => tm.name?.toLowerCase() === project.name?.toLowerCase()) ||
-        dept.teams[0];
-    }
-
-    // If still no team, reuse an existing team with the same name or create one (as a shell)
-    if (!team && dept) {
-      const existingTeam =
-        dept.teams.find((tm) => tm.name?.toLowerCase() === (project.name || 'Core').toLowerCase()) || dept.teams[0];
-      if (existingTeam) {
-        team = existingTeam;
-      } else {
-        mutatedHierarchy = {
-          ...hierarchyRef,
-          departments: hierarchyRef.departments.map((d) =>
-            d.id === dept.id ? { ...d, teams: [...d.teams, createTeamShell(dept.id, project.name || 'Core')] } : d
-          ),
-          lastUpdated: Date.now(),
-        };
-        team = mutatedHierarchy.departments.find((d) => d.id === dept.id)!.teams.at(-1)!;
-        hierarchyRef = mutatedHierarchy;
-      }
-      updatedProject = { ...project, teamIds: [...(project.teamIds || []), team.id] };
-    }
-
-    const { agent } = projectHeadAgent(updatedProject || project, hierarchyRef);
-    if (!agent) return { error: t('team.organization.agentNotFound', { defaultValue: 'Agent could not be resolved' }) };
+    const dept = hierarchy.departments.find((item) => item.id === project.departmentId);
+    const agent = resolveProjectHead(project, hierarchy);
 
     const existing = target.createNew
       ? undefined
       : findLatestThread(
           conversations,
-          (c) => c.projectId === project.id && (c.targetAgentId === agent.id || c.type === 'team_execution')
+          (c) =>
+            !c.backendTeamId &&
+            c.projectId === project.id &&
+            (c.targetAgentId === agent.id || c.type === 'team_execution')
         );
-    const conv: OrgConversation = existing ?? {
-      id: `conv-proj-${project.id}-${now}`,
-      title: t('team.organization.newChat', { defaultValue: 'New chat' }),
+    const conv: OrgConversation = {
+      ...(existing ?? {
+        id: `conv-proj-${project.id}-${now}`,
+        title: t('team.organization.newChat', { defaultValue: 'New chat' }),
+        timestamp: now,
+        summary: '',
+        messages: [],
+        mode: activeScope,
+      }),
       type: 'team_execution',
-      sourceNodeId: team?.id || dept?.id || 'root-ceo',
-      targetNodeId: team?.id || dept?.id || 'root-ceo',
+      backendConversationId: existing?.targetAgentId === agent.id ? existing.backendConversationId : undefined,
+      sourceNodeId: project.id,
+      targetNodeId: project.id,
       projectId: project.id,
-      teamId: team?.id || (updatedProject || project).teamIds?.[0],
-      targetAgentId: project.leadAssistantId || agent.id,
+      teamId: undefined,
+      targetAgentId: agent.id,
       targetRole: 'project_head',
       targetAgentName: agent.name,
-      targetAgentModel: project.model || agent.model,
-      timestamp: now,
-      summary: '',
-      messages: [],
-      mode: activeScope,
+      targetAgentModel: agent.model,
     };
     return {
       agent,
       conversation: conv,
       departmentId: project.departmentId,
-      teamId: team?.id || (updatedProject || project).teamIds?.[0],
       projectId: project.id,
-      workspacePath:
-        (updatedProject || project).workspacePath ||
-        (updatedProject || project).path ||
-        team?.workspacePath ||
-        dept?.workspacePath ||
-        hierarchyRef.rootCeo.workspacePath ||
-        undefined,
-      mutatedHierarchy,
-      updatedProject,
+      workspacePath: agent.workspacePath || dept?.workspacePath || hierarchy.rootCeo.workspacePath,
     };
   }
 

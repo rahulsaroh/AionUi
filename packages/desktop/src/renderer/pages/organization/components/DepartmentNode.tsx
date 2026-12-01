@@ -7,7 +7,7 @@
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { Tag, Tooltip, Button } from '@arco-design/web-react';
-import { Peoples, Down, Right, Plus, Edit, FolderPlus, FolderOpen } from '@icon-park/react';
+import { Peoples, Plus, Minus, Edit, FolderPlus, FolderOpen, MessageOne } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { OrgDepartmentNode, OrgNodeStatus } from '@/types/organization';
 import { ORG_THEME_PALETTE, computeLifecycleStatus, getDepartmentAccent } from '../utils/orgTheme';
@@ -26,6 +26,7 @@ export type DepartmentNodeData = {
   onAddSubTeam?: (deptId: string) => void;
   onAddProject?: (deptId: string) => void;
   onEditDepartment?: (deptId: string) => void;
+  onChatDepartmentHead?: (deptId: string) => void;
   onRunTask?: (dept: OrgDepartmentNode) => void;
   onSelectNode?: (nodeId: string, nodeType: 'department') => void;
   onSelectProject?: (projectId: string) => void;
@@ -49,6 +50,7 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
     onAddSubTeam,
     onAddProject,
     onEditDepartment,
+    onChatDepartmentHead,
     onSelectNode,
   } = data;
 
@@ -66,10 +68,7 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
   const sourceHandlePos = orientation === 'LR' ? Position.Right : Position.Bottom;
 
   const deptProjects = projects.filter((p) => p.departmentId === department.id);
-  const subtitle =
-    department.description ||
-    department.departmentCeoAgent.title ||
-    `${department.teams.length} teams • ${deptProjects.length} projects`;
+  const subtitle = department.description || department.departmentCeoAgent.title || `${deptProjects.length} projects`;
 
   return (
     <div
@@ -156,11 +155,13 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
           )}
 
           {hasDescendants && onToggleCollapse && (
-            <Tooltip content={isCollapsed ? 'Expand branch' : 'Collapse branch'}>
+            <Tooltip content={t(isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}>
               <Button
                 size='mini'
                 type='text'
-                icon={isCollapsed ? <Right size={12} /> : <Down size={12} />}
+                aria-label={t(isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}
+                aria-expanded={!isCollapsed}
+                icon={isCollapsed ? <Plus size={12} /> : <Minus size={12} />}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleCollapse(department.id);
@@ -175,14 +176,36 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
       {/* Body: Head Agent + Quick Stats / Actions */}
       <div className='p-10px flex flex-col gap-6px'>
         {/* Department Head */}
-        <div className='flex items-center justify-between px-8px py-4px rounded-8px bg-slate-800/40 border border-slate-700/50 text-10px'>
-          <div className='flex items-center gap-6px truncate text-slate-300'>
+        <div className='flex items-center justify-between gap-6px px-8px py-4px rounded-8px bg-slate-800/40 border border-slate-700/50 text-10px'>
+          <div className='flex items-center gap-6px truncate text-slate-300 min-w-0'>
             <Peoples size={12} style={{ color: accent.border }} className='shrink-0' />
             <span className='font-medium truncate'>{department.departmentCeoAgent.name}</span>
           </div>
-          <span className='text-slate-400 text-9px font-mono shrink-0'>
-            {department.departmentCeoAgent.title || 'Department Head'}
-          </span>
+          <div className='flex items-center gap-4px shrink-0'>
+            <span className='text-slate-400 text-9px font-mono'>
+              {department.departmentCeoAgent.title ||
+                t('team.organization.departmentHead', { defaultValue: 'Department Head' })}
+            </span>
+            {onChatDepartmentHead && (
+              <Tooltip
+                content={t('team.organization.talkToDepartmentHead', { defaultValue: 'Talk to Department Head' })}
+              >
+                <Button
+                  size='mini'
+                  type='text'
+                  icon={<MessageOne size={11} className='text-sky-400 hover:text-sky-300' />}
+                  aria-label={t('team.organization.talkToDepartmentHead', {
+                    defaultValue: 'Talk to Department Head',
+                  })}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChatDepartmentHead(department.id);
+                  }}
+                  className='!p-2px !h-18px !w-18px !rounded hover:!bg-slate-700/60'
+                />
+              </Tooltip>
+            )}
+          </div>
         </div>
 
         {department.workspacePath && (
@@ -206,7 +229,7 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
               onAddSubTeam?.(department.id);
             }}
           >
-            {t('team.organization.addTeam', { defaultValue: 'Add Team' })}
+            {t('team.organization.addTeammate')}
           </Button>
 
           <Button
@@ -235,7 +258,6 @@ export const DepartmentNode: React.FC<{ data: DepartmentNodeData; selected?: boo
             {isWorking ? 'Department Active' : isCollapsed ? 'Branch Collapsed' : 'Ready'}
           </span>
         </div>
-        <span className='text-slate-500 text-8px'>{department.teams.length} Teams</span>
       </div>
 
       <Handle

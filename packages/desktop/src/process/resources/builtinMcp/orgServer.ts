@@ -204,9 +204,15 @@ function execLocalOrgTool(
 
       case 'assign_member': {
         const pid = String(args.projectId || '').trim();
+        const tid = String(args.teamId || '').trim();
         const mid = String(args.memberId || '').trim();
-        if (!mid || !pid) {
-          return { success: false, error: 'assign_member requires "projectId" and "memberId".' };
+        if (!mid || (!pid && !tid)) {
+          return { success: false, error: 'assign_member requires "memberId" and either "projectId" or "teamId".' };
+        }
+
+        if (!pid && tid) {
+          // Team-only assignment is handled authoritatively by the renderer store.
+          return null;
         }
 
         if ((role === 'department_head' || role === 'team_lead') && deptId) {
@@ -660,6 +666,52 @@ function execLocalOrgTool(
         };
       }
 
+      case 'update_member': {
+        const memberId = String(args.memberId || '').trim();
+        if (!memberId) {
+          return { success: false, error: 'update_member requires "memberId".' };
+        }
+        const now = Date.now();
+        const membersRow = db.prepare('SELECT value FROM org_state WHERE key = ?').get('aionui:org-members') as
+          | { value: string }
+          | undefined;
+        const allMembers: any[] = membersRow ? JSON.parse(membersRow.value) : [];
+        const targetIndex = allMembers.findIndex((m) => m.id === memberId || m.canonicalAgentId === memberId);
+        if (targetIndex === -1) {
+          return { success: false, error: `Member "${memberId}" not found.` };
+        }
+        const current = allMembers[targetIndex];
+        let nextSkills: string[] = Array.isArray(current.skills) ? [...current.skills] : [];
+        if (Array.isArray(args.skills)) {
+          nextSkills = args.skills.map((s: unknown) => String(s).trim()).filter(Boolean);
+        }
+        if (Array.isArray(args.addSkills)) {
+          for (const s of args.addSkills) {
+            const val = String(s).trim();
+            if (val && !nextSkills.includes(val)) nextSkills.push(val);
+          }
+        }
+        if (Array.isArray(args.removeSkills)) {
+          const toRemove = new Set(args.removeSkills.map((s: unknown) => String(s).trim().toLowerCase()));
+          nextSkills = nextSkills.filter((s) => !toRemove.has(s.toLowerCase()));
+        }
+        const updated = {
+          ...current,
+          ...(args.name ? { name: String(args.name).trim() } : {}),
+          ...(args.role ? { role: String(args.role).trim() } : {}),
+          ...(args.title !== undefined ? { title: String(args.title).trim() || undefined } : {}),
+          ...(args.systemPrompt !== undefined ? { systemPrompt: String(args.systemPrompt) } : {}),
+          skills: nextSkills,
+        };
+        allMembers[targetIndex] = updated;
+        db.prepare('UPDATE org_state SET value = ?, updated_at = ? WHERE key = ?').run(
+          JSON.stringify(allMembers),
+          now,
+          'aionui:org-members'
+        );
+        return { success: true, result: updated };
+      }
+
       case 'get_status': {
         let deptsCount = 0;
         let projsCount = 0;
@@ -714,6 +766,7 @@ async function callBridgeTool(
   const port = process.env.AIONUI_ORG_BRIDGE_PORT;
   const token = process.env.AIONUI_ORG_BRIDGE_TOKEN;
   const role = process.env.AIONUI_ORG_ROLE || 'ceo';
+  const agentId = process.env.AIONUI_ORG_AGENT_ID;
   const deptId = process.env.AIONUI_ORG_DEPT_ID;
   const projectId = process.env.AIONUI_ORG_PROJECT_ID;
   const deptWorkspacePath = process.env.AIONUI_ORG_DEPT_WORKSPACE;
@@ -740,6 +793,7 @@ async function callBridgeTool(
         tool,
         args,
         role,
+        agentId,
         deptId,
         projectId,
         deptWorkspacePath,
@@ -750,8 +804,6 @@ async function callBridgeTool(
 
     if (!res.ok) {
       const text = await res.text();
-      const local = execLocalOrgTool(tool, args, role, deptId, projectId);
-      if (local) return local;
       return {
         success: false,
         error: `Bridge HTTP ${res.status}: ${text}`,
@@ -759,14 +811,8 @@ async function callBridgeTool(
     }
 
     const json = (await res.json()) as { success: boolean; result?: any; error?: string };
-    if (!json.success) {
-      const local = execLocalOrgTool(tool, args, role, deptId, projectId);
-      if (local) return local;
-    }
     return json;
   } catch (err) {
-    const local = execLocalOrgTool(tool, args, role, deptId, projectId);
-    if (local) return local;
     return {
       success: false,
       error: `Bridge communication failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -802,10 +848,10 @@ function formatToolResponse(response: { success: boolean; result?: any; error?: 
   };
 }
 
-async function main() {
-  const role = process.env.AIONUI_ORG_ROLE || 'ceo';
-  logDiagnostic(`Starting aionui-org MCP server for role="${role}"...`);
-
+/**
+ * Create and configure the aionui-org MCP server for the given organization role.
+ */
+export function createOrgMcpServer(role: string = process.env.AIONUI_ORG_ROLE || 'ceo'): McpServer {
   const server = new McpServer({
     name: BUILTIN_ORG_MCP_NAME,
     version: '1.0.0',
@@ -854,10 +900,10 @@ async function main() {
 
     server.tool(
       'create_team',
-      'Creates a new sub-team under a department.',
+      'Creates a new named team under a department. Reuses an existing team if one with the same name already exists in that department.',
       {
         departmentId: z.string().describe('ID of the parent department'),
-        name: z.string().describe('Name of the team (e.g. Conditioning and Exercise Team, Backend Team)'),
+        name: z.string().describe('Name of the team (e.g. "REA Reverse Engineering", "Flutter Core")'),
       },
       async (args) => {
         const res = await callBridgeTool('create_team', args);
@@ -871,6 +917,7 @@ async function main() {
       {
         name: z.string().describe('Name of the new member (e.g. "Backend Engineer", "UX Designer")'),
         role: z.string().describe('Role or specialty of the member'),
+        title: z.string().optional().describe('Optional job title'),
         projectId: z.string().optional().describe('Optional project ID to immediately assign the new member to'),
         teamId: z.string().optional().describe('Optional team ID to immediately assign the new member to'),
         departmentId: z
@@ -879,9 +926,170 @@ async function main() {
           .describe('Optional department ID to scope the hire (required for team_lead, optional for department_head)'),
         skills: z.array(z.string()).optional().describe('Technical or creative skills'),
         systemPrompt: z.string().optional().describe('Custom system instructions for this member'),
+        knowledgeRepoId: z
+          .string()
+          .optional()
+          .describe('Optional Knowledge Repository ID to attach to this teammate and mark trusted'),
+        knowledgeRepoIds: z
+          .array(z.string())
+          .optional()
+          .describe('Optional Knowledge Repository IDs to attach to this teammate and mark trusted'),
+        whenToUseHint: z.string().optional().describe('Optional hint describing when to use attached knowledge'),
       },
       async (args) => {
         const res = await callBridgeTool('hire_member', args);
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'update_member',
+      'Updates an existing teammate configuration (name, role, title, skills, addSkills, removeSkills, systemPrompt/rules, model, workspacePath, or knowledge repositories) across the shared member pool and assigned teams.',
+      {
+        memberId: z.string().describe('ID or exact name of the member to update'),
+        name: z.string().optional().describe('Updated display name'),
+        role: z.string().optional().describe('Updated role or specialty'),
+        title: z.string().optional().describe('Updated job title'),
+        skills: z.array(z.string()).optional().describe('Replace full skills list with these skill names'),
+        addSkills: z.array(z.string()).optional().describe('Add these skill names to the existing skills list'),
+        removeSkills: z.array(z.string()).optional().describe('Remove these skill names from the existing skills list'),
+        systemPrompt: z.string().optional().describe('Updated custom system prompt, rules, or instructions'),
+        model: z.string().optional().describe('Updated model ID (e.g. "gpt-4o", "claude-3-7-sonnet")'),
+        assistant_backend: z.string().optional().describe('Updated assistant backend / MCP identifier'),
+        linkedAssistantId: z.string().optional().describe('Updated linked global assistant ID'),
+        workspacePath: z.string().nullable().optional().describe('Updated workspace directory path'),
+        knowledgeRepoIds: z
+          .array(z.string())
+          .optional()
+          .describe('Replace attached Knowledge Repository IDs for this member'),
+        addKnowledgeRepoIds: z
+          .array(z.string())
+          .optional()
+          .describe('Add Knowledge Repository IDs to this member and mark them trusted'),
+        whenToUseHint: z.string().optional().describe('Optional hint describing when to use attached knowledge'),
+      },
+      async (args) => {
+        const res = await callBridgeTool('update_member', args);
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'attach_github_knowledge',
+      'Downloads/clones a GitHub repository (or subpath) into AionUi Knowledge Repositories, scans its rules (AGENTS.md, CLAUDE.md, README.md, etc.) and SKILL.md skills, marks it trusted, and optionally attaches it to one or more teammates or a project. Call without memberId to download, trust, and inspect the repo before building a team around it.',
+      {
+        repoUrl: z
+          .string()
+          .optional()
+          .describe(
+            'GitHub repository URL or "owner/repo" (e.g. "https://github.com/org/repo" or "https://github.com/org/repo/tree/main/skills/my-skill")'
+          ),
+        repoId: z
+          .string()
+          .optional()
+          .describe(
+            'Existing Knowledge Repository ID (from an earlier attach_github_knowledge call) to attach without re-cloning'
+          ),
+        branch: z.string().optional().describe('Optional branch or tag name'),
+        subpath: z.string().optional().describe('Optional subdirectory inside the repository'),
+        name: z.string().optional().describe('Optional display name for the Knowledge Repository'),
+        memberId: z
+          .string()
+          .optional()
+          .describe('Optional teammate ID or exact name to attach this knowledge repository to'),
+        memberIds: z
+          .array(z.string())
+          .optional()
+          .describe('Optional list of teammate IDs or exact names to attach this knowledge repository to'),
+        projectId: z
+          .string()
+          .optional()
+          .describe('Optional project ID or exact name to attach this knowledge repository to'),
+        whenToUseHint: z
+          .string()
+          .optional()
+          .describe('Optional guidance on when the teammate should apply this repository'),
+        importSkills: z
+          .boolean()
+          .optional()
+          .describe(
+            'If true, also import discovered SKILL.md skills into AionUi Skills Hub and add them to target member skills'
+          ),
+      },
+      async (args) => {
+        const res = await callBridgeTool('attach_github_knowledge', args);
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'import_github_skills',
+      'Clones a GitHub repository (or subpath) and imports its SKILL.md skills into AionUi Skills Hub so they can be assigned to teammates. Optionally assigns the imported skills directly to one or more members. Use attach_github_knowledge when attaching a GitHub repo as a Knowledge Repository.',
+      {
+        repoUrl: z
+          .string()
+          .describe(
+            'GitHub repository URL or "owner/repo" (e.g. "https://github.com/org/skills-repo" or "https://github.com/org/repo/tree/main/skills/my-skill")'
+          ),
+        branch: z.string().optional().describe('Optional branch or tag name'),
+        subpath: z
+          .string()
+          .optional()
+          .describe('Optional subdirectory inside the repository containing SKILL.md or skill folders'),
+        memberId: z
+          .string()
+          .optional()
+          .describe('Optional member ID (or exact name) to automatically attach the imported skills to'),
+        memberIds: z
+          .array(z.string())
+          .optional()
+          .describe('Optional list of member IDs (or exact names) to automatically attach the imported skills to'),
+      },
+      async (args) => {
+        const res = await callBridgeTool('import_github_skills', args);
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'list_assistants',
+      'Lists enabled, team-selectable assistants from the global AionUi assistant catalog so you can inspect existing assistants before assigning them or creating new ones.',
+      {},
+      async () => {
+        const res = await callBridgeTool('list_assistants', {});
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'create_assistant',
+      'Creates a new persistent assistant in the global AionUi catalog with custom rules/instructions and skills, and optionally registers it as a teammate on a department team with attached Knowledge Repositories.',
+      {
+        name: z.string().describe('Display name for the new assistant'),
+        description: z.string().optional().describe('Short summary of the assistant specialty'),
+        systemPrompt: z.string().optional().describe('Persistent rules/instructions written for this assistant'),
+        skills: z.array(z.string()).optional().describe('Skill names to enable on this assistant'),
+        recommendedPrompts: z.array(z.string()).optional().describe('Optional starter prompts for this assistant'),
+        departmentId: z
+          .string()
+          .optional()
+          .describe('Optional department ID to immediately register this assistant as a teammate'),
+        teamId: z.string().optional().describe('Optional team ID within the department to assign the new teammate to'),
+        knowledgeRepoId: z
+          .string()
+          .optional()
+          .describe('Optional Knowledge Repository ID to attach to the registered teammate'),
+        knowledgeRepoIds: z
+          .array(z.string())
+          .optional()
+          .describe('Optional Knowledge Repository IDs to attach to the registered teammate'),
+        whenToUseHint: z
+          .string()
+          .optional()
+          .describe('Optional guidance on when the teammate should use attached knowledge'),
+      },
+      async (args) => {
+        const res = await callBridgeTool('create_assistant', args);
         return formatToolResponse(res);
       }
     );
@@ -896,6 +1104,20 @@ async function main() {
       },
       async (args) => {
         const res = await callBridgeTool('assign_member', args);
+        return formatToolResponse(res);
+      }
+    );
+
+    server.tool(
+      'assign_existing_assistants',
+      'Assigns one or more existing enabled, team-selectable assistants from the global catalog to a department team as teammates. Each teammate is durably linked to the real assistant so delegated work uses that assistant with its own instructions, model, and skills. Re-adding an already assigned assistant is a no-op. Provide "departmentId" and "assistantIds"; leave teamId empty to register people in the shared roster.',
+      {
+        departmentId: z.string().describe('Department ID that owns the target team'),
+        assistantIds: z.array(z.string()).describe('IDs of existing catalog assistants to assign'),
+        teamId: z.string().optional().describe('Optional existing team ID within the department'),
+      },
+      async (args) => {
+        const res = await callBridgeTool('assign_existing_assistants', args);
         return formatToolResponse(res);
       }
     );
@@ -1098,6 +1320,7 @@ async function main() {
     {
       project_id: z.string().optional().describe('ID or name of target project'),
       target: z.string().optional().describe('Target project ID or department (alias for project_id)'),
+      member_id: z.string().optional().describe('Existing teammate ID to delegate to in the project'),
       text: z.string().optional().describe('Clear, actionable technical directive for execution'),
       task: z.string().optional().describe('Clear, actionable directive for execution (alias for text)'),
       approved_lineup_id: z
@@ -1155,6 +1378,100 @@ async function main() {
   );
 
   server.tool(
+    'create_org_task',
+    'Creates a tracked Organization task in the Command Center with owner, project, goal, priority, due date, and dependencies.',
+    {
+      title: z.string().describe('Short actionable task title'),
+      description: z.string().optional().describe('Detailed task description'),
+      project_id: z.string().optional().describe('Project ID'),
+      goal_id: z.string().optional().describe('Optional Goal ID'),
+      owner_member_id: z.string().optional().describe('Permanent employee member ID'),
+      priority: z.enum(['low', 'normal', 'high', 'urgent']).optional().describe('Task priority'),
+      due_date: z.string().optional().describe('Optional deadline (YYYY-MM-DD or ISO datetime)'),
+      recurrence: z
+        .object({
+          type: z.enum(['none', 'daily', 'weekly', 'monthly', 'fixed_days']),
+          interval: z.number().optional(),
+          daysOfWeek: z.array(z.number()).optional(),
+          dayOfMonth: z.number().optional(),
+          endDate: z.string().optional(),
+        })
+        .optional()
+        .describe('Optional recurrence schedule (daily, weekly, monthly, or fixed_days)'),
+      depends_on_task_ids: z.array(z.string()).optional().describe('Prerequisite task IDs'),
+      acceptance_criteria: z.string().optional().describe('Acceptance criteria for review'),
+      dispatch: z.boolean().optional().describe('If true, also dispatches this task to the teammate/project chat'),
+    },
+    async (args) => {
+      const res = await callBridgeTool('create_org_task', args);
+      return formatToolResponse(res);
+    }
+  );
+
+  server.tool(
+    'update_org_task',
+    'Updates an Organization task status, deliverables, blocker reason, owner, or due date.',
+    {
+      task_id: z.string().describe('Task ID to update'),
+      status: z
+        .enum(['planned', 'in_progress', 'ready_for_review', 'completed', 'blocked', 'cancelled'])
+        .optional()
+        .describe('New task status'),
+      blocker_reason: z.string().optional().describe('Reason if blocked'),
+      owner_member_id: z.string().optional().describe('Reassign to permanent employee member ID'),
+      due_date: z.string().optional().describe('New deadline (YYYY-MM-DD or ISO datetime)'),
+      recurrence: z
+        .object({
+          type: z.enum(['none', 'daily', 'weekly', 'monthly', 'fixed_days']),
+          interval: z.number().optional(),
+          daysOfWeek: z.array(z.number()).optional(),
+          dayOfMonth: z.number().optional(),
+          endDate: z.string().optional(),
+        })
+        .optional()
+        .describe('Updated recurrence schedule'),
+      deliverable_paths: z.array(z.string()).optional().describe('Workspace file paths produced as deliverables'),
+    },
+    async (args) => {
+      const res = await callBridgeTool('update_org_task', args);
+      return formatToolResponse(res);
+    }
+  );
+
+  server.tool(
+    'list_org_tasks',
+    'Lists tracked Organization tasks filtered by project, goal, status, or owner.',
+    {
+      project_id: z.string().optional(),
+      goal_id: z.string().optional(),
+      owner_member_id: z.string().optional(),
+      status: z.enum(['planned', 'in_progress', 'ready_for_review', 'completed', 'blocked', 'cancelled']).optional(),
+      limit: z.number().optional(),
+    },
+    async (args) => {
+      const res = await callBridgeTool('list_org_tasks', args);
+      return formatToolResponse(res);
+    }
+  );
+
+  server.tool(
+    'create_org_goal',
+    'Creates an Organization goal with optional target date, department, and linked projects.',
+    {
+      name: z.string().describe('Goal name'),
+      description: z.string().optional(),
+      outcome: z.string().optional().describe('Desired outcome'),
+      target_date: z.string().optional().describe('Target date (YYYY-MM-DD)'),
+      department_id: z.string().optional(),
+      linked_project_ids: z.array(z.string()).optional(),
+    },
+    async (args) => {
+      const res = await callBridgeTool('create_org_goal', args);
+      return formatToolResponse(res);
+    }
+  );
+
+  server.tool(
     'get_status',
     'Retrieves current organization status, active projects, and telemetry from across the company.',
     {},
@@ -1176,12 +1493,22 @@ async function main() {
     }
   );
 
+  return server;
+}
+
+async function main() {
+  const role = process.env.AIONUI_ORG_ROLE || 'ceo';
+  logDiagnostic(`Starting aionui-org MCP server for role="${role}"...`);
+
+  const server = createOrgMcpServer(role);
   const transport = new StdioServerTransport();
   await server.connect(transport);
   logDiagnostic('Connected to stdio transport successfully.');
 }
 
-main().catch((err) => {
-  logDiagnostic(`Fatal error: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
-});
+if (!process.env.VITEST) {
+  main().catch((err) => {
+    logDiagnostic(`Fatal error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

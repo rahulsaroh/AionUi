@@ -310,11 +310,24 @@ export function reconcileConversationsWithProjects(
 
   // Assign projectId to conversations lacking it
   let migratedCount = 0;
+  const rootCeoAgentId = hierarchy.rootCeo?.ceoAgent?.id;
   const nextConversations = conversations.map((conv) => {
     // Native team chats belong to their team even when that team also has projects.
     if (conv.backendTeamId) return conv;
-    // Root CEO chats stay under Root CEO (no project)
-    if (conv.sourceNodeId === 'root-ceo' || conv.targetNodeId === 'root-ceo') {
+    // Root CEO chats stay under Root CEO (no project) and normalize misclassified agent_direct CEO chats
+    if (
+      !conv.projectId &&
+      (conv.type === 'ceo_directive' ||
+        conv.targetNodeId === 'root-ceo' ||
+        (rootCeoAgentId && conv.targetAgentId === rootCeoAgentId))
+    ) {
+      if (conv.type !== 'ceo_directive' || conv.targetNodeId !== 'root-ceo') {
+        migratedCount++;
+        return { ...conv, type: 'ceo_directive' as const, targetNodeId: 'root-ceo' };
+      }
+      return conv;
+    }
+    if (conv.sourceNodeId === 'root-ceo') {
       return conv;
     }
     if (conv.projectId) {

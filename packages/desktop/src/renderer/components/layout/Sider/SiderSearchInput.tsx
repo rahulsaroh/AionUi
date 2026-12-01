@@ -10,12 +10,15 @@ import { Search } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
 
-interface SiderSearchInputProps {
+import classNames from 'classnames';
+import styles from './Sider.module.css';
+
+type SiderSearchInputProps = {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   siderTooltipProps: SiderTooltipProps;
-}
+};
 
 export const SiderSearchInput: React.FC<SiderSearchInputProps> = ({
   value,
@@ -33,7 +36,7 @@ export const SiderSearchInput: React.FC<SiderSearchInputProps> = ({
     >
       <Input
         allowClear
-        className='w-full !h-28px text-12px rounded-6px bg-[var(--color-bg-2)] border border-[var(--color-border-2)]'
+        className={classNames('w-full !h-32px text-12px', styles.searchField)}
         placeholder={
           placeholder ??
           t('team.organization.searchPlaceholder', { defaultValue: 'Search departments, teams, projects...' })

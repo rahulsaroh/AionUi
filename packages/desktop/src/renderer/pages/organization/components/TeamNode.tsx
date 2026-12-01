@@ -7,7 +7,7 @@
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { Button, Tag, Tooltip } from '@arco-design/web-react';
-import { Down, Right, Workbench } from '@icon-park/react';
+import { Plus, Minus, Workbench } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { OrgTeamNode, OrgNodeStatus } from '@/types/organization';
 import { ORG_THEME_PALETTE, computeLifecycleStatus, TIER_NEON_THEMES } from '../utils/orgTheme';
@@ -90,6 +90,22 @@ export const TeamNode: React.FC<{ data: TeamNodeData; selected?: boolean }> = ({
           </span>
         </div>
 
+        {onToggleCollapse && (
+          <Tooltip content={t(isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}>
+            <Button
+              size='mini'
+              type='text'
+              className='nodrag !text-t-secondary'
+              aria-label={t(isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}
+              aria-expanded={!isCollapsed}
+              icon={isCollapsed ? <Plus size={12} /> : <Minus size={12} />}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleCollapse(team.id);
+              }}
+            />
+          </Tooltip>
+        )}
         <Tag
           size='small'
           style={{
@@ -130,23 +146,6 @@ export const TeamNode: React.FC<{ data: TeamNodeData; selected?: boolean }> = ({
             </span>
           )}
         </div>
-
-        {allMembers.length > 0 && onToggleCollapse && (
-          <div className='flex justify-end'>
-            <Tooltip content={isCollapsed ? 'Show team members' : 'Hide team members'}>
-              <Button
-                size='mini'
-                type='text'
-                icon={isCollapsed ? <Right size={12} /> : <Down size={12} />}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleCollapse(team.id);
-                }}
-                className='!p-2px !text-slate-400 hover:!text-slate-200'
-              />
-            </Tooltip>
-          </div>
-        )}
 
         {/* Members Roster List */}
         {!isCollapsed && (

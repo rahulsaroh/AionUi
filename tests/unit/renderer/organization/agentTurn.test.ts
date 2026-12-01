@@ -16,9 +16,13 @@ const mocks = vi.hoisted(() => {
   return { runCeoTurnMock, executeDirectMessageMock, OrgDelegationEngineMock };
 });
 
-vi.mock('@/renderer/pages/organization/utils/ceoExecutionService', () => ({
-  runCeoTurn: mocks.runCeoTurnMock,
-}));
+vi.mock('@/renderer/pages/organization/utils/ceoExecutionService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/renderer/pages/organization/utils/ceoExecutionService')>();
+  return {
+    ...actual,
+    runCeoTurn: mocks.runCeoTurnMock,
+  };
+});
 
 vi.mock('@/renderer/pages/organization/utils/orgDelegationEngine', () => ({
   OrgDelegationEngine: mocks.OrgDelegationEngineMock,
@@ -173,5 +177,77 @@ describe('runAgentTurn', () => {
     expect(events.some((event) => event.type === 'error')).toBe(true);
     expect(onNodeStatusUpdate).toHaveBeenLastCalledWith('audio', 'error');
     expect(onNodeStatusUpdate).not.toHaveBeenCalledWith('audio', 'recently_finished');
+  });
+
+  it('passes rawUserText to runCeoTurn and preserves original task when resuming non-CEO chat with backendConversationId', async () => {
+    mocks.runCeoTurnMock.mockReturnValue({
+      events: (async function* () {
+        yield { type: 'done', data: { finalSynthesis: 'resumed ok' } };
+      })(),
+      cancel: vi.fn(async () => {}),
+    });
+
+    const ceoResult = runAgentTurn({
+      hierarchy,
+      projects,
+      threadId: 't-ceo-resume',
+      target: { type: 'ceo', id: 'root-ceo' },
+      userText: 'resume',
+      agent: hierarchy.rootCeo.ceoAgent,
+      workspacePath: '/root',
+      systemContext: 'ctx',
+      isCeo: true,
+    });
+    for await (const _ev of ceoResult.events) {
+      // drain
+    }
+    expect(mocks.runCeoTurnMock).toHaveBeenCalledWith(
+      't-ceo-resume',
+      expect.any(String),
+      expect.objectContaining({ rawUserText: 'resume' })
+    );
+
+    mocks.executeDirectMessageMock.mockResolvedValue('resumed direct response');
+    const deptHead = {
+      id: 'dept-head-1',
+      canonicalAgentId: 'canon-dh',
+      name: 'Dept Head',
+      title: 'Department Head',
+      role: 'department_head' as const,
+      assignedTeamIds: [],
+      status: 'idle' as const,
+      lastActiveAt: 1,
+    };
+
+    const directResult = runAgentTurn({
+      hierarchy,
+      projects,
+      threadId: 't-dh-resume',
+      target: { type: 'department_head', id: 'dept-1' },
+      userText: 'resume',
+      agent: deptHead,
+      workspacePath: '/dept',
+      systemContext: 'ctx',
+      conversation: {
+        id: 'conv-dh-1',
+        title: 'Dept Chat',
+        targetNodeId: 'dept-1',
+        backendConversationId: 'backend-dh-1',
+        timestamp: 1,
+        messages: [
+          { id: 'u1', sender: 'User', role: 'user', content: 'Refactor auth module and add tests', timestamp: 1 },
+          { id: 's1', sender: 'Dept Head', role: 'system', content: 'Halted: Model rate limit', timestamp: 2 },
+          { id: 'u2', sender: 'User', role: 'user', content: 'resume', timestamp: 3 },
+        ],
+      },
+    });
+    for await (const _ev of directResult.events) {
+      // drain
+    }
+    expect(mocks.executeDirectMessageMock).toHaveBeenCalledTimes(1);
+    const composedPrompt = mocks.executeDirectMessageMock.mock.calls[0][1] as string;
+    expect(composedPrompt).toContain('[Resume Interrupted Task]');
+    expect(composedPrompt).toContain('Refactor auth module and add tests');
+    expect(composedPrompt).toContain('Halted: Model rate limit');
   });
 });

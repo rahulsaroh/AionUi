@@ -169,7 +169,8 @@ export function assignmentSlotForMember(
       slot.role !== 'leader' &&
       !Object.values(bindings ?? {}).includes(slot.slot_id) &&
       slot.assistant_name?.trim().toLowerCase() === member.name.trim().toLowerCase() &&
-      (!member.canonicalAgentId ||
+      (member.linkedAssistantId === slot.assistant_id ||
+        !member.canonicalAgentId ||
         member.canonicalAgentId === slot.assistant_id ||
         member.canonicalAgentId === `canonical-${slot.assistant_id}`)
   );
@@ -196,8 +197,10 @@ export function syncAssignmentRoster(assignment: TTeam, team: OrgTeamNode): Prom
         continue;
       }
       if (employee.id === team.teamLeadAgent.id) continue;
-      const assistantId = employee.canonicalAgentId?.replace(/^canonical-/, '');
-      if (!employee.backendSlotId || !assistantId) continue;
+      const assistantId =
+        employee.linkedAssistantId ||
+        (employee.backendSlotId ? employee.canonicalAgentId?.replace(/^canonical-/, '') : undefined);
+      if (!assistantId) continue;
       const created = await ipcBridge.team.addAgent.invoke({
         team_id: result.id,
         assistant: {

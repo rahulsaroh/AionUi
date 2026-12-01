@@ -102,6 +102,51 @@ export function teamRoster(team: OrgTeamNode): OrgAgentMember[] {
   return roster;
 }
 
+/** Reuse saved teammate IDs across all departments. Legacy rosters supply existing people. */
+export function listOrganizationTeammates(
+  departments: OrgDepartmentNode[],
+  members: OrgAgentMember[]
+): OrgAgentMember[] {
+  const byId = new Map<string, OrgAgentMember>();
+  for (const department of departments) {
+    for (const team of department.teams) {
+      for (const member of teamRoster(team)) {
+        if (!byId.has(member.id)) {
+          byId.set(member.id, {
+            ...member,
+            departmentId: member.departmentId || department.id,
+            reportsToMemberId:
+              member.reportsToMemberId ?? (member.id === team.teamLeadAgent.id ? undefined : team.teamLeadAgent.id),
+          });
+        }
+      }
+    }
+  }
+  for (const member of members) {
+    const previous = byId.get(member.id);
+    byId.set(member.id, {
+      ...member,
+      departmentId: member.departmentId || previous?.departmentId,
+      reportsToMemberId: member.reportsToMemberId ?? previous?.reportsToMemberId,
+    });
+  }
+  return [...byId.values()];
+}
+
+/** Follow reporting links until reaching an assigned teammate. Cycles grant no access. */
+export function belongsToProjectRoster(memberId: string, roster: OrgAgentMember[], people: OrgAgentMember[]): boolean {
+  const assigned = new Set(roster.map((member) => member.id));
+  const byId = new Map(people.map((member) => [member.id, member]));
+  const visited = new Set<string>();
+  let current: string | undefined = memberId;
+  while (current && !visited.has(current)) {
+    if (assigned.has(current)) return true;
+    visited.add(current);
+    current = byId.get(current)?.reportsToMemberId;
+  }
+  return false;
+}
+
 /** One row per person in a department, even when they sit on more than one team. */
 export function listDepartmentTeamMembers(department: OrgDepartmentNode): OrgAgentMember[] {
   return uniqueMembersByCanonical(department.teams.flatMap((team) => teamRoster(team)));
@@ -119,9 +164,8 @@ export function listProjectTeamMembers(
   const explicitIds = (project.memberIds ?? []).filter((id) => id.length > 0);
   if (explicitIds.length > 0) {
     const wanted = new Set(explicitIds);
-    return uniqueMembersByCanonical(
-      allMembers.filter((member) => wanted.has(member.id) || wanted.has(member.canonicalAgentId))
-    );
+    const matched = allMembers.filter((member) => wanted.has(member.id) || wanted.has(member.canonicalAgentId));
+    return [...new Map(matched.map((member) => [member.id, member])).values()];
   }
   const teamIds = new Set(project.teamIds ?? []);
   const teams = (department?.teams ?? []).filter((team) => teamIds.has(team.id));

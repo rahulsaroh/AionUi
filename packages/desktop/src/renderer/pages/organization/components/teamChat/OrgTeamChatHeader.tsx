@@ -55,6 +55,7 @@ export interface OrgTeamChatHeaderProps {
   workspacePath?: string;
   onNewConversation?: () => void;
   onOpenCanvas?: () => void;
+  isCanvasOpen?: boolean;
   onEditMember?: (member: OrgAgentMember) => void;
 }
 
@@ -70,6 +71,7 @@ export const OrgTeamChatHeader: React.FC<OrgTeamChatHeaderProps> = ({
   workspacePath,
   onNewConversation,
   onOpenCanvas,
+  isCanvasOpen,
   onEditMember,
 }) => {
   const { t } = useTranslation();
@@ -175,6 +177,8 @@ export const OrgTeamChatHeader: React.FC<OrgTeamChatHeaderProps> = ({
             <Tooltip content={t('team.organization.canvas', { defaultValue: 'View on Canvas' })}>
               <Button
                 size='small'
+                type={isCanvasOpen ? 'primary' : 'default'}
+                aria-pressed={Boolean(isCanvasOpen)}
                 icon={<NetworkTree size={14} />}
                 onClick={onOpenCanvas}
                 aria-label={t('team.organization.canvas', { defaultValue: 'View on Canvas' })}

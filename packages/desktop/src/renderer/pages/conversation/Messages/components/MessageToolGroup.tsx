@@ -33,7 +33,8 @@ const ALERT_CLASSES =
   '!items-start !rd-8px !px-8px [&_.arco-alert-icon]:flex [&_.arco-alert-icon]:items-start [&_.arco-alert-content-wrapper]:flex [&_.arco-alert-content-wrapper]:items-start [&_.arco-alert-content-wrapper]:w-full [&_.arco-alert-content]:flex-1';
 
 // CollapsibleContent 高度常量 CollapsibleContent height constants
-const RESULT_MAX_HEIGHT = COLLAPSE_CONFIG.MAX_HEIGHT;
+const RESULT_MAX_HEIGHT = COLLAPSE_CONFIG.MAX_HEIGHT; // 折叠预览高度 Collapsed preview height
+const RESULT_EXPANDED_MAX_HEIGHT = TEXT_CONFIG.PX_PER_LINE * 10; // 展开后最高 10 行，超出可滚动 Expanded max 10 lines, scrollable
 
 interface IMessageToolGroupProps {
   message: IMessageToolGroup;
@@ -442,7 +443,12 @@ const ToolResultDisplay: React.FC<{
   // 使用 CollapsibleContent 包装长内容
   // Wrap long content with CollapsibleContent
   return (
-    <CollapsibleContent maxHeight={RESULT_MAX_HEIGHT} defaultCollapsed={true} useMask={false}>
+    <CollapsibleContent
+      maxHeight={RESULT_MAX_HEIGHT}
+      expandedMaxHeight={RESULT_EXPANDED_MAX_HEIGHT}
+      defaultCollapsed={true}
+      useMask={false}
+    >
       <pre
         className='text-t-primary whitespace-pre-wrap break-words m-0'
         style={{ fontSize: `${TEXT_CONFIG.FONT_SIZE}px`, lineHeight: TEXT_CONFIG.LINE_HEIGHT }}

@@ -36,8 +36,8 @@ export const OrgMessageContent: React.FC<{
         <div className='w-full whitespace-normal'>
           <Button
             type='text'
-            size='small'
-            className='!text-t-secondary !px-0'
+            size='mini'
+            className='!text-12px !font-medium !text-t-secondary hover:!text-t-primary !px-6px !py-2px !h-24px rounded-6px hover:!bg-fill-2'
             icon={expanded ? <Down size={12} aria-hidden /> : <Right size={12} aria-hidden />}
             aria-expanded={expanded}
             aria-controls={detailsId}
@@ -45,14 +45,20 @@ export const OrgMessageContent: React.FC<{
           >
             {t('messages.activity.usedTools', { defaultValue: 'Used tools' })}
           </Button>
-          <div id={detailsId} hidden={!expanded} className='mb-8px'>
+          <div
+            id={detailsId}
+            hidden={!expanded}
+            className='mt-6px mb-10px p-10px rounded-8px bg-[var(--bg-1)] border border-[var(--color-border-2)]/70 text-12px flex flex-col gap-6px'
+          >
             {expanded && (
               <>
                 {toolMessages && toolMessages.length > 0 && (
                   <MessageToolGroupSummary messages={toolMessages} durationMs={durationMs} />
                 )}
                 {activityDetails && (
-                  <div className='whitespace-pre-wrap break-words text-t-secondary'>{activityDetails}</div>
+                  <div className='whitespace-pre-wrap break-words text-t-secondary font-mono text-11px leading-relaxed'>
+                    {activityDetails}
+                  </div>
                 )}
               </>
             )}

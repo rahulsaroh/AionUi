@@ -7,7 +7,7 @@
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { Tag, Tooltip, Button, Message } from '@arco-design/web-react';
-import { Send, FolderClose, Edit, Lightning } from '@icon-park/react';
+import { Send, FolderClose, Edit, Lightning, Plus, Minus } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { RootCEO, OrgNodeStatus } from '@/types/organization';
 import { ORG_THEME_PALETTE, computeLifecycleStatus, TIER_NEON_THEMES } from '../utils/orgTheme';
@@ -20,6 +20,8 @@ export interface RootCeoNodeData {
   orientation?: 'TB' | 'LR';
   isDescendantWorking?: boolean;
   isDimmed?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
   onDispatchToCeo?: (rootCeo: RootCEO) => void;
   onSelectNode?: (nodeId: string, nodeType: 'ceo') => void;
   onSelectMember?: (memberId: string) => void;
@@ -106,6 +108,20 @@ export const RootCeoNode: React.FC<{ data: RootCeoNodeData; selected?: boolean }
 
         {/* Action icons */}
         <div className='flex items-center gap-4px shrink-0'>
+          {data.onToggleCollapse && (
+            <Button
+              size='mini'
+              type='text'
+              className='nodrag !text-t-secondary'
+              aria-label={t(data.isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}
+              aria-expanded={!data.isCollapsed}
+              icon={data.isCollapsed ? <Plus size={12} /> : <Minus size={12} />}
+              onClick={(event) => {
+                event.stopPropagation();
+                data.onToggleCollapse?.();
+              }}
+            />
+          )}
           {onEditCeo && (
             <Tooltip content='Edit Executive HQ'>
               <Button
@@ -230,6 +246,7 @@ export function areRootCeoPropsEqual(
   const p = prev.data;
   const n = next.data;
   if (p.isDimmed !== n.isDimmed) return false;
+  if (p.isCollapsed !== n.isCollapsed) return false;
   if (p.isDescendantWorking !== n.isDescendantWorking) return false;
   if (p.orientation !== n.orientation) return false;
   if (p.rootCeo !== n.rootCeo) return false;

@@ -9,21 +9,22 @@ import classNames from 'classnames';
 import { Button, Tooltip } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
+import styles from './Sider.module.css';
 
 type FilterKey = 'all' | 'active' | 'dormant' | 'shared';
 
-interface FilterOption {
+type FilterOption = {
   key: FilterKey;
   label: string;
   count: number;
-}
+};
 
-interface SiderFilterSegmentProps {
+type SiderFilterSegmentProps = {
   activeFilter: FilterKey;
   onChange: (filter: FilterKey) => void;
   options: FilterOption[];
   siderTooltipProps: SiderTooltipProps;
-}
+};
 
 export const SiderFilterSegment: React.FC<SiderFilterSegmentProps> = ({
   activeFilter,
@@ -35,7 +36,7 @@ export const SiderFilterSegment: React.FC<SiderFilterSegmentProps> = ({
 
   return (
     <div
-      className='h-28px p-2px rounded-6px bg-fill-2 border border-[var(--color-border-2)] flex items-stretch gap-1px w-full select-none'
+      className='flex items-center gap-6px w-full select-none flex-wrap'
       role='group'
       aria-label={t('team.organization.filterAria', { defaultValue: 'Filter departments, teams, projects' })}
     >
@@ -48,23 +49,14 @@ export const SiderFilterSegment: React.FC<SiderFilterSegmentProps> = ({
               size='mini'
               onClick={() => onChange(opt.key)}
               className={classNames(
-                '!flex-1 !h-full !px-2px !py-0 flex items-center justify-center gap-3px rounded-4px text-12px border-none transition-all leading-none',
-                isSelected
-                  ? '!bg-[var(--color-bg-2)] !text-primary shadow-xs !font-medium'
-                  : '!bg-transparent !text-t-secondary hover:!text-t-primary hover:!bg-fill-3'
+                '!h-24px !px-10px !py-0 inline-flex items-center justify-center gap-4px text-11px leading-none shrink-0',
+                isSelected ? `${styles.filterPillActive} !font-semibold` : `${styles.filterPill} !font-medium`
               )}
               aria-pressed={isSelected}
             >
-              <span className='capitalize text-12px leading-none truncate'>{opt.label}</span>
-              {opt.count > 0 && (
-                <span
-                  className={classNames(
-                    'text-10px leading-none font-normal px-3px py-0.5px rounded-full shrink-0',
-                    isSelected ? 'bg-fill-2 text-primary' : 'bg-fill-2 text-t-tertiary'
-                  )}
-                >
-                  {opt.count}
-                </span>
+              <span className='capitalize leading-none'>{opt.label}</span>
+              {opt.count > 0 && !isSelected && (
+                <span className='text-10px leading-none opacity-65 tabular-nums'>{opt.count}</span>
               )}
             </Button>
           </Tooltip>

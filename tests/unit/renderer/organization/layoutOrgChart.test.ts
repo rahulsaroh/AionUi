@@ -10,6 +10,122 @@ import { generateSharedMemberTethers, type SharedMemberPoolItem } from '@/render
 import type { Node, Edge } from '@xyflow/react';
 
 describe('layoutOrgChart', () => {
+  it('places each reporting level in its own column to the right', () => {
+    const nodes = [
+      ['ceo', 'rootCeo'],
+      ['dept', 'department'],
+      ['team', 'team'],
+      ['lead', 'member'],
+      ['planner', 'member'],
+      ['explorer', 'member'],
+      ['junior', 'member'],
+      ['other', 'department'],
+    ].map(([id, type]) => ({ id, type, data: {}, position: { x: 0, y: 0 } }));
+    const edges = [
+      { id: 'department', source: 'ceo', target: 'dept' },
+      { id: 'other', source: 'ceo', target: 'other' },
+      { id: 'team', source: 'dept', target: 'team', hidden: true },
+      ...[
+        ['team', 'lead'],
+        ['lead', 'planner'],
+        ['lead', 'explorer'],
+        ['planner', 'junior'],
+      ].map(([source, target]) => ({ id: `${source}-${target}`, source, target, data: { reportingLine: true } })),
+    ];
+    const result = layoutOrgChart(nodes, edges, 'TB');
+    const pos = (id: string) => result.nodes.find((node) => node.id === id)!.position;
+    expect(pos('planner').x).toBeGreaterThan(pos('lead').x + 220);
+    expect(pos('explorer').x).toBe(pos('planner').x);
+    expect(pos('explorer').y).toBeGreaterThan(pos('planner').y + 100);
+    expect(pos('junior').x).toBeGreaterThan(pos('planner').x + 220);
+    expect(pos('other').x).toBeGreaterThan(pos('junior').x + 220);
+  });
+
+  it('keeps team controls and members in the same column beside projects', () => {
+    const nodes: Node[] = [
+      ['ceo', 'rootCeo'],
+      ['dept', 'department'],
+      ['project', 'project'],
+      ['team', 'team'],
+      ['member', 'member'],
+    ].map(([id, type]) => ({ id, type, data: {}, position: { x: 0, y: 0 } }));
+    const edges: Edge[] = [
+      { id: 'root', source: 'ceo', target: 'dept' },
+      { id: 'project', source: 'dept', target: 'project' },
+      { id: 'team', source: 'dept', target: 'team', hidden: true },
+      { id: 'member', source: 'dept', target: 'member', hidden: true },
+      { id: 'assignment', source: 'project', target: 'member' },
+    ];
+    const result = layoutOrgChart(nodes, edges, 'TB');
+    const pos = (id: string) => result.nodes.find((node) => node.id === id)!.position;
+    expect(pos('team').x).toBe(pos('member').x);
+    expect(pos('member').y).toBeGreaterThan(pos('team').y + 130);
+    expect(pos('project').x).toBeLessThan(pos('team').x);
+  });
+
+  it('keeps unassigned and multiply assigned members in one column alongside projects', () => {
+    const nodes: Node[] = [
+      ['ceo', 'rootCeo'],
+      ['department', 'department'],
+      ['project-a', 'project'],
+      ['project-b', 'project'],
+      ['member-a', 'member'],
+      ['member-b', 'member'],
+    ].map(([id, type]) => ({ id, type, data: {}, position: { x: 0, y: 0 } }));
+    const edges: Edge[] = [
+      ['ceo', 'department'],
+      ['department', 'project-a'],
+      ['department', 'project-b'],
+      ['department', 'member-a'],
+      ['department', 'member-b'],
+      ['project-a', 'member-a'],
+      ['project-b', 'member-a'],
+    ].map(([source, target]) => ({ id: `${source}-${target}`, source, target }));
+    const result = layoutOrgChart(nodes, edges, 'TB');
+    const pos = (id: string) => result.nodes.find((node) => node.id === id)!.position;
+    expect(pos('project-a').x).toBe(pos('project-b').x);
+    expect(pos('member-a').x).toBe(pos('member-b').x);
+    expect(pos('member-a').x).toBeGreaterThan(pos('project-a').x + 280);
+    expect(pos('member-b').y - pos('member-a').y).toBeGreaterThanOrEqual(100);
+    expect(result.edges.filter((edge) => edge.target === 'member-a' && edge.source.startsWith('project'))).toHaveLength(
+      2
+    );
+  });
+
+  it('places departments across the page and stacks their projects and teams below', () => {
+    const rawNodes: Node[] = [
+      ['ceo', 'rootCeo'],
+      ['dept-1', 'department'],
+      ['dept-2', 'department'],
+      ['project-1', 'project'],
+      ['project-2', 'project'],
+      ['team-1', 'team'],
+      ['team-2', 'team'],
+      ['project-3', 'project'],
+    ].map(([id, type]) => ({ id, type, data: {}, position: { x: 0, y: 0 } }));
+    const rawEdges: Edge[] = [
+      ['ceo', 'dept-1'],
+      ['ceo', 'dept-2'],
+      ['dept-1', 'project-1'],
+      ['dept-1', 'project-2'],
+      ['project-1', 'team-1'],
+      ['project-1', 'team-2'],
+      ['dept-2', 'project-3'],
+    ].map(([source, target]) => ({ id: `${source}-${target}`, source, target }));
+    const result = layoutOrgChart(rawNodes, rawEdges, 'TB');
+    const pos = (id: string) => result.nodes.find((node) => node.id === id)!.position;
+
+    expect(pos('ceo').y).toBeLessThan(pos('dept-1').y);
+    expect(pos('dept-1').y).toBe(pos('dept-2').y);
+    expect(pos('dept-1').x).toBeLessThan(pos('dept-2').x);
+    expect(pos('project-1').y).toBeGreaterThan(pos('dept-1').y);
+    expect(pos('project-1').x).toBe(pos('project-2').x);
+    expect(Math.abs(pos('project-1').y - pos('project-2').y)).toBeGreaterThanOrEqual(120);
+    expect(pos('team-1').x).toBeGreaterThan(pos('project-1').x);
+    expect(Math.abs(pos('team-1').y - pos('team-2').y)).toBeGreaterThanOrEqual(130);
+    expect(pos('project-3').x).toBeGreaterThan(pos('team-1').x + 280);
+  });
+
   it('positions nodes in a hierarchical Top-to-Bottom tree', () => {
     const rawNodes: Node[] = [
       { id: 'hq', data: { label: 'HQ' }, position: { x: 0, y: 0 } },
@@ -52,6 +168,29 @@ describe('layoutOrgChart', () => {
     expect(hqNode.position.x).toBeLessThan(engNode.position.x);
   });
 
+  it('stacks projects and their teams vertically in the left-to-right layout', () => {
+    const rawNodes: Node[] = ['dept', 'project-1', 'project-2', 'team-1', 'team-2'].map((id) => ({
+      id,
+      type: id === 'dept' ? 'department' : id.startsWith('project') ? 'project' : 'team',
+      data: {},
+      position: { x: 0, y: 0 },
+    }));
+    const rawEdges: Edge[] = [
+      { id: 'd-p1', source: 'dept', target: 'project-1' },
+      { id: 'd-p2', source: 'dept', target: 'project-2' },
+      { id: 'p1-t1', source: 'project-1', target: 'team-1' },
+      { id: 'p1-t2', source: 'project-1', target: 'team-2' },
+    ];
+
+    const result = layoutOrgChart(rawNodes, rawEdges, 'LR');
+    const node = (id: string) => result.nodes.find((item) => item.id === id)!;
+
+    expect(node('project-1').position.x).toBe(node('project-2').position.x);
+    expect(Math.abs(node('project-1').position.y - node('project-2').position.y)).toBeGreaterThanOrEqual(120);
+    expect(node('team-1').position.x).toBeGreaterThan(node('project-1').position.x);
+    expect(Math.abs(node('team-1').position.y - node('team-2').position.y)).toBeGreaterThanOrEqual(130);
+  });
+
   it('positions project nodes underneath a department', () => {
     const rawNodes: Node[] = [
       { id: 'dept-1', type: 'department', data: { label: 'App Development' }, position: { x: 0, y: 0 } },
@@ -76,7 +215,7 @@ describe('layoutOrgChart', () => {
     expect(proj1.position.x).not.toBe(proj2.position.x);
   });
 
-  it('positions 5 tiers properly: CEO -> Dept -> Project -> Team -> Shared Members bottom strip', () => {
+  it('places the shared member strip below the department hierarchy', () => {
     const rawNodes: Node[] = [
       { id: 'ceo', type: 'rootCeo', data: { label: 'CEO' }, position: { x: 0, y: 0 } },
       { id: 'dept-1', type: 'department', data: { label: 'Engineering' }, position: { x: 0, y: 0 } },
@@ -107,10 +246,10 @@ describe('layoutOrgChart', () => {
     const designerNode = result.nodes.find((n) => n.id === 'shared-designer')!;
     const qaNode = result.nodes.find((n) => n.id === 'shared-qa')!;
 
-    // Verify 5-tier vertical hierarchy: CEO < Dept < Project < Team < Header < Shared Members
+    // The project and team sit alongside each other below the department.
     expect(ceoNode.position.y).toBeLessThan(deptNode.position.y);
     expect(deptNode.position.y).toBeLessThan(projNode.position.y);
-    expect(projNode.position.y).toBeLessThan(teamNode.position.y);
+    expect(projNode.position.x).toBeLessThan(teamNode.position.x);
     expect(teamNode.position.y).toBeLessThan(headerNode.position.y);
     expect(headerNode.position.y).toBeLessThan(designerNode.position.y);
 

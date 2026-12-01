@@ -6,10 +6,18 @@
 
 import http from 'node:http';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { BrowserWindow, ipcMain } from 'electron';
 import { assertWithinScope } from '@process/services/org/pathGuard';
 import { getMasterRoot } from '@process/services/org/orgScope';
 import { scanFolderCompact } from '@process/services/org/scanFolder';
+import {
+  cloneGitHubSkillSource,
+  cleanupGitHubSkillSource,
+  parseGitHubSkillUrl,
+} from '@process/services/org/githubSkillImport';
+import { knowledgeRepoService } from '@process/services/knowledgeRepo/knowledgeRepoService';
+import type { KnowledgeRepo } from '@/common/types/knowledgeRepo';
 import {
   executeListDir,
   executeReadFile,
@@ -41,6 +49,7 @@ export interface OrgToolExecutionRequest {
   tool: string;
   args: Record<string, any>;
   role?: OrgRole;
+  agentId?: string;
   deptId?: string;
   projectId?: string;
   deptWorkspacePath?: string;
@@ -59,7 +68,7 @@ export interface OrgToolExecutionResponse {
 type ToolExecutor = (
   tool: string,
   args: Record<string, any>,
-  meta: { role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
+  meta: { agentId?: string; role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
 ) => Promise<any>;
 
 type LiveStepListener = (data: { step: string; tool?: string; args?: any }) => void;
@@ -186,7 +195,7 @@ export function broadcastOrgLiveStep(data: { step: string; tool?: string; args?:
 async function forwardToolToRenderer(
   tool: string,
   args: Record<string, any>,
-  meta: { role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
+  meta: { agentId?: string; role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
 ): Promise<OrgToolExecutionResponse> {
   // If custom or in-memory executor is set (e.g. tests or direct bridge), use it
   if (customToolExecutor) {
@@ -231,13 +240,21 @@ async function forwardToolToRenderer(
       pendingCalls.delete(callId);
       resolve({
         success: false,
-        error: `Tool execution "${tool}" timed out waiting for renderer response (30s).`,
+        error: `Tool execution "${tool}" timed out waiting for renderer response (90s).`,
       });
-    }, 30000);
+    }, 90000);
 
     pendingCalls.set(callId, {
       resolve: (val) => {
         clearTimeout(timeout);
+        if (val.success && val.result && typeof val.result === 'object' && val.result.success === false) {
+          resolve({
+            success: false,
+            error: val.result.error || 'Tool execution failed.',
+            result: val.result,
+          });
+          return;
+        }
         resolve(val);
       },
       reject: (err) => {
@@ -255,12 +272,256 @@ async function forwardToolToRenderer(
   });
 }
 
+const MAX_RULE_PREVIEW_CHARS = 4000;
+const MAX_TOTAL_RULE_PREVIEW_CHARS = 12000;
+
+function buildKnowledgeManifestSummary(repo: KnowledgeRepo) {
+  let remainingChars = MAX_TOTAL_RULE_PREVIEW_CHARS;
+  const alwaysOnRules = (repo.manifest?.alwaysOnRules || []).map((rule) => {
+    const budget = Math.min(MAX_RULE_PREVIEW_CHARS, Math.max(0, remainingChars));
+    const contentPreview =
+      budget > 0
+        ? rule.content.length > budget
+          ? `${rule.content.slice(0, budget)}\n...[truncated]`
+          : rule.content
+        : '';
+    remainingChars = Math.max(0, remainingChars - contentPreview.length);
+    return {
+      name: rule.name,
+      relativePath: rule.relativePath,
+      sizeBytes: rule.sizeBytes,
+      contentPreview,
+    };
+  });
+
+  return {
+    alwaysOnRules,
+    onDemandSkills: (repo.manifest?.onDemandSkills || []).map((s) => ({
+      name: s.name,
+      description: s.description,
+      relativePath: s.relativePath,
+      category: s.category,
+    })),
+    setupFiles: (repo.manifest?.setupFiles || []).map((f) => ({
+      relativePath: f.relativePath,
+      type: f.type,
+      requiredBinaries: f.requiredBinaries,
+    })),
+    envExampleVars: repo.manifest?.envExampleVars || [],
+    repoMap: repo.manifest?.repoMap,
+    summary: repo.manifest?.summary,
+  };
+}
+
+type ResolvedKnowledgeTargets = {
+  members: Array<{ id: string; name: string; memberKey: string }>;
+  project: { id: string; name: string; memberKey: string; workspacePath?: string } | null;
+  memberKeys: string[];
+};
+
+type ResolveTargetsResult = { ok: true; targets: ResolvedKnowledgeTargets } | { ok: false; error: string };
+
+async function resolveKnowledgeTargetsForBridge(
+  args: Record<string, any>,
+  meta: { agentId?: string; role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
+): Promise<ResolveTargetsResult> {
+  const memberIds = [
+    ...(args.memberId ? [String(args.memberId).trim()] : []),
+    ...(Array.isArray(args.memberIds) ? args.memberIds.map((id) => String(id).trim()) : []),
+  ].filter(Boolean);
+  const projectRef = args.projectId ? String(args.projectId).trim() : '';
+
+  if (memberIds.length === 0 && !projectRef) {
+    return { ok: true, targets: { members: [], project: null, memberKeys: [] } };
+  }
+
+  const resolved = await forwardToolToRenderer(
+    'resolve_knowledge_targets',
+    { memberIds, projectId: projectRef || undefined },
+    meta
+  );
+
+  if (!resolved.success) {
+    return { ok: false, error: resolved.error || 'Failed to resolve target teammates or project.' };
+  }
+
+  // Allow test customToolExecutor stubs that return null/undefined for unknown tools
+  const data = resolved.result as
+    | {
+        members?: Array<{ id: string; name: string; memberKey: string }>;
+        project?: { id: string; name: string; memberKey: string; workspacePath?: string } | null;
+      }
+    | null
+    | undefined;
+
+  if (!data) {
+    const fallbackMembers = memberIds.map((id) => ({ id, name: id, memberKey: `org:${id}` }));
+    const fallbackProject = projectRef
+      ? { id: projectRef, name: projectRef, memberKey: `project:${projectRef}` }
+      : null;
+    const memberKeys = [
+      ...fallbackMembers.map((m) => m.memberKey),
+      ...(fallbackProject ? [fallbackProject.memberKey] : []),
+    ];
+    return {
+      ok: true,
+      targets: { members: fallbackMembers, project: fallbackProject, memberKeys },
+    };
+  }
+
+  const members = Array.isArray(data.members) ? data.members : [];
+  const project = data.project || null;
+  const memberKeys = Array.from(new Set([...members.map((m) => m.memberKey), ...(project ? [project.memberKey] : [])]));
+
+  return { ok: true, targets: { members, project, memberKeys } };
+}
+
+async function handleImportGitHubSkills(
+  args: Record<string, any>,
+  meta: { agentId?: string; role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
+): Promise<OrgToolExecutionResponse> {
+  if (args.localSkillPath) {
+    broadcastOrgLiveStep({ step: `Importing skills from ${args.localSkillPath}`, tool: 'import_github_skills', args });
+    return await forwardToolToRenderer('import_github_skills', args, meta);
+  }
+
+  const repoUrl = args.repoUrl ? String(args.repoUrl).trim() : '';
+  if (!repoUrl) {
+    return { success: false, error: 'import_github_skills requires "repoUrl".' };
+  }
+
+  broadcastOrgLiveStep({ step: `Cloning GitHub skills from ${repoUrl}`, tool: 'import_github_skills', args });
+  const cloned = await cloneGitHubSkillSource(repoUrl, {
+    branch: args.branch ? String(args.branch) : undefined,
+    subpath: args.subpath ? String(args.subpath) : undefined,
+  });
+
+  try {
+    return await forwardToolToRenderer(
+      'import_github_skills',
+      {
+        ...args,
+        repoUrl: cloned.source.repoUrl,
+        localSkillPath: cloned.skillPath,
+      },
+      meta
+    );
+  } finally {
+    await cleanupGitHubSkillSource(cloned.tempRoot);
+  }
+}
+
+async function handleAttachGitHubKnowledge(
+  args: Record<string, any>,
+  meta: { agentId?: string; role?: OrgRole; deptId?: string; projectId?: string; deptWorkspacePath?: string }
+): Promise<OrgToolExecutionResponse> {
+  const repoUrlInput = args.repoUrl ? String(args.repoUrl).trim() : '';
+  const repoIdInput = args.repoId ? String(args.repoId).trim() : '';
+  if (!repoUrlInput && !repoIdInput) {
+    return { success: false, error: 'attach_github_knowledge requires either "repoUrl" or "repoId".' };
+  }
+
+  const targetRes = await resolveKnowledgeTargetsForBridge(args, meta);
+  if (targetRes.ok === false) {
+    return { success: false, error: targetRes.error };
+  }
+  const { members, project, memberKeys } = targetRes.targets;
+
+  let repo: KnowledgeRepo;
+  if (repoUrlInput) {
+    const parsed = parseGitHubSkillUrl(repoUrlInput);
+    const effectiveBranch = args.branch ? String(args.branch).trim() : parsed.branch;
+    const effectiveSubpath = args.subpath ? String(args.subpath).trim() : parsed.subpath;
+    const repoName =
+      (args.name ? String(args.name).trim() : '') ||
+      (effectiveSubpath ? `${parsed.repo}/${path.posix.basename(effectiveSubpath)}` : `${parsed.owner}/${parsed.repo}`);
+
+    broadcastOrgLiveStep({
+      step: `Downloading & trusting GitHub knowledge repo: ${repoName}`,
+      tool: 'attach_github_knowledge',
+      args,
+    });
+
+    repo = await knowledgeRepoService.attachGitHubRepo({
+      name: repoName,
+      gitUrl: parsed.repoUrl,
+      ref: effectiveBranch,
+      subpath: effectiveSubpath,
+      workspacePath: project?.workspacePath || meta.deptWorkspacePath,
+      memberKeys,
+      whenToUseHint: args.whenToUseHint ? String(args.whenToUseHint).trim() : undefined,
+    });
+  } else {
+    broadcastOrgLiveStep({
+      step: `Attaching trusted knowledge repo: ${repoIdInput}`,
+      tool: 'attach_github_knowledge',
+      args,
+    });
+
+    repo = await knowledgeRepoService.assignExistingRepo({
+      repoId: repoIdInput,
+      memberKeys,
+      whenToUseHint: args.whenToUseHint ? String(args.whenToUseHint).trim() : undefined,
+      workspacePath: project?.workspacePath || meta.deptWorkspacePath,
+    });
+  }
+
+  let importedSkills: unknown = null;
+  if (args.importSkills === true && repo.cachePath && (repo.manifest?.onDemandSkills?.length || 0) > 0) {
+    const skillSourcePath = repo.subpath ? path.resolve(repo.cachePath, repo.subpath) : repo.cachePath;
+    const importRes = await forwardToolToRenderer(
+      'import_github_skills',
+      {
+        localSkillPath: skillSourcePath,
+        repoUrl: repo.gitUrl,
+        memberId: members[0]?.id,
+        memberIds: members.map((m) => m.id),
+      },
+      meta
+    );
+    if (importRes.success) {
+      importedSkills = importRes.result;
+    }
+  }
+
+  return {
+    success: true,
+    result: {
+      repo: {
+        id: repo.id,
+        name: repo.name,
+        gitUrl: repo.gitUrl,
+        ref: repo.ref,
+        subpath: repo.subpath || null,
+        cachePath: repo.cachePath,
+        syncStatus: repo.syncStatus,
+        trustStatus: repo.trustStatus,
+        currentCommitSha: repo.currentCommitSha || null,
+      },
+      manifest: buildKnowledgeManifestSummary(repo),
+      assignedMembers: members,
+      assignedProject: project,
+      ...(importedSkills ? { importedSkills } : {}),
+    },
+  };
+}
+
 /**
  * Validates role permissions and executes the tool either in process (e.g. scan_folder)
  * or forwards to the renderer store.
  */
 export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Promise<OrgToolExecutionResponse> {
-  const { tool, args, role = 'ceo', deptId, projectId, deptWorkspacePath, projectFolder, approvalPolicy } = request;
+  const {
+    tool,
+    args,
+    agentId,
+    role = 'ceo',
+    deptId,
+    projectId,
+    deptWorkspacePath,
+    projectFolder,
+    approvalPolicy,
+  } = request;
 
   // 1. Role-based tool access control
   if (role === 'department_head') {
@@ -269,7 +530,13 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       'create_project',
       'create_team',
       'hire_member',
+      'update_member',
+      'attach_github_knowledge',
+      'import_github_skills',
       'assign_member',
+      'assign_existing_assistants',
+      'list_assistants',
+      'create_assistant',
       'remove_member',
       'delete_member',
       'remove_members_from_department_projects',
@@ -280,6 +547,10 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       'get_status',
       'get_project_status',
       'list_project_tasks',
+      'create_org_task',
+      'update_org_task',
+      'list_org_tasks',
+      'create_org_goal',
       'ask_user',
     ]);
     if (!allowed.has(tool)) {
@@ -295,7 +566,12 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       'create_project',
       'create_team',
       'hire_member',
+      'update_member',
+      'attach_github_knowledge',
+      'import_github_skills',
       'assign_member',
+      'assign_existing_assistants',
+      'list_assistants',
       'remove_member',
       'delete_member',
       'remove_members_from_department_projects',
@@ -306,6 +582,10 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       'get_status',
       'get_project_status',
       'list_project_tasks',
+      'create_org_task',
+      'update_org_task',
+      'list_org_tasks',
+      'create_org_goal',
       'ask_user',
       // File and execution tools (Aion CLI parity)
       'list_dir',
@@ -419,18 +699,57 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
     };
   }
 
-  if (
-    !masterRoot &&
-    tool !== 'ask_user' &&
-    tool !== 'get_status' &&
-    tool !== 'get_project_status' &&
-    tool !== 'list_project_tasks' &&
-    tool !== 'find_owner'
-  ) {
+  const toolsWithoutMasterRoot = new Set([
+    'ask_user',
+    'get_status',
+    'get_project_status',
+    'list_project_tasks',
+    'create_org_task',
+    'update_org_task',
+    'list_org_tasks',
+    'create_org_goal',
+    'find_owner',
+    'list_org',
+    'attach_github_knowledge',
+    'import_github_skills',
+    'update_member',
+    'list_assistants',
+    'create_assistant',
+    'create_team',
+    'hire_member',
+    'assign_member',
+    'assign_existing_assistants',
+  ]);
+
+  if (!masterRoot && !toolsWithoutMasterRoot.has(tool)) {
     return {
       success: false,
       error: 'No organization master root is configured. Please configure a master root folder first.',
     };
+  }
+
+  const meta = { role, agentId, deptId, projectId, deptWorkspacePath };
+
+  if (tool === 'attach_github_knowledge') {
+    try {
+      return await handleAttachGitHubKnowledge(args, meta);
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  if (tool === 'import_github_skills') {
+    try {
+      return await handleImportGitHubSkills(args, meta);
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   if (tool === 'scan_folder') {
@@ -508,10 +827,25 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
   }
 
   if (tool === 'assign_member') {
-    if (!args.projectId || !args.memberId) {
-      return { success: false, error: 'assign_member requires "projectId" and "memberId".' };
+    if (!args.memberId || (!args.projectId && !args.teamId)) {
+      return { success: false, error: 'assign_member requires "memberId" and either "projectId" or "teamId".' };
     }
-    broadcastOrgLiveStep({ step: `Assigning member ${args.memberId} to project ${args.projectId}`, tool, args });
+    broadcastOrgLiveStep({
+      step: `Assigning member ${args.memberId} to ${args.teamId ? `team ${args.teamId}` : `project ${args.projectId}`}`,
+      tool,
+      args,
+    });
+  }
+
+  if (tool === 'assign_existing_assistants') {
+    if (!Array.isArray(args.assistantIds) || args.assistantIds.length === 0) {
+      return { success: false, error: 'assign_existing_assistants requires a non-empty "assistantIds" array.' };
+    }
+    broadcastOrgLiveStep({
+      step: `Assigning ${args.assistantIds.length} existing assistant(s) to team ${args.teamId || '(new)'}`,
+      tool,
+      args,
+    });
   }
 
   if (tool === 'remove_member') {
@@ -571,6 +905,24 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
     broadcastOrgLiveStep({ step: 'Generating organizational structure proposal for approval', tool, args });
   }
 
+  if (tool === 'create_assistant') {
+    if (!args.name || !String(args.name).trim()) {
+      return { success: false, error: 'create_assistant requires "name".' };
+    }
+    if (
+      (role === 'department_head' || role === 'team_lead') &&
+      deptId &&
+      args.departmentId &&
+      args.departmentId !== deptId
+    ) {
+      return {
+        success: false,
+        error: `Access denied: ${role} can only create assistants for its own department (${deptId}), not "${args.departmentId}".`,
+      };
+    }
+    broadcastOrgLiveStep({ step: `Creating assistant: ${args.name}`, tool, args });
+  }
+
   if (tool === 'ask_user') {
     if (!args.question) {
       return { success: false, error: 'ask_user requires "question".' };
@@ -579,7 +931,7 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
   }
 
   // Forward to renderer store
-  return await forwardToolToRenderer(tool, args, { role, deptId, projectId, deptWorkspacePath });
+  return await forwardToolToRenderer(tool, args, { role, agentId, deptId, projectId, deptWorkspacePath });
 }
 
 /**

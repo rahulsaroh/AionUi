@@ -58,6 +58,12 @@ interface CollapsibleContentProps {
    * Allow horizontal scrolling to prevent clipping wide content
    */
   allowHorizontalScroll?: boolean;
+  /**
+   * 展开后的最大高度（像素），超过此高度时内容在展开状态下可滚动
+   * Maximum height in pixels when expanded; content becomes scrollable beyond this
+   * @default undefined (no limit when expanded)
+   */
+  expandedMaxHeight?: number;
 }
 
 /**
@@ -84,6 +90,7 @@ export const CollapsibleContent: React.FC<CollapsibleContentProps> = ({
   contentClassName,
   useMask = false,
   allowHorizontalScroll = false,
+  expandedMaxHeight,
 }) => {
   const { t } = useTranslation(); // 国际化 i18n
   const { theme } = useThemeContext(); // 主题上下文（亮色/暗色）Theme context (light/dark)
@@ -155,13 +162,24 @@ export const CollapsibleContent: React.FC<CollapsibleContentProps> = ({
   // 计算内容区域样式 Calculate content area style
   const contentStyle = useMemo(() => {
     const style: React.CSSProperties = {
-      maxHeight: isCollapsed ? `${maxHeight}px` : undefined,
       overflowX: allowHorizontalScroll ? 'auto' : 'hidden',
-      overflowY: isCollapsed ? 'hidden' : 'visible',
     };
 
-    if (!allowHorizontalScroll && !isCollapsed) {
-      style.overflowX = 'visible';
+    if (isCollapsed) {
+      // 折叠状态：限制高度并隐藏溢出 Collapsed: limit height and hide overflow
+      style.maxHeight = `${maxHeight}px`;
+      style.overflowY = 'hidden';
+    } else if (expandedMaxHeight) {
+      // 展开状态：限制高度并允许纵向滚动 Expanded: limit height and allow vertical scroll
+      style.maxHeight = `${expandedMaxHeight}px`;
+      style.overflowY = 'auto';
+    } else {
+      // 展开且无限制：显示全部内容 Expanded without limit: show all content
+      style.maxHeight = undefined;
+      style.overflowY = 'visible';
+      if (!allowHorizontalScroll) {
+        style.overflowX = 'visible';
+      }
     }
 
     // mask-image 模式：让内容本身淡出 mask-image mode: fade out content itself
@@ -171,7 +189,7 @@ export const CollapsibleContent: React.FC<CollapsibleContentProps> = ({
     }
 
     return style;
-  }, [allowHorizontalScroll, isCollapsed, maxHeight, useMask]);
+  }, [allowHorizontalScroll, expandedMaxHeight, isCollapsed, maxHeight, useMask]);
 
   // 计算背景渐变颜色 Calculate background gradient color
   const bgGradient = useMemo(() => {

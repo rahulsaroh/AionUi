@@ -28,6 +28,11 @@ const clientBusinessSettingsMocks = vi.hoisted(() => ({
   getClientBusinessSetting: vi.fn(),
   setClientBusinessSetting: vi.fn(() => Promise.resolve()),
 }));
+const setOrgAgentTimeoutMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
+  useOrgStore: () => ({ orgAgentTimeoutSeconds: 45, setOrgAgentTimeoutSeconds: setOrgAgentTimeoutMock }),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }),
@@ -316,5 +321,15 @@ describe('SystemModalContent directory settings', () => {
     await waitFor(() => {
       expect(clientBusinessSettingsMocks.setClientBusinessSetting).toHaveBeenCalledWith('acp.agentIdleTimeout', 7);
     });
+  });
+
+  it('allows disabling the Organization agent timeout', async () => {
+    const user = userEvent.setup();
+    renderContent();
+    const input = screen.getByRole('spinbutton', { name: 'settings.orgAgentTimeout' });
+    await user.clear(input);
+    await user.type(input, '0');
+    fireEvent.blur(input);
+    expect(setOrgAgentTimeoutMock).toHaveBeenCalledWith(0);
   });
 });

@@ -35,7 +35,8 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
   const { activeScope, setActiveScope } = useOrgStore();
   const [isBatchMode, setIsBatchMode] = useState(false);
   const isSettings = pathname.startsWith('/settings');
-  const isOrganizationRoute = pathname.startsWith('/organization');
+  const isOrganizationRoute =
+    pathname.startsWith('/organization') || pathname.startsWith('/today') || pathname.startsWith('/costs');
   const lastNonSettingsPathRef = useRef(activeScope === 'organization' ? '/organization' : '/guid');
   const showLogout =
     typeof window !== 'undefined' && !(window as { electronAPI?: unknown }).electronAPI && status === 'authenticated';

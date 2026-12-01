@@ -266,11 +266,39 @@ export class KnowledgeRepoService {
     }
   }
 
+  private normalizeGitUrlKey(url: string): string {
+    return (url || '')
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+      .toLowerCase();
+  }
+
+  private async assignRepoToMemberKeys(
+    repoId: string,
+    memberKeys: string[],
+    whenToUseHint?: string,
+    workspacePath?: string
+  ): Promise<void> {
+    for (const rawKey of memberKeys) {
+      const memberKey = (rawKey || '').trim();
+      if (!memberKey) continue;
+      const existing = this.getAssignment(memberKey);
+      const repoIds = Array.from(new Set([...(existing?.repoIds || []), repoId]));
+      await this.setAssignment(
+        memberKey,
+        {
+          repoIds,
+          whenToUseHint: whenToUseHint?.trim() || existing?.whenToUseHint,
+        },
+        workspacePath
+      );
+    }
+  }
+
   /**
-   * Add and clone a new knowledge repository in the background.
-   * Returns the newly created repository record immediately with syncStatus: 'syncing',
-   * allowing the UI to remain fully responsive, display a progress bar with percentage,
-   * and allow adding multiple repos concurrently.
+   * Add and clone a new knowledge repository in the background (or await sync when waitForSync is true).
+   * Returns the newly created repository record.
    */
   async addRepo(params: {
     name: string;
@@ -279,6 +307,7 @@ export class KnowledgeRepoService {
     subpath?: string;
     authToken?: string;
     workspacePath?: string;
+    waitForSync?: boolean;
   }): Promise<KnowledgeRepo> {
     const id = `k_repo_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const cachePath = this.getRepoCachePath(id);
@@ -329,8 +358,110 @@ export class KnowledgeRepoService {
       await this.saveWorkspaceManifest(params.workspacePath);
     }
 
+    if (params.waitForSync) {
+      await this.executeBackgroundClone(id, params);
+      return this.repos.get(id) || repo;
+    }
+
     // Start background clone execution without blocking caller
     void this.executeBackgroundClone(id, params);
+
+    return repo;
+  }
+
+  /**
+   * Download (or reuse), scan, mark as trusted, and optionally assign a GitHub repository
+   * as a Knowledge Repository to one or more member/project keys.
+   */
+  async attachGitHubRepo(params: {
+    name: string;
+    gitUrl: string;
+    ref?: string;
+    subpath?: string;
+    authToken?: string;
+    workspacePath?: string;
+    memberKeys?: string[];
+    whenToUseHint?: string;
+  }): Promise<KnowledgeRepo> {
+    const normalizedUrl = this.normalizeGitUrlKey(params.gitUrl);
+    const normalizedSubpath = (params.subpath || '').trim().replace(/^\/+|\/+$/g, '');
+    const requestedRef = (params.ref || '').trim();
+
+    let repo = Array.from(this.repos.values()).find((candidate) => {
+      if (this.normalizeGitUrlKey(candidate.gitUrl) !== normalizedUrl) return false;
+      const candidateSubpath = (candidate.subpath || '').trim().replace(/^\/+|\/+$/g, '');
+      if (candidateSubpath !== normalizedSubpath) return false;
+      if (requestedRef && requestedRef.toLowerCase() !== 'auto' && candidate.ref !== requestedRef) {
+        return false;
+      }
+      return true;
+    });
+
+    if (repo) {
+      let cacheExists = false;
+      try {
+        await fs.access(repo.cachePath);
+        cacheExists = true;
+      } catch {
+        cacheExists = false;
+      }
+      if (repo.syncStatus !== 'ready' || !repo.currentCommitSha || !cacheExists) {
+        repo = await this.syncRepo(repo.id);
+      }
+    } else {
+      repo = await this.addRepo({
+        name: params.name,
+        gitUrl: params.gitUrl,
+        ref: params.ref,
+        subpath: normalizedSubpath || undefined,
+        authToken: params.authToken,
+        workspacePath: params.workspacePath,
+        waitForSync: true,
+      });
+    }
+
+    if (repo.syncStatus !== 'ready') {
+      throw new Error(repo.syncError || `Failed to download knowledge repository "${params.gitUrl}".`);
+    }
+
+    if (repo.trustStatus !== 'trusted') {
+      repo = await this.setTrustStatus(repo.id, 'trusted');
+    }
+
+    if (params.memberKeys && params.memberKeys.length > 0) {
+      await this.assignRepoToMemberKeys(repo.id, params.memberKeys, params.whenToUseHint, params.workspacePath);
+    }
+
+    return repo;
+  }
+
+  /**
+   * Ensure an existing Knowledge Repository is synced and trusted, then assign it to member/project keys.
+   */
+  async assignExistingRepo(params: {
+    repoId: string;
+    memberKeys?: string[];
+    whenToUseHint?: string;
+    workspacePath?: string;
+  }): Promise<KnowledgeRepo> {
+    let repo = this.repos.get(params.repoId);
+    if (!repo) {
+      throw new Error(`Knowledge repository "${params.repoId}" not found.`);
+    }
+
+    if (repo.syncStatus !== 'ready' || !repo.currentCommitSha) {
+      repo = await this.syncRepo(repo.id);
+    }
+    if (repo.syncStatus !== 'ready') {
+      throw new Error(repo.syncError || `Knowledge repository "${repo.name}" is not ready.`);
+    }
+    if (repo.trustStatus !== 'trusted') {
+      repo = await this.setTrustStatus(repo.id, 'trusted');
+    }
+
+    if (params.memberKeys && params.memberKeys.length > 0) {
+      await this.assignRepoToMemberKeys(repo.id, params.memberKeys, params.whenToUseHint, params.workspacePath);
+    }
 
     return repo;
   }

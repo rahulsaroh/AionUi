@@ -10,6 +10,7 @@ import { createDefaultOrgHierarchy } from '@/renderer/pages/organization/utils/d
 import { TASK_BREAKDOWN_MARKER } from '@/common/chat/slash/antigravityCommands';
 import { ipcBridge } from '@/common';
 import type { OrgAgentMember } from '@/types/organization';
+import { setOrgAgentTimeoutSecondsInStore } from '@/renderer/pages/organization/store/useOrgStore';
 
 describe('OrgDelegationEngine responseStream handling', () => {
   let streamHandler: ((msg: unknown) => void) | undefined;
@@ -51,6 +52,66 @@ describe('OrgDelegationEngine responseStream handling', () => {
       return () => {};
     });
     vi.spyOn(ipcBridge.database.getConversationMessages, 'invoke').mockResolvedValue({ items: [], total: 0 } as any);
+  });
+
+  it('allows the first response 120 seconds despite the starting notice', async () => {
+    setOrgAgentTimeoutSecondsInStore(45);
+    vi.useFakeTimers();
+    let settled = false;
+    const result = engine
+      .runOrgAgentStep({ agent: testAgent, userDirective: 'audit', workspacePath: '' })
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    try {
+      for (let i = 0; i < 50 && !streamHandler; i++) await vi.advanceTimersByTimeAsync(5);
+      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(46000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(75000);
+      expect(await result).toContain('120s (first-turn timeout)');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the configured inactivity limit after a stream event', async () => {
+    setOrgAgentTimeoutSecondsInStore(90);
+    vi.useFakeTimers();
+    const result = engine.runOrgAgentStep({ agent: testAgent, userDirective: 'audit', workspacePath: '' });
+    try {
+      for (let i = 0; i < 50 && !streamHandler; i++) await vi.advanceTimersByTimeAsync(5);
+      await vi.advanceTimersByTimeAsync(10);
+      streamHandler?.({ conversation_id: 'conv-123', type: 'tips', data: { type: 'info' } });
+      await vi.advanceTimersByTimeAsync(91000);
+      expect(await result).toContain('90s (inactivity timeout)');
+    } finally {
+      vi.useRealTimers();
+      setOrgAgentTimeoutSecondsInStore(45);
+    }
+  });
+
+  it('does not time out when the setting is disabled', async () => {
+    setOrgAgentTimeoutSecondsInStore(0);
+    vi.useFakeTimers();
+    let settled = false;
+    const result = engine
+      .runOrgAgentStep({ agent: testAgent, userDirective: 'audit', workspacePath: '' })
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    try {
+      for (let i = 0; i < 50 && !streamHandler; i++) await vi.advanceTimersByTimeAsync(5);
+      await vi.advanceTimersByTimeAsync(180000);
+      expect(settled).toBe(false);
+      streamHandler?.({ conversation_id: 'conv-123', type: 'finish', status: 'finish' });
+      await result;
+    } finally {
+      vi.useRealTimers();
+      setOrgAgentTimeoutSecondsInStore(45);
+    }
   });
 
   it('ignores tips notice (code CLI_VERSION_NEWER) and does not return it as agent reply', async () => {
@@ -151,6 +212,90 @@ describe('OrgDelegationEngine responseStream handling', () => {
     expect(streamUpdates.length).toBeGreaterThanOrEqual(2);
     expect(streamUpdates[0]).toContain('Starting agent');
     expect(streamUpdates[1]).toBe('Folder analysis complete: 3 subfolders found.');
+  });
+
+  it('continues listening after a finished text message until the turn finishes', async () => {
+    let settled = false;
+    const stepPromise = engine
+      .runOrgAgentStep({
+        agent: testAgent,
+        systemPrompt: 'You are an agent',
+        userDirective: 'audit the project',
+        workspacePath: '',
+        onStreamUpdate: vi.fn(),
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+
+    for (let i = 0; i < 50 && !streamHandler; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(streamHandler).toBeDefined();
+    streamHandler!({
+      conversation_id: 'conv-123',
+      type: 'text',
+      status: 'finish',
+      data: { content: 'Starting audit. ' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    streamHandler!({ conversation_id: 'conv-123', type: 'text', data: { content: 'Audit complete.' } });
+    streamHandler!({ conversation_id: 'conv-123', type: 'finish', status: 'finish' });
+    expect(await stepPromise).toContain('Starting audit. Audit complete.');
+  });
+
+  it('keeps the organization server and instructions when session creation falls back', async () => {
+    const server = { id: 'builtin-org', name: 'aionui-org' };
+    vi.mocked(ipcBridge.org.getSessionMcpServer).mockResolvedValue(server as any);
+    const create = vi.mocked(ipcBridge.conversation.create.invoke);
+    create.mockRejectedValueOnce(new Error('creation failed')).mockResolvedValueOnce({ id: 'conv-123' } as any);
+    const step = engine.runOrgAgentStep({
+      agent: testAgent,
+      systemPrompt: 'Department head instructions',
+      userDirective: 'audit',
+      workspacePath: '',
+      onStreamUpdate: vi.fn(),
+    });
+    for (let i = 0; i < 50 && !streamHandler; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(create.mock.calls[1][0]).toMatchObject({
+      systemPrompt: 'Department head instructions',
+      extra: { selected_session_mcp_servers: [server] },
+    });
+    streamHandler!({ conversation_id: 'conv-123', type: 'finish' });
+    await step;
+  });
+
+  it('preserves the agent instructions when continuing an existing session', async () => {
+    const send = vi.mocked(ipcBridge.conversation.sendMessage.invoke);
+    const step = engine.runOrgAgentStep({
+      agent: testAgent,
+      systemPrompt: 'Use the organization tools for assignments.',
+      userDirective: 'audit',
+      workspacePath: '',
+      conversationId: 'conv-123',
+      onStreamUpdate: vi.fn(),
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
+    expect(send.mock.calls[0][0].input).toContain('Use the organization tools for assignments.');
+    streamHandler!({ conversation_id: 'conv-123', type: 'finish' });
+    await step;
+  });
+
+  it('reports organization server setup failure instead of running without tools', async () => {
+    vi.mocked(ipcBridge.org.getSessionMcpServer).mockRejectedValue(new Error('server bundle missing'));
+    const result = await engine.runOrgAgentStep({
+      agent: testAgent,
+      systemPrompt: 'Use organization tools.',
+      userDirective: 'audit',
+      workspacePath: '',
+      onStreamUpdate: vi.fn(),
+    });
+    expect(result).toContain('Organization tools are unavailable');
+    expect(ipcBridge.conversation.create.invoke).not.toHaveBeenCalled();
   });
 
   it('surfaces inference error and finishes if tips has type error', async () => {

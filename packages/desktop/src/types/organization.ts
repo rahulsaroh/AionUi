@@ -58,6 +58,8 @@ export interface OrgAgentMember {
   icon?: string;
   assistant_backend?: string;
   assignedTeamIds: string[];
+  /** Optional supervisor within the same team. Specialists default to the team lead. */
+  reportsToMemberId?: string;
   lastActiveAt: number | null;
   status: OrgNodeStatus;
   busyInDepartmentId?: string | null;
@@ -72,6 +74,11 @@ export interface OrgAgentMember {
   skills?: string[];
   /** Backend slot ID in the backend team */
   backendSlotId?: string;
+  /** Durable link to a real assistant in the global catalog. When set, delegation
+   * runs this exact assistant (its instructions, model, and skills) instead of a
+   * generic synthetic profile. Distinct from `id`/`canonicalAgentId` (teammate
+   * identity) and `backendSlotId` (per-chat runtime slot identity). */
+  linkedAssistantId?: string;
   /** Execution engine (CLI agent backend) used to run this member. Defaults to 'settings'. */
   executionEngine?: OrgExecutionEngine;
   /** Department ID this member was hired into (for scope tracking). */
@@ -252,6 +259,10 @@ export interface OrgConversation {
 export interface OrgCronJob {
   id: string;
   departmentId: string;
+  projectId?: string;
+  teamId?: string;
+  backendJobId?: string;
+  freshSession?: boolean;
   name: string;
   cronExpression: string;
   taskDirective: string;
@@ -344,3 +355,5 @@ export interface OrgDelegationPayload {
 }
 
 export const MAX_DELEGATION_DEPTH = 6;
+
+export * from './orgTasks';

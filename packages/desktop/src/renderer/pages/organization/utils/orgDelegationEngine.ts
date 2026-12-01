@@ -11,7 +11,9 @@ import { composeMessage, transformMessage, type TMessage } from '@/common/chat/c
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
 import { enforceTaskBreakdownPrompt } from '@/common/chat/slash/antigravityCommands';
 import { loadKnowledgeRepoMaps, resolveEntityKnowledgeInstructions } from '@/renderer/components/knowledge';
+import i18n from 'i18next';
 import { buildOrgTeamKnowledge } from '../store/orgTeamKnowledge';
+import { listOrganizationTeammates, listProjectTeamMembers } from './orgRoster';
 import { buildOrgDirectory, getOrgDirectoryPrompt } from './orgDirectory';
 import {
   MAX_DELEGATION_DEPTH,
@@ -754,6 +756,70 @@ export class OrgDelegationEngine {
     return undefined;
   }
 
+  private async resolveSessionMcpServers(
+    agent: OrgAgentMember,
+    workspacePath: string,
+    projectId?: string
+  ): Promise<{
+    sessionMcpServers: any[];
+    orgRole: 'ceo' | 'department_head' | 'team_lead' | 'project_head';
+    boundProjectId?: string;
+  }> {
+    const sessionMcpServers: any[] = [];
+    const orgRole: 'ceo' | 'department_head' | 'team_lead' | 'project_head' =
+      agent.role === 'ceo'
+        ? 'ceo'
+        : agent.role === 'department_head'
+          ? 'department_head'
+          : agent.role === 'team_lead'
+            ? 'team_lead'
+            : 'project_head';
+    let boundProjectId = projectId;
+    let approvalPolicy: string | undefined;
+
+    try {
+      const deptId = this.resolveDepartmentForAgent(agent, projectId);
+      const teamId = this.resolveTeamForAgent(agent);
+      const dept = deptId ? this.hierarchy.departments.find((d) => d.id === deptId) : undefined;
+      const team = teamId ? dept?.teams.find((t) => t.id === teamId) : undefined;
+      const deptWorkspacePath = dept?.workspacePath || team?.workspacePath || workspacePath;
+
+      if (orgRole === 'project_head' || orgRole === 'team_lead') {
+        const proj =
+          (boundProjectId ? this.projects.find((p) => p.id === boundProjectId) : undefined) ||
+          this.projects.find((p) => p.workspacePath && p.workspacePath === workspacePath);
+        if (proj) {
+          boundProjectId = proj.id;
+          approvalPolicy = (proj as any).approvalPolicy;
+        }
+      }
+
+      const orgMcp = await ipcBridge.org.getSessionMcpServer({
+        role: orgRole,
+        agentId: agent.id,
+        deptId,
+        teamId,
+        deptWorkspacePath,
+        projectId: boundProjectId,
+        approvalPolicy,
+      });
+      if (orgMcp) {
+        sessionMcpServers.push(orgMcp);
+      }
+    } catch (mcpErr) {
+      console.warn('[OrgDelegationEngine] Failed to resolve session MCP server:', mcpErr);
+      throw new Error(
+        i18n.t('team.orgToolsUnavailable', {
+          defaultValue: 'Organization tools are unavailable: {{detail}}',
+          detail: mcpErr instanceof Error ? mcpErr.message : String(mcpErr),
+        }),
+        { cause: mcpErr }
+      );
+    }
+
+    return { sessionMcpServers, orgRole, boundProjectId };
+  }
+
   private emitStep(step: DelegationStepLog) {
     if (this.onStepCallback) {
       this.onStepCallback(step);
@@ -821,12 +887,13 @@ export class OrgDelegationEngine {
     let startedAt = Date.now();
     let lastActivity = startedAt;
     let firstActivityAt: number | null = null;
-    const FIRST_TURN_TIMEOUT_MS = 120000;
-    const INACTIVITY_TIMEOUT_MS = 45000;
+    const inactivityTimeoutMs = (getOrgStoreSnapshot().orgAgentTimeoutSeconds ?? 45) * 1000;
+    const firstTurnTimeoutMs = inactivityTimeoutMs === 0 ? 0 : Math.max(120000, inactivityTimeoutMs);
     let checkFinish: () => void = () => {};
     let unsubscribe: (() => void) | undefined;
     let unsubLiveStep: (() => void) | undefined;
     let runError: string | null = null;
+    let waitingForPermission = false;
     let activeKnowledgeRepoIds: string[] = [];
 
     const pushToolFrame = (frame: IResponseMessage) => {
@@ -854,13 +921,16 @@ export class OrgDelegationEngine {
       collectedText.push(notice);
       opts.onStreamUpdate?.(notice);
       this.onAgentStream?.(notice);
-      lastActivity = Date.now();
-      if (firstActivityAt === null) firstActivityAt = Date.now();
     };
 
     // Variables needed in finally block
-    let assistantId = opts.agent.canonicalAgentId || opts.agent.id;
+    const linkedId = opts.agent.linkedAssistantId || opts.agent.canonicalAgentId;
+    let assistantId = linkedId || opts.agent.id;
     let resolvedModel: { id: string; use_model: string; provider_id?: string } | undefined;
+    let resolvedAssistant: any = null;
+    let linkedAssistant: any = null;
+    let linkedSkillIds: string[] = [];
+    let linkedSystemPrompt = '';
 
     // Emit "starting agent..." status
     pushNotice(`[Starting agent ${opts.agent.name} (model: ${opts.agent.model?.modelId || 'default'})...]\n`);
@@ -872,6 +942,7 @@ export class OrgDelegationEngine {
 
     try {
       // 1. Resolve real available assistant from backend
+      // First, try to find the exact linked assistant by canonicalAgentId
       let isAcp = opts.agent.assistant_backend === 'acp';
       let acpAssistant: any = null;
       let allAssistants: any[] = [];
@@ -879,32 +950,66 @@ export class OrgDelegationEngine {
         const assistants = (await ipcBridge.assistants.list.invoke()) ?? [];
         allAssistants = assistants;
         const enabled = assistants.filter((a) => a.enabled !== false);
-        if (isAcp) {
-          const acpPreferred =
-            enabled.find((a) => a.id === opts.agent.canonicalAgentId) ??
-            enabled.find(
-              (a) =>
-                a.agent?.type === 'acp' &&
-                (a.id.includes('claude') || (typeof a.name === 'string' && a.name.toLowerCase().includes('claude')))
-            ) ??
-            enabled.find((a) => a.agent?.type === 'acp');
-          if (acpPreferred?.id) {
-            assistantId = acpPreferred.id;
-            acpAssistant = acpPreferred;
-          } else {
-            isAcp = false;
-          }
+
+        // Try to find the specific linked assistant
+        if (linkedId) {
+          linkedAssistant = enabled.find((a) => a.id === linkedId);
         }
-        if (!isAcp) {
-          const preferred =
-            enabled.find((a) => a.source === 'generated' && a.agent?.type === 'aionrs') ??
-            enabled.find((a) => a.agent?.type === 'aionrs') ??
-            enabled.find((a) => a.id.includes('aionrs')) ??
-            enabled.find((a) => a.id === 'bare:632f31d2' || a.id === 'aionui-assistant');
-          if (preferred?.id) {
-            assistantId = preferred.id;
-          } else {
-            assistantId = 'bare:632f31d2';
+
+        if (linkedAssistant) {
+          // Use the linked assistant's configuration
+          assistantId = linkedAssistant.id;
+          isAcp = linkedAssistant.agent?.type === 'acp' || linkedAssistant.agent?.acp_backend ? true : false;
+          acpAssistant = isAcp ? linkedAssistant : null;
+          resolvedAssistant = linkedAssistant;
+          // Extract skills from linked assistant
+          if (Array.isArray(linkedAssistant.enabled_skills) && linkedAssistant.enabled_skills.length > 0) {
+            linkedSkillIds = linkedAssistant.enabled_skills
+              .map((s: any) => (typeof s === 'string' ? s : s.id))
+              .filter(Boolean);
+          }
+          // Extract system prompt from linked assistant
+          linkedSystemPrompt = linkedAssistant.rules?.content || '';
+          pushNotice(`[Using linked assistant: ${linkedAssistant.name} (${linkedAssistant.id})]\n`);
+        } else if (
+          opts.agent.canonicalAgentId &&
+          !(
+            opts.agent.role === 'department_head' &&
+            opts.agent.canonicalAgentId === `canonical-head-${this.resolveDepartmentForAgent(opts.agent)}`
+          )
+        ) {
+          pushNotice(
+            `[Warning: Linked assistant "${opts.agent.canonicalAgentId}" not found or disabled. Falling back to default selection.]\n`
+          );
+        }
+
+        if (!resolvedAssistant) {
+          // Fallback to generic selection
+          if (isAcp) {
+            const acpPreferred =
+              enabled.find(
+                (a) =>
+                  a.agent?.type === 'acp' &&
+                  (a.id.includes('claude') || (typeof a.name === 'string' && a.name.toLowerCase().includes('claude')))
+              ) ?? enabled.find((a) => a.agent?.type === 'acp');
+            if (acpPreferred?.id) {
+              assistantId = acpPreferred.id;
+              acpAssistant = acpPreferred;
+            } else {
+              isAcp = false;
+            }
+          }
+          if (!isAcp) {
+            const preferred =
+              enabled.find((a) => a.source === 'generated' && a.agent?.type === 'aionrs') ??
+              enabled.find((a) => a.agent?.type === 'aionrs') ??
+              enabled.find((a) => a.id.includes('aionrs')) ??
+              enabled.find((a) => a.id === 'bare:632f31d2' || a.id === 'aionui-assistant');
+            if (preferred?.id) {
+              assistantId = preferred.id;
+            } else {
+              assistantId = 'bare:632f31d2';
+            }
           }
         }
       } catch {
@@ -915,6 +1020,20 @@ export class OrgDelegationEngine {
       // 2. Resolve model from configured App Settings
       const explicitModel = opts.agent.model?.modelId?.trim();
       const explicitProviderId = opts.agent.model?.providerId?.trim();
+
+      // If linked assistant has models, prefer those
+      let linkedModelId: string | undefined;
+      let linkedProviderId: string | undefined;
+      if (resolvedAssistant?.models?.length > 0) {
+        linkedModelId = resolvedAssistant.models[0];
+        // Try to find provider for linked model
+        const providers = (await ipcBridge.mode.listProviders.invoke()) ?? [];
+        const enabledProviders = providers.filter((p) => p.enabled !== false);
+        const matchedProvider = enabledProviders.find((p) => p.models?.includes(linkedModelId));
+        if (matchedProvider) {
+          linkedProviderId = matchedProvider.id;
+        }
+      }
 
       try {
         const providers = (await ipcBridge.mode.listProviders.invoke()) ?? [];
@@ -943,6 +1062,26 @@ export class OrgDelegationEngine {
             runError = errorMsg;
             return `[Error: ${errorMsg}]`;
           }
+        } else if (opts.agent.model?.modelId) {
+          // Agent has a model configured in OrgAgentMember, use it
+          const agentModelId = opts.agent.model.modelId;
+          const agentProviderId = opts.agent.model.providerId;
+          if (agentProviderId) {
+            const matchedProvider = enabledProviders.find((p) => p.id === agentProviderId);
+            if (matchedProvider && matchedProvider.models?.includes(agentModelId)) {
+              resolvedModel = { id: matchedProvider.id, use_model: agentModelId, provider_id: matchedProvider.id };
+            }
+          }
+          if (!resolvedModel) {
+            const matchedProvider = enabledProviders.find((p) => p.models?.includes(agentModelId));
+            if (matchedProvider) {
+              resolvedModel = { id: matchedProvider.id, use_model: agentModelId, provider_id: matchedProvider.id };
+            }
+          }
+        } else if (linkedModelId && linkedProviderId) {
+          // Use linked assistant's model
+          resolvedModel = { id: linkedProviderId, use_model: linkedModelId, provider_id: linkedProviderId };
+          pushNotice(`[Using linked assistant's model: ${linkedModelId}]\n`);
         } else {
           // Agent has NO model set: allow fallbacks and push a one-line notice
           // Fall back to Root CEO's assigned model if configured and available
@@ -972,8 +1111,9 @@ export class OrgDelegationEngine {
           }
         }
       } catch (err) {
-        if (explicitModel) {
-          const errorMsg = `Failed to resolve model "${explicitModel}". Please configure your API key or active model under Settings -> Model.`;
+        if (explicitModel || opts.agent.model?.modelId) {
+          const modelId = explicitModel || opts.agent.model?.modelId;
+          const errorMsg = `Failed to resolve model "${modelId}". Please configure your API key or active model under Settings -> Model.`;
           pushNotice(`[Error: ${errorMsg}]\n`);
           runError = errorMsg;
           return `[Error: ${errorMsg}]`;
@@ -1024,53 +1164,11 @@ export class OrgDelegationEngine {
           }
         }
 
-        let sessionMcpServers: any[] = [];
-        let orgRole: 'ceo' | 'department_head' | 'team_lead' | 'project_head';
-        let boundProjectId = opts.projectId;
-        let approvalPolicy: string | undefined;
-
-        try {
-          // Resolve department and team for the agent to pass scope to the bridge
-          const deptId = this.resolveDepartmentForAgent(opts.agent, opts.projectId);
-          const teamId = this.resolveTeamForAgent(opts.agent);
-          const dept = deptId ? this.hierarchy.departments.find((d) => d.id === deptId) : undefined;
-          const team = teamId ? dept?.teams.find((t) => t.id === teamId) : undefined;
-          const deptWorkspacePath = dept?.workspacePath || team?.workspacePath || opts.workspacePath;
-
-          orgRole =
-            opts.agent.role === 'ceo'
-              ? 'ceo'
-              : opts.agent.role === 'department_head'
-                ? 'department_head'
-                : opts.agent.role === 'team_lead'
-                  ? 'team_lead'
-                  : 'project_head';
-
-          // Resolve approval policy for the bound project (default auto_edit).
-          if (orgRole === 'project_head' || orgRole === 'team_lead') {
-            const proj =
-              (boundProjectId ? this.projects.find((p) => p.id === boundProjectId) : undefined) ||
-              this.projects.find((p) => p.workspacePath && p.workspacePath === opts.workspacePath);
-            if (proj) {
-              boundProjectId = proj.id;
-              approvalPolicy = (proj as any).approvalPolicy;
-            }
-          }
-
-          const orgMcp = await ipcBridge.org.getSessionMcpServer({
-            role: orgRole,
-            deptId,
-            teamId,
-            deptWorkspacePath,
-            projectId: boundProjectId,
-            approvalPolicy,
-          });
-          if (orgMcp) {
-            sessionMcpServers.push(orgMcp);
-          }
-        } catch (mcpErr) {
-          console.warn('[OrgDelegationEngine] Failed to resolve session MCP server:', mcpErr);
-        }
+        const { sessionMcpServers, orgRole, boundProjectId } = await this.resolveSessionMcpServers(
+          opts.agent,
+          opts.workspacePath,
+          opts.projectId
+        );
 
         // Create a git checkpoint before running the member's task (project heads only)
         if (orgRole === 'project_head' && boundProjectId && opts.workspacePath) {
@@ -1091,6 +1189,7 @@ export class OrgDelegationEngine {
           name: `Org: ${opts.agent.name}`,
           mode: 'organization',
           assistant: { id: assistantId },
+          systemPrompt: linkedSystemPrompt || opts.systemPrompt || opts.agent.systemPrompt,
           extra: {
             workspace: effectiveWorkspace,
             custom_workspace: isCustomWorkspace,
@@ -1122,15 +1221,20 @@ export class OrgDelegationEngine {
             name: `Org: ${opts.agent.name}`,
             mode: 'organization',
             assistant: { id: 'bare:632f31d2' },
+            systemPrompt: linkedSystemPrompt || opts.systemPrompt || opts.agent.systemPrompt,
             extra: {
               workspace: effectiveWorkspace,
               custom_workspace: isCustomWorkspace,
+              selected_session_mcp_servers: sessionMcpServers,
               mode: 'organization',
               orgConversationId: opts.conversationId,
             },
           };
           if (resolvedModel) {
             fallbackPayload.model = resolvedModel;
+          }
+          if (linkedSkillIds.length > 0) {
+            fallbackPayload.preset_enabled_skills = linkedSkillIds;
           }
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const fallbackConv = (await ipcBridge.conversation.create.invoke(fallbackPayload as any)) as {
@@ -1151,6 +1255,7 @@ export class OrgDelegationEngine {
       try {
         unsubLiveStep = ipcBridge.org.onLiveStep((data) => {
           lastActivity = Date.now();
+          if (firstActivityAt === null) firstActivityAt = lastActivity;
           if (data.step) {
             const stepNotice = `\n[Tool: ${data.tool || 'aionui-org'}] ${data.step}\n`;
             pushNotice(stepNotice);
@@ -1307,11 +1412,16 @@ export class OrgDelegationEngine {
               const READ_ONLY_TOOLS = new Set([
                 'scan_folder',
                 'list_org',
+                'find_owner',
+                'get_org_directory',
                 'get_status',
                 'list_project_tasks',
                 'get_project_status',
+                'list_dir',
+                'read_file',
               ]);
-              if (!isShell && toolName && READ_ONLY_TOOLS.has(toolName)) {
+              const normalizedToolName = toolName.split(/[:/]|__/).pop() || toolName;
+              if (!isShell && normalizedToolName && READ_ONLY_TOOLS.has(normalizedToolName)) {
                 shouldAutoApprove = true;
               }
             }
@@ -1344,6 +1454,7 @@ export class OrgDelegationEngine {
                 });
             } else {
               // Surface the permission request as a visible card and wait for user's click
+              waitingForPermission = true;
               const permReqId = `perm-${Date.now()}-${callId}`;
               emitOrgPermissionRequest({
                 id: permReqId,
@@ -1355,6 +1466,7 @@ export class OrgDelegationEngine {
                 agentName: opts.agent.name,
                 toolName: toolName || undefined,
                 respond: async (chosenOptionId?: string) => {
+                  waitingForPermission = false;
                   lastActivity = Date.now();
                   emitOrgPermissionRequest(null);
                   let confirmData: unknown = { value: 'proceed_once' };
@@ -1422,7 +1534,9 @@ export class OrgDelegationEngine {
           }
         }
 
-        if (m.status === 'finish' || m.type === 'finish') {
+        // A text message can finish while the agent continues with tools or another message.
+        // Only the turn-level finish event ends the execution.
+        if (m.type === 'finish') {
           finished = true;
           checkFinish();
         }
@@ -1483,10 +1597,25 @@ export class OrgDelegationEngine {
           .catch((): void => undefined);
       }
 
+      const store = getOrgStoreSnapshot();
+      const people = listOrganizationTeammates(this.hierarchy.departments, store.members ?? []);
+      const department = this.hierarchy.departments.find((item) => item.id === boundProject?.departmentId);
+      const delegates =
+        opts.agent.role === 'project_head' && boundProject
+          ? listProjectTeamMembers(boundProject, department, people)
+          : people.filter((person) => person.reportsToMemberId === opts.agent.id);
+      const assignmentHint =
+        boundProject && delegates.length
+          ? `Project delegation: call assign_task with project_id "${boundProject.id}", member_id and a specific task. Available teammates: ${delegates.map((person) => `${person.name} (${person.id})`).join(', ')}.\n\n`
+          : '';
       const directiveWithBreakdown = enforceTaskBreakdownPrompt(opts.userDirective);
-      const promptToSend = opts.conversationId
-        ? `${directoryPrefix}${handbookPrefix}${knowledgePrefix}${directiveWithBreakdown}`
-        : `${directoryPrefix}${handbookPrefix}${knowledgePrefix}[Role Persona: You are ${opts.agent.name}, acting as "${opts.agent.role}" (${opts.agent.title || 'Team Member'}). Assigned Model: ${resolvedModel?.use_model || opts.agent.model?.modelId || 'default'}. Instructions: ${opts.systemPrompt || opts.agent.systemPrompt || 'Coordinate and answer directly as this organizational member.'}]\n\n${directiveWithBreakdown}`;
+      // Get system prompt: priority to linked assistant's context, then opts.systemPrompt, then agent.systemPrompt
+      const effectiveSystemPrompt =
+        linkedSystemPrompt ||
+        opts.systemPrompt ||
+        opts.agent.systemPrompt ||
+        'Coordinate and answer directly as this organizational member.';
+      const promptToSend = `${directoryPrefix}${handbookPrefix}${knowledgePrefix}${assignmentHint}[Role Persona: You are ${opts.agent.name}, acting as "${opts.agent.role}" (${opts.agent.title || 'Team Member'}). Assigned Model: ${resolvedModel?.use_model || opts.agent.model?.modelId || 'default'}. Instructions: ${effectiveSystemPrompt}]\n\n${directiveWithBreakdown}`;
 
       try {
         await ipcBridge.conversation.sendMessage.invoke({
@@ -1495,14 +1624,26 @@ export class OrgDelegationEngine {
         });
       } catch (sendErr) {
         if (opts.conversationId) {
-          // If previous session is stale, create fresh session and retry
+          // If previous session is stale, create fresh session with MCP servers and retry
+          const { sessionMcpServers: retryMcpServers } = await this.resolveSessionMcpServers(
+            opts.agent,
+            opts.workspacePath,
+            opts.projectId
+          );
+          const effectiveSystemPrompt =
+            linkedSystemPrompt ||
+            opts.systemPrompt ||
+            opts.agent.systemPrompt ||
+            'Coordinate and answer directly as this organizational member.';
           const createPayload: Record<string, unknown> = {
             name: `Org: ${opts.agent.name}`,
             mode: 'organization',
             assistant: { id: assistantId },
+            systemPrompt: effectiveSystemPrompt,
             extra: {
               workspace: effectiveWorkspace,
               custom_workspace: isCustomWorkspace,
+              selected_session_mcp_servers: retryMcpServers,
               mode: 'organization',
               orgConversationId: opts.conversationId,
             },
@@ -1514,6 +1655,9 @@ export class OrgDelegationEngine {
               createPayload.model = resolvedModel;
             }
           }
+          if (linkedSkillIds.length > 0) {
+            createPayload.preset_enabled_skills = linkedSkillIds;
+          }
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const freshConv = (await ipcBridge.conversation.create.invoke(createPayload as any)) as {
             id?: string;
@@ -1521,7 +1665,7 @@ export class OrgDelegationEngine {
           if (freshConv?.id) {
             convId = freshConv.id;
             this.lastBackendConversationId = convId;
-            const fullPrompt = `${directoryPrefix}${handbookPrefix}${knowledgePrefix}[Role Persona: You are ${opts.agent.name}, acting as "${opts.agent.role}" (${opts.agent.title || 'Team Member'}). Assigned Model: ${resolvedModel?.use_model || opts.agent.model?.modelId || 'default'}. Instructions: ${opts.systemPrompt || opts.agent.systemPrompt || 'Coordinate and answer directly as this organizational member.'}]\n\n${directiveWithBreakdown}`;
+            const fullPrompt = `${directoryPrefix}${handbookPrefix}${knowledgePrefix}${assignmentHint}[Role Persona: You are ${opts.agent.name}, acting as "${opts.agent.role}" (${opts.agent.title || 'Team Member'}). Assigned Model: ${resolvedModel?.use_model || opts.agent.model?.modelId || 'default'}. Instructions: ${effectiveSystemPrompt}]\n\n${directiveWithBreakdown}`;
             await ipcBridge.conversation.sendMessage.invoke({
               conversation_id: convId,
               input: fullPrompt,
@@ -1555,8 +1699,10 @@ export class OrgDelegationEngine {
             resolve();
             return;
           }
-          const timeoutMs = firstActivityAt === null ? FIRST_TURN_TIMEOUT_MS : INACTIVITY_TIMEOUT_MS;
+          if (waitingForPermission) return;
+          const timeoutMs = firstActivityAt === null ? firstTurnTimeoutMs : inactivityTimeoutMs;
           const timeoutLabel = firstActivityAt === null ? 'first-turn' : 'inactivity';
+          if (timeoutMs === 0) return;
           if (Date.now() - lastActivity > timeoutMs) {
             clearInterval(inactivityCheck);
             // Check if backend recorded assistant messages before declaring timeout
@@ -1698,13 +1844,26 @@ export class OrgDelegationEngine {
     const rawPath = workspacePath || agent.workspacePath || this.hierarchy.rootCeo.workspacePath;
     const resolvedPath = rawPath && rawPath !== 'workspace' ? rawPath : '';
 
+    // If agent has a canonicalAgentId, fetch the linked assistant and use its context as system prompt
+    let effectiveSystemPrompt = systemPromptOverride;
+    if (!effectiveSystemPrompt && agent.canonicalAgentId) {
+      try {
+        const linkedAssistant = await ipcBridge.assistants.get.invoke({ id: agent.canonicalAgentId });
+        if (linkedAssistant) {
+          effectiveSystemPrompt = linkedAssistant.rules?.content || '';
+        }
+      } catch (err) {
+        console.warn('[OrgDelegationEngine] Failed to fetch linked assistant for direct message:', err);
+      }
+    }
+
     this.lastToolMessages = [];
     this.updateNodeStatus?.(agent.id, 'working');
     try {
       const response = await this.runOrgAgentStep({
         agent,
         systemPrompt:
-          systemPromptOverride ||
+          effectiveSystemPrompt ||
           agent.systemPrompt ||
           `You are ${agent.name}, role "${agent.role}" (${agent.title || 'Team Member'}). Assigned AI Model: ${agent.model?.modelId || 'default'}. You are talking directly with the user. Answer accurately and perform tasks aligned with your expertise.`,
         userDirective: userPrompt,
@@ -2980,12 +3139,10 @@ export class OrgDelegationEngine {
           message: `Executing deliverable in project workspace "${targetTeam.linkedProjectName || projectFolder || 'Main'}"...`,
           status: 'working',
         });
-        try {
-          const leadOutput = await this.runOrgAgentStep({
-            agent: leadAgent,
-            systemPrompt:
-              leadAgent.systemPrompt ||
-              `You are ${leadAgent.name}, Team Lead for "${targetTeam.name}".
+        // If team lead has a canonicalAgentId, fetch linked assistant's context for system prompt
+        let leadSystemPrompt =
+          leadAgent.systemPrompt ||
+          `You are ${leadAgent.name}, Team Lead for "${targetTeam.name}".
 Project workspace: "${projectFolder}".
 
 TOOLS AVAILABLE TO YOU — call them yourself, never ask the user to run them:
@@ -3010,7 +3167,21 @@ MANDATE — when asked to "create a team", "build a team", or "set up bots for t
 RULES:
 - NEVER ask the user to run scan_folder or any tool on your behalf. You have full access — use it.
 - NEVER hire the same specialist twice. Check list_org() if unsure.
-- Keep teams focused: 2–6 specialists per team. Justify each hire based on actual folder contents.`,
+- Keep teams focused: 2–6 specialists per team. Justify each hire based on actual folder contents.`;
+        if (leadAgent.canonicalAgentId) {
+          try {
+            const linkedAssistant = await ipcBridge.assistants.get.invoke({ id: leadAgent.canonicalAgentId });
+            if (linkedAssistant) {
+              leadSystemPrompt = linkedAssistant.rules?.content || leadSystemPrompt;
+            }
+          } catch (err) {
+            console.warn(`[OrgDelegationEngine] Failed to fetch linked assistant for team lead ${leadAgent.id}:`, err);
+          }
+        }
+        try {
+          const leadOutput = await this.runOrgAgentStep({
+            agent: leadAgent,
+            systemPrompt: leadSystemPrompt,
             userDirective: userPrompt,
             workspacePath: projectFolder,
             onStreamUpdate: (text) => {
@@ -3062,11 +3233,24 @@ RULES:
 
           const workspacePath = targetProjectPath || targetTeam.workspacePath || targetDept.workspacePath || '';
 
+          // If specialist has a canonicalAgentId, fetch linked assistant's context for system prompt
+          let specialistSystemPrompt = spec.title || spec.role;
+          if (spec.canonicalAgentId) {
+            try {
+              const linkedAssistant = await ipcBridge.assistants.get.invoke({ id: spec.canonicalAgentId });
+              if (linkedAssistant) {
+                specialistSystemPrompt = linkedAssistant.rules?.content || spec.title || spec.role;
+              }
+            } catch (err) {
+              console.warn(`[OrgDelegationEngine] Failed to fetch linked assistant for specialist ${spec.id}:`, err);
+            }
+          }
+
           try {
             // eslint-disable-next-line no-await-in-loop
             const output = await this.runOrgAgentStep({
               agent: spec,
-              systemPrompt: spec.title || spec.role,
+              systemPrompt: specialistSystemPrompt,
               userDirective: userPrompt,
               workspacePath,
               onStreamUpdate: (text) => {

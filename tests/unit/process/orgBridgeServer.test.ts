@@ -320,4 +320,90 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
     });
     expect(listRes.success).toBe(true);
   });
+
+  it('Department Head can attach a GitHub repo as trusted knowledge onto a teammate (or inspect without target)', async () => {
+    const { knowledgeRepoService } = await import('@/process/services/knowledgeRepo/knowledgeRepoService');
+    const originalDataDir = knowledgeRepoService.dataDir;
+    knowledgeRepoService.dataDir = path.join(tempBase, 'k-cache');
+    await knowledgeRepoService.reload();
+
+    // Create a local bare git repository fixture containing AGENTS.md and SKILL.md
+    const bareRepo = path.join(tempBase, 'skills-fixture.git');
+    const workDir = path.join(tempBase, 'skills-work');
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+
+    await execFileAsync('git', ['init', '--bare', bareRepo]);
+    await execFileAsync('git', ['clone', bareRepo, workDir]);
+    fs.mkdirSync(path.join(workDir, 'skills', 'video-editor'), { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'AGENTS.md'), '# Repo Rules\nAlways verify deliverables.\n');
+    fs.writeFileSync(
+      path.join(workDir, 'skills', 'video-editor', 'SKILL.md'),
+      '---\nname: video-editor\ndescription: Edit videos cleanly\n---\n# Skill\n'
+    );
+    await execFileAsync('git', ['-C', workDir, 'config', 'user.name', 'Test']);
+    await execFileAsync('git', ['-C', workDir, 'config', 'user.email', 'test@example.com']);
+    await execFileAsync('git', ['-C', workDir, 'add', '.']);
+    await execFileAsync('git', ['-C', workDir, 'commit', '-m', 'init']);
+    await execFileAsync('git', ['-C', workDir, 'push', 'origin', 'HEAD:main']);
+
+    // Spy on attachGitHubRepo to redirect the parsed GitHub URL to our local bare git repo
+    const origAttach = knowledgeRepoService.attachGitHubRepo.bind(knowledgeRepoService);
+    const attachSpy = async (params: Parameters<typeof origAttach>[0]) => {
+      return origAttach({ ...params, gitUrl: bareRepo });
+    };
+    const origFn = knowledgeRepoService.attachGitHubRepo;
+    knowledgeRepoService.attachGitHubRepo = attachSpy;
+
+    setOrgToolExecutor(async (tool, args) => {
+      if (tool === 'resolve_knowledge_targets') {
+        return {
+          members: [{ id: 'm-x', name: 'x', memberKey: 'org:m-x' }],
+          project: null,
+        };
+      }
+      return null;
+    });
+
+    try {
+      const res = await handleOrgToolRequest({
+        tool: 'attach_github_knowledge',
+        args: { repoUrl: 'https://github.com/acme/video-playbook', memberId: 'x' },
+        role: 'department_head',
+        deptId: 'd1',
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.result.repo.syncStatus).toBe('ready');
+      expect(res.result.repo.trustStatus).toBe('trusted');
+      expect(res.result.manifest.alwaysOnRules[0].name).toBe('AGENTS.md');
+      expect(res.result.manifest.onDemandSkills[0].name).toBe('video-editor');
+      expect(knowledgeRepoService.getAssignment('org:m-x')?.repoIds).toContain(res.result.repo.id);
+    } finally {
+      knowledgeRepoService.attachGitHubRepo = origFn;
+      knowledgeRepoService.dataDir = originalDataDir;
+      await knowledgeRepoService.reload();
+    }
+  });
+
+  it('rejects attach_github_knowledge without repoUrl/repoId and blocks cross-department create_assistant', async () => {
+    const missingUrlRes = await handleOrgToolRequest({
+      tool: 'attach_github_knowledge',
+      args: {},
+      role: 'department_head',
+      deptId: 'd1',
+    });
+    expect(missingUrlRes.success).toBe(false);
+    expect(missingUrlRes.error).toMatch(/requires either "repoUrl" or "repoId"/i);
+
+    const crossDeptRes = await handleOrgToolRequest({
+      tool: 'create_assistant',
+      args: { name: 'Helper', departmentId: 'd2' },
+      role: 'department_head',
+      deptId: 'd1',
+    });
+    expect(crossDeptRes.success).toBe(false);
+    expect(crossDeptRes.error).toMatch(/Access denied/i);
+  });
 });

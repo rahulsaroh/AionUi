@@ -142,7 +142,26 @@ export class KnowledgeRepoScanner {
       }
     }
 
-    // 3. Recursively scan on-demand skills for SKILL.md
+    // 3. Check root SKILL.md (for single-skill repos or targeted skill subpaths), then scan skill directories
+    const rootSkillMd = path.join(root, 'SKILL.md');
+    try {
+      const rootSkillStat = await fs.stat(rootSkillMd);
+      if (rootSkillStat.isFile()) {
+        const content = await fs.readFile(rootSkillMd, 'utf8');
+        const defaultName = path.basename(root) || 'skill';
+        const { name, description } = this.parseSkillFrontmatter(content, defaultName);
+        onDemandSkills.push({
+          id: 'SKILL_md',
+          name,
+          description,
+          relativePath: 'SKILL.md',
+          category: 'root',
+        });
+      }
+    } catch {
+      // No root SKILL.md
+    }
+
     for (const skillDirRel of SKILL_DIRECTORIES) {
       const fullSkillDir = path.join(root, skillDirRel);
       await this.scanSkillsRecursive(root, fullSkillDir, skillDirRel, 0, onDemandSkills);

@@ -388,6 +388,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
       timestamp: number;
     }>;
   }) => ipcRenderer.invoke('org:generateFinalReport', params),
+  // Organization Command Center Tasks & Goals APIs
+  orgTasksList: (filter?: unknown) => ipcRenderer.invoke('orgTasks:list', filter),
+  orgTasksGet: (id: string) => ipcRenderer.invoke('orgTasks:get', id),
+  orgTasksGetEvents: (taskId: string) => ipcRenderer.invoke('orgTasks:getEvents', taskId),
+  orgTasksCreate: (input: unknown) => ipcRenderer.invoke('orgTasks:create', input),
+  orgTasksUpdate: (input: unknown) => ipcRenderer.invoke('orgTasks:update', input),
+  orgTasksDelete: (id: string) => ipcRenderer.invoke('orgTasks:delete', id),
+  orgTasksSyncBackend: (input: unknown) => ipcRenderer.invoke('orgTasks:syncBackend', input),
+  orgTasksValidateDeliverables: (params: unknown) => ipcRenderer.invoke('orgTasks:validateDeliverables', params),
+  orgTasksGetReport: (params: unknown) => ipcRenderer.invoke('orgTasks:getReport', params),
+  orgGoalsList: () => ipcRenderer.invoke('orgGoals:list'),
+  orgGoalsCreate: (input: unknown) => ipcRenderer.invoke('orgGoals:create', input),
+  orgGoalsUpdate: (input: unknown) => ipcRenderer.invoke('orgGoals:update', input),
+  orgGoalsDelete: (id: string) => ipcRenderer.invoke('orgGoals:delete', id),
+  orgMilestonesCreate: (input: unknown) => ipcRenderer.invoke('orgMilestones:create', input),
+  orgMilestonesUpdate: (input: unknown) => ipcRenderer.invoke('orgMilestones:update', input),
+  orgMilestonesDelete: (id: string) => ipcRenderer.invoke('orgMilestones:delete', id),
   // Pipeline & Resumable Publishing APIs
   pipelineGetRun: (runId: string) => ipcRenderer.invoke('pipeline:getRun', runId),
   pipelineListRuns: (projectId?: string) => ipcRenderer.invoke('pipeline:listRuns', projectId),

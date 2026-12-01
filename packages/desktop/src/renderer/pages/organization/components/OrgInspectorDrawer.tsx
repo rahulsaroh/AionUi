@@ -21,15 +21,24 @@ import {
   Plus,
   Remind,
 } from '@icon-park/react';
+import { useTranslation } from 'react-i18next';
 import { useOrgStore } from '../store/useOrgStore';
 import { ipcBridge } from '@/common';
 import { ORG_THEME_PALETTE, computeLifecycleStatus } from '../utils/orgTheme';
+import { resolveProjectHead } from '../utils/openOrgChat';
 import { OrgDelegationEngine } from '../utils/orgDelegationEngine';
 import { validateWithinMaster } from '../utils/orgPathUtils';
 import { OrgModelSelector } from './OrgModelSelector';
 import { MemberKnowledgePanel, KnowledgeChip } from '@/renderer/components/knowledge';
 import { HandbookStatusRow } from '@/renderer/components/memberHandbook';
-import type { OrgProject, OrgAgentMember, OrgConversation, OrgConversationMessage } from '@/types/organization';
+import { AddAssistantFromCatalogModal } from './AddAssistantFromCatalogModal';
+import type {
+  OrgProject,
+  OrgAgentMember,
+  OrgConversation,
+  OrgConversationMessage,
+  OrgTeamNode,
+} from '@/types/organization';
 
 export type OrgNodeType = 'ceo' | 'department' | 'team' | 'project' | 'member';
 
@@ -88,14 +97,13 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
     updateNodeStatus,
     updateDepartment,
     updateTeamNode,
-    addDepartment,
-    addSubTeam,
-    addTeamMember,
     updateRootCeo,
     updateAgentModel,
     setSelectedConversationId,
+    orgViewMode,
     setOrgViewMode,
     upsertOrgProject,
+    openChat,
   } = useOrgStore();
   const [activeTab, setActiveTab] = useState<'conversations' | 'terminal' | 'members'>('conversations');
   const [directiveInput, setDirectiveInput] = useState('');
@@ -104,7 +112,10 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
   const [executionLogs, setExecutionLogs] = useState<string[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isKnowledgePanelOpen, setIsKnowledgePanelOpen] = useState(false);
+  const [addFromCatalogVisible, setAddFromCatalogVisible] = useState(false);
+  const [selectedTeamForCatalog, setSelectedTeamForCatalog] = useState<OrgTeamNode | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const { t } = useTranslation();
 
   useEffect(() => {
     if (initialDirective && visible) {
@@ -163,10 +174,12 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
         messages: [],
       });
       setSelectedConversationId(convId);
-      setOrgViewMode('chat');
+      if (orgViewMode !== 'split') {
+        setOrgViewMode('chat');
+      }
       onClose();
     },
-    [addOrgConversation, onClose, selectedNodeId, setOrgViewMode, setSelectedConversationId]
+    [addOrgConversation, onClose, orgViewMode, selectedNodeId, setOrgViewMode, setSelectedConversationId]
   );
 
   let nodeTitle = 'Executive Node';
@@ -411,9 +424,50 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
     }
   };
 
+  const handleStartNewChat = useCallback(() => {
+    if (isExecuting || !selectedNodeId) return;
+    const newConvId = `conv-${selectedNodeType}-${selectedNodeId}-${Date.now()}`;
+    const newConv: OrgConversation = {
+      id: newConvId,
+      title: selectedNodeType === 'ceo' ? 'Root CEO Directives' : `${nodeTitle} Thread`,
+      projectId: selectedNodeType === 'project' ? selectedNodeId : teamProjectForSelectedTeam,
+      teamId: selectedNodeType === 'team' ? selectedNodeId : undefined,
+      type:
+        selectedNodeType === 'ceo'
+          ? 'ceo_directive'
+          : selectedNodeType === 'department'
+            ? 'dept_handoff'
+            : selectedNodeType === 'member'
+              ? 'agent_direct'
+              : 'team_execution',
+      sourceNodeId: selectedNodeId,
+      targetNodeId: selectedNodeId || 'root-ceo',
+      targetAgentId: selectedNodeType === 'member' ? selectedNodeId : undefined,
+      targetAgentName: leaderName,
+      timestamp: Date.now(),
+      messages: [],
+    };
+    addOrgConversation(newConv);
+    setActiveThreadId(newConvId);
+    setActiveTab('conversations');
+  }, [
+    addOrgConversation,
+    isExecuting,
+    leaderName,
+    nodeTitle,
+    selectedNodeId,
+    selectedNodeType,
+    teamProjectForSelectedTeam,
+  ]);
+
   const handleDispatchDirective = async () => {
     if (!directiveInput.trim()) return;
     const prompt = directiveInput.trim();
+    if (prompt === '/clear' || prompt === '/new') {
+      setDirectiveInput('');
+      handleStartNewChat();
+      return;
+    }
     setDirectiveInput('');
     setIsExecuting(true);
     setExecutionLogs((prev) => [`[${new Date().toLocaleTimeString()}] Directive initiated: "${prompt}"`, ...prev]);
@@ -492,51 +546,36 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
       addOrgConversation(interimConv);
       setActiveThreadId(targetConvId);
 
-      const result = await engine.executeDirective(
+      const agent = targetProj ? resolveProjectHead(targetProj, hierarchy) : targetAgentMember;
+      if (!agent) throw new Error('No agent is configured for this conversation.');
+      const workspace =
+        targetProj?.workspacePath ||
+        agent.workspacePath ||
+        hierarchy.departments.find((dept) => dept.id === targetDeptId)?.workspacePath;
+      const response = await engine.executeDirectMessage(
+        agent,
         prompt,
-        targetDeptId,
-        targetTeamId,
-        targetProjectId,
-        true // useRealExecution
+        workspace,
+        true,
+        undefined,
+        activeConversation?.targetAgentId === agent.id ? activeConversation?.backendConversationId : undefined,
+        targetProjectId
       );
-      if (result.createdDepartments && result.createdDepartments.length > 0) {
-        for (const dept of result.createdDepartments) {
-          await addDepartment(dept);
-        }
-      }
-      if (result.createdTeams && result.createdTeams.length > 0) {
-        for (const { departmentId, team } of result.createdTeams) {
-          addSubTeam(departmentId, team);
-        }
-      }
-      if (result.createdProjects && result.createdProjects.length > 0) {
-        for (const proj of result.createdProjects) {
-          await upsertOrgProject(proj);
-        }
-      }
-      if (result.createdMembers && result.createdMembers.length > 0) {
-        for (const { teamId, member } of result.createdMembers) {
-          addTeamMember(teamId, member);
-        }
-      }
-      if (result.success) {
-        Message.success('Executive directive executed successfully!');
-      }
-
       const agentMessage: OrgConversationMessage = {
         id: `msg-${Date.now()}-a`,
         sender: leaderName || 'Assistant',
         role: selectedNodeType === 'ceo' ? 'ceo' : 'lead',
-        content:
-          result.finalSynthesis ||
-          (result.success ? 'Directive completed successfully.' : 'Directive finished without response output.'),
+        content: response || 'Directive finished without response output.',
         timestamp: Date.now(),
       };
 
       const finalConv: OrgConversation = {
         ...interimConv,
         timestamp: Date.now(),
-        summary: result.finalSynthesis || prompt,
+        summary: response || prompt,
+        targetAgentId: agent.id,
+        targetRole: agent.role,
+        backendConversationId: engine.lastBackendConversationId,
         messages: [...existingMessages, userMessage, agentMessage],
       };
       addOrgConversation(finalConv);
@@ -695,6 +734,17 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
               </div>
             )}
             <div className='flex items-center gap-8px w-full min-w-0'>
+              <Button
+                type='secondary'
+                icon={<Plus size={13} />}
+                onClick={handleStartNewChat}
+                disabled={isExecuting}
+                title={t('team.organization.newChat', { defaultValue: 'New chat' })}
+                aria-label={t('team.organization.newChat', { defaultValue: 'New chat' })}
+                className='shrink-0 !rounded-8px !px-10px'
+              >
+                {t('team.organization.newChat', { defaultValue: 'New chat' })}
+              </Button>
               <Input
                 value={directiveInput}
                 onChange={setDirectiveInput}
@@ -800,29 +850,12 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
             onClick={() => {
               if (activeConversation) {
                 setSelectedConversationId(activeConversation.id);
-                setOrgViewMode('chat');
+                if (orgViewMode !== 'split') setOrgViewMode('chat');
                 onClose();
               } else if (selectedNodeType === 'project') {
-                const proj = projects.find((p) => p.id === selectedNodeId);
-                if (proj) {
-                  const newConvId = `conv-proj-${proj.id}-${Date.now()}`;
-                  addOrgConversation({
-                    id: newConvId,
-                    title: `${proj.name} - Chat`,
-                    type: 'team_execution',
-                    sourceNodeId: proj.teamIds?.[0] || proj.departmentId || 'root-ceo',
-                    targetNodeId: proj.teamIds?.[0] || proj.departmentId || 'root-ceo',
-                    projectId: proj.id,
-                    teamId: proj.teamIds?.[0],
-                    timestamp: Date.now(),
-                    summary: '',
-                    messages: [],
-                  });
-                  setSelectedConversationId(newConvId);
-                  setOrgViewMode('chat');
-                  onClose();
-                  return;
-                }
+                openChat({ type: 'project_head', id: selectedNodeId });
+                onClose();
+                return;
               } else if (selectedNodeType === 'team') {
                 const newConvId = `conv-team-${selectedNodeId}-${Date.now()}`;
                 addOrgConversation({
@@ -837,7 +870,11 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
                   messages: [],
                 });
                 setSelectedConversationId(newConvId);
-                setOrgViewMode('chat');
+                if (orgViewMode !== 'split') setOrgViewMode('chat');
+                onClose();
+                return;
+              } else if (selectedNodeType === 'department' && selectedNodeId) {
+                openChat({ type: 'department_head', id: selectedNodeId });
                 onClose();
                 return;
               } else if (targetAgentMember) {
@@ -927,15 +964,12 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
                     size='mini'
                     type='text'
                     icon={<Plus size={11} />}
-                    onClick={() => {
-                      const newId = `conv-${selectedNodeType}-${selectedNodeId}-${Date.now()}`;
-                      setActiveThreadId(newId);
-                      Message.info('Started a new thread. Type your message below.');
-                    }}
-                    title='Start a new conversation thread'
+                    onClick={handleStartNewChat}
+                    disabled={isExecuting}
+                    title={t('team.organization.newChat', { defaultValue: 'New chat' })}
                     className='!text-11px !px-6px !h-22px shrink-0 text-primary'
                   >
-                    New Thread
+                    {t('team.organization.newChat', { defaultValue: 'New chat' })}
                   </Button>
                 </div>
 
@@ -1044,6 +1078,27 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
               }
             >
               <div className='flex flex-col gap-6px mt-8px'>
+                {selectedNodeType === 'team' && selectedNodeId && (
+                  <div className='flex items-center justify-between mb-4px'>
+                    <span className='text-10px text-t-tertiary'>
+                      {t('team.organization.teamMembers', { defaultValue: 'Team Members' })}
+                    </span>
+                    <Button
+                      size='small'
+                      type='secondary'
+                      icon={<Plus size={12} />}
+                      onClick={() => {
+                        const team = hierarchy.departments.flatMap((d) => d.teams).find((t) => t.id === selectedNodeId);
+                        if (team) {
+                          setSelectedTeamForCatalog(team);
+                          setAddFromCatalogVisible(true);
+                        }
+                      }}
+                    >
+                      {t('team.organization.addFromCatalog', { defaultValue: 'Add from Catalog' })}
+                    </Button>
+                  </div>
+                )}
                 {specialists.map((spec) => (
                   <div
                     key={spec.id}
@@ -1093,6 +1148,22 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
                 });
               }
             }
+          }}
+        />
+      )}
+      {addFromCatalogVisible && selectedTeamForCatalog && (
+        <AddAssistantFromCatalogModal
+          visible={addFromCatalogVisible}
+          onClose={() => {
+            setAddFromCatalogVisible(false);
+            setSelectedTeamForCatalog(null);
+          }}
+          team={selectedTeamForCatalog}
+          departmentId={
+            hierarchy.departments.find((d) => d.teams.some((t) => t.id === selectedTeamForCatalog!.id))?.id || ''
+          }
+          onAdded={() => {
+            // Modal handles closing itself
           }}
         />
       )}

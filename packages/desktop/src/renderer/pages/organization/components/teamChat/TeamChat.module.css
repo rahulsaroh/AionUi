@@ -258,10 +258,9 @@
   color: var(--text-secondary);
 }
 .sidebar {
-  padding: 10px 6px;
+  padding: 4px 0;
   box-sizing: border-box;
-  background: linear-gradient(135deg, var(--org-panel), var(--org-base));
-  border-inline-end: 1px solid var(--org-line);
+  background: transparent;
 }
 .sidebar :global(.arco-input-wrapper),
 .sidebar :global(.arco-input) {

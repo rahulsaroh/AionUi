@@ -16,6 +16,7 @@ import type {
   OrgCronJob,
   OrgScope,
 } from '@/types/organization';
+import type { OrgCommandCenterTab } from '@/types/orgTasks';
 import {
   createDefaultOrgHierarchy,
   createDefaultOrgProjects,
@@ -40,6 +41,7 @@ import { resolveOrgChatTarget } from '../utils/openOrgChat';
 import { validateOrgFolder } from '../utils/orgPathUtils';
 import type { OrgChatTarget } from '../utils/agentTurn';
 import i18next from 'i18next';
+import { computeNextCronRunAt } from '@/common/org/orgCronRules';
 import { createProjectBackendTeam, createTeamChatBackend } from './orgBackendTeam';
 
 const STORAGE_KEYS = {
@@ -53,6 +55,7 @@ const STORAGE_KEYS = {
   VERSION: 'aionui:org-storage-version',
   APPROVED_LINEUPS: 'aionui:org-approved-lineups',
   AUTO_APPROVE_PERMISSIONS: 'aionui:org-auto-approve-permissions',
+  AUTO_RESUME_ON_ERROR: 'aionui:org-auto-resume-on-error',
 };
 
 let orgMutationQueue: Promise<unknown> = Promise.resolve();
@@ -249,6 +252,18 @@ export type ApprovedLineupRecord = {
   approvedAt: number;
 };
 
+export type OrgQueuedTask = {
+  id: string;
+  departmentId: string;
+  projectId?: string;
+  teamId?: string;
+  taskDirective: string;
+  cronJobId?: string;
+  orgTaskId?: string;
+  freshSession?: boolean;
+  createdAt: number;
+};
+
 export type AutoApprovePermissionsMode = 'off' | 'read_only' | 'all';
 
 type OrgStoreState = {
@@ -260,6 +275,7 @@ type OrgStoreState = {
   cronJobs: OrgCronJob[];
   approvedLineups: ApprovedLineupRecord[];
   autoApprovePermissions: AutoApprovePermissionsMode;
+  autoResumeOnError: boolean;
   nodeStatuses: Record<string, OrgNodeStatus>;
   hoveredCanonicalAgentId: string | null;
   selectedCanonicalAgentId: string | null;
@@ -271,10 +287,15 @@ type OrgStoreState = {
   isSimulating: boolean;
   simulationStep: number;
   simulationMessage: string;
-  orgViewMode: 'chat' | 'canvas';
+  orgViewMode: 'chat' | 'canvas' | 'split' | 'command_center';
+  commandCenterTab: OrgCommandCenterTab;
   activeFilter: 'all' | 'active' | 'dormant' | 'shared';
   selectedConversationId: string | null;
+  openConversationIds: string[];
+  workingConversationIds: string[];
   openChatError: string | null;
+  orgTaskQueue: OrgQueuedTask[];
+  isProcessingOrgTaskQueue: boolean;
 };
 
 function sanitizeHierarchyTransientStatuses(h: OrgHierarchy): OrgHierarchy {
@@ -531,6 +552,7 @@ function createInitialState(): OrgStoreState {
       if (loaded === 'read_only') return 'read_only';
       return 'off';
     })(),
+    autoResumeOnError: loadStored<boolean>(STORAGE_KEYS.AUTO_RESUME_ON_ERROR, () => false) === true,
     nodeStatuses: {},
     hoveredCanonicalAgentId: null,
     selectedCanonicalAgentId: null,
@@ -542,9 +564,14 @@ function createInitialState(): OrgStoreState {
     simulationStep: 0,
     simulationMessage: '',
     orgViewMode: 'chat',
+    commandCenterTab: 'tasks',
     activeFilter: 'all',
     selectedConversationId,
+    openConversationIds: selectedConversationId ? [selectedConversationId] : [],
+    workingConversationIds: [],
     openChatError: null,
+    orgTaskQueue: [],
+    isProcessingOrgTaskQueue: false,
   };
 }
 
@@ -816,7 +843,7 @@ export function getNodeLastActivity(nodeId: string): number | undefined {
 // Subscribe to IPC cron job execution events
 try {
   ipcBridge.cron?.onJobExecuted?.on?.((event) => {
-    const job = globalState.cronJobs.find((c) => c.id === event.job_id);
+    const job = globalState.cronJobs.find((c) => c.id === event.job_id || c.backendJobId === event.job_id);
     if (!job) return;
 
     const dept = globalState.hierarchy.departments.find((d) => d.id === job.departmentId);
@@ -930,6 +957,226 @@ export function setOrgNodeStatus(nodeId: string, status: OrgNodeStatus, duration
       }
     });
   }
+}
+
+export function addOrgConversationImperative(conv: OrgConversation): void {
+  const activeScope = globalState.activeScope;
+  const conversation: OrgConversation = {
+    ...conv,
+    mode: conv.mode ?? activeScope,
+    ...(conv.createdAt !== undefined ? { createdAt: conv.createdAt } : {}),
+    ...(conv.updatedAt !== undefined ? { updatedAt: conv.updatedAt } : {}),
+  };
+  const nextConversations = [
+    conversation,
+    ...globalState.conversations.filter(
+      (c) =>
+        c.id !== conversation.id &&
+        (c.backendTeamId || c.messages.length > 0 || c.id === globalState.selectedConversationId)
+    ),
+  ];
+  conversationsByScope[activeScope] = nextConversations;
+  globalState = { ...globalState, conversations: nextConversations };
+  saveScopedConversations(nextConversations);
+  notify();
+}
+
+export function clearOrgConversationCacheImperative(departmentId?: string): void {
+  const nextConversations = globalState.conversations.map((c) => {
+    const belongsToDept =
+      !departmentId ||
+      c.departmentId === departmentId ||
+      c.targetNodeId === departmentId ||
+      c.targetAgentId === departmentId;
+    if (belongsToDept && c.backendConversationId) {
+      return { ...c, backendConversationId: undefined };
+    }
+    return c;
+  });
+  if (
+    nextConversations.some((c, i) => c.backendConversationId !== globalState.conversations[i]?.backendConversationId)
+  ) {
+    globalState = { ...globalState, conversations: nextConversations };
+    notify();
+  }
+}
+
+export function updateOrgCronJobImperative(jobId: string, patch: Partial<OrgCronJob>): void {
+  const target = globalState.cronJobs.find((c) => c.id === jobId);
+  if (!target) return;
+  const merged = { ...target, ...patch };
+  if (
+    patch.cronExpression !== undefined ||
+    (patch.enabled === true && (typeof merged.nextRunAt !== 'number' || !Number.isFinite(merged.nextRunAt)))
+  ) {
+    merged.nextRunAt = merged.enabled ? computeNextCronRunAt(merged.cronExpression) : undefined;
+  }
+  const nextCron = globalState.cronJobs.map((c) => (c.id === jobId ? merged : c));
+  globalState = { ...globalState, cronJobs: nextCron };
+  saveStored(STORAGE_KEYS.CRON_JOBS, nextCron);
+  notify();
+
+  const remoteId = target.backendJobId || jobId;
+  void ipcBridge.cron.updateJob
+    ?.invoke?.({
+      job_id: remoteId,
+      updates: patch,
+    })
+    ?.catch((err) => {
+      console.warn('[useOrgStore] Sync update cron job failed:', err);
+    });
+}
+
+export async function runOrgCronJobImperative(jobId: string): Promise<void> {
+  const job = globalState.cronJobs.find((c) => c.id === jobId);
+  if (!job) return;
+
+  const dept = globalState.hierarchy.departments.find((d) => d.id === job.departmentId);
+  if (!dept) {
+    console.warn('[useOrgStore] runOrgCronJob: department not found', job.departmentId);
+    return;
+  }
+
+  const proj = job.projectId ? globalState.projects.find((p) => p.id === job.projectId) : undefined;
+  const orgTeam = job.teamId ? dept.teams.find((t) => t.id === job.teamId) : undefined;
+
+  const affectedIds = new Set<string>();
+  affectedIds.add(globalState.hierarchy.rootCeo.id);
+  affectedIds.add(globalState.hierarchy.rootCeo.ceoAgent.id);
+  affectedIds.add(dept.id);
+  affectedIds.add(dept.departmentCeoAgent.id);
+  if (proj) affectedIds.add(proj.id);
+
+  const targetTeam = orgTeam ?? (dept.teams.length > 0 ? dept.teams[0] : undefined);
+  if (targetTeam) {
+    affectedIds.add(targetTeam.id);
+    affectedIds.add(targetTeam.teamLeadAgent.id);
+    if (targetTeam.specialistMembers.length > 0) {
+      affectedIds.add(targetTeam.specialistMembers[0].id);
+    }
+  }
+
+  // Transition to 'working' and touch activity
+  affectedIds.forEach((id) => {
+    setOrgNodeStatus(id, 'working');
+    touchNodeActivity(id);
+  });
+
+  // Fresh start: clear backend conversation cache so the next execution
+  // begins a brand-new ACP conversation with zero cached context/tokens.
+  clearOrgConversationCacheImperative(dept.id);
+
+  // Also trigger the backend cron run via IPC (best-effort, non-fatal).
+  void ipcBridge.cron.runNow?.invoke({ job_id: job.backendJobId || job.id }).catch(() => {});
+
+  const runNowMs = Date.now();
+  try {
+    const sourceBackendTeamId = proj?.backendTeamId || orgTeam?.backendTeamId;
+    if (sourceBackendTeamId && job.freshSession !== false) {
+      const { dispatchFreshTeamRun } = await import('./orgTaskAutoRunner');
+      await dispatchFreshTeamRun({
+        sourceBackendTeamId,
+        orgTeam: orgTeam ?? targetTeam,
+        departmentId: dept.id,
+        projectId: proj?.id,
+        teamId: orgTeam?.id,
+        title: job.name,
+        directive: job.taskDirective,
+      });
+    } else {
+      // Dynamically import to avoid a circular dependency (orgDelegationEngine
+      // imports from this store).
+      const { OrgDelegationEngine } = await import('../utils/orgDelegationEngine');
+      const engine = new OrgDelegationEngine(
+        globalState.hierarchy,
+        (_log) => {
+          // Step events surface via node status / UI polling; keep lightweight here.
+        },
+        undefined,
+        setOrgNodeStatus,
+        {
+          simulationMode: false,
+          projects: globalState.projects,
+          autoApprovePermissions: globalState.autoApprovePermissions,
+        }
+      );
+
+      const workspacePath =
+        proj?.workspacePath ||
+        proj?.path ||
+        orgTeam?.workspacePath ||
+        dept.workspacePath ||
+        globalState.hierarchy.rootCeo.workspacePath ||
+        '';
+
+      const result = await engine.executeDirective(
+        job.taskDirective,
+        dept.id,
+        orgTeam?.id,
+        proj?.id,
+        true,
+        workspacePath
+      );
+
+      if (!result.success) {
+        affectedIds.forEach((id) => setOrgNodeStatus(id, 'error'));
+        return;
+      }
+    }
+
+    updateOrgCronJobImperative(job.id, {
+      lastRunAt: runNowMs,
+      nextRunAt: job.enabled ? computeNextCronRunAt(job.cronExpression, runNowMs + 1000) : job.nextRunAt,
+    });
+  } catch (err) {
+    console.warn('[useOrgStore] runOrgCronJob execution notice:', err);
+    affectedIds.forEach((id) => setOrgNodeStatus(id, 'error'));
+    return;
+  }
+
+  // Transition to recently_finished, which auto-fades to idle after 30000ms
+  affectedIds.forEach((id) => {
+    setOrgNodeStatus(id, 'recently_finished');
+  });
+}
+
+export async function processOrgTaskQueueImperative(): Promise<void> {
+  if (globalState.isProcessingOrgTaskQueue) return;
+  if (globalState.orgTaskQueue.length === 0) return;
+
+  globalState = { ...globalState, isProcessingOrgTaskQueue: true };
+  notify();
+
+  try {
+    while (globalState.orgTaskQueue.length > 0) {
+      const next = globalState.orgTaskQueue[0];
+      if (next.freshSession !== false) {
+        clearOrgConversationCacheImperative(next.departmentId || undefined);
+      }
+
+      if (next.cronJobId) {
+        await runOrgCronJobImperative(next.cronJobId);
+      } else if (next.orgTaskId) {
+        const { dispatchOrgTaskFresh } = await import('./orgTaskAutoRunner');
+        await dispatchOrgTaskFresh(next.orgTaskId);
+      }
+
+      globalState = {
+        ...globalState,
+        orgTaskQueue: globalState.orgTaskQueue.slice(1),
+      };
+      notify();
+    }
+  } finally {
+    globalState = { ...globalState, isProcessingOrgTaskQueue: false };
+    notify();
+  }
+}
+
+export function enqueueOrgTaskImperative(task: OrgQueuedTask): void {
+  globalState = { ...globalState, orgTaskQueue: [...globalState.orgTaskQueue, task] };
+  notify();
+  void processOrgTaskQueueImperative();
 }
 
 export function updateMemberBackendSlotId(memberId: string, slotId: string): void {
@@ -1386,14 +1633,98 @@ export function useOrgStore() {
     notify();
   }, []);
 
-  const setOrgViewMode = useCallback((mode: 'chat' | 'canvas') => {
+  const setOrgViewMode = useCallback((mode: 'chat' | 'canvas' | 'split' | 'command_center') => {
     globalState = { ...globalState, orgViewMode: mode };
     notify();
   }, []);
 
+  const setCommandCenterTab = useCallback((tab: OrgCommandCenterTab) => {
+    globalState = { ...globalState, commandCenterTab: tab };
+    notify();
+  }, []);
+
+  const setAutoResumeOnError = useCallback((enabled: boolean) => {
+    globalState = { ...globalState, autoResumeOnError: enabled };
+    saveStored(STORAGE_KEYS.AUTO_RESUME_ON_ERROR, enabled);
+    notify();
+  }, []);
+
   const setSelectedConversationId = useCallback((id: string | null) => {
-    globalState = { ...globalState, selectedConversationId: id };
+    globalState = {
+      ...globalState,
+      selectedConversationId: id,
+      openConversationIds: id ? [id] : [],
+    };
     saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, id);
+    notify();
+  }, []);
+
+  const setConversationWorking = useCallback((conversationId: string, working: boolean) => {
+    const current = globalState.workingConversationIds;
+    const exists = current.includes(conversationId);
+    if (working && exists) return;
+    if (!working && !exists) return;
+    const next = working ? [...current, conversationId] : current.filter((id) => id !== conversationId);
+    globalState = { ...globalState, workingConversationIds: next };
+    notify();
+  }, []);
+
+  const openConversationSideBySide = useCallback((conversationId: string) => {
+    const current = globalState.openConversationIds;
+    const next = current.includes(conversationId) ? current : [...current, conversationId];
+    globalState = {
+      ...globalState,
+      openConversationIds: next,
+      selectedConversationId: conversationId,
+      orgViewMode: 'chat',
+    };
+    saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, conversationId);
+    notify();
+  }, []);
+
+  const closeOpenConversation = useCallback((conversationId: string) => {
+    const next = globalState.openConversationIds.filter((id) => id !== conversationId);
+    const nextSelected =
+      globalState.selectedConversationId === conversationId
+        ? (next[next.length - 1] ?? null)
+        : globalState.selectedConversationId;
+    globalState = {
+      ...globalState,
+      openConversationIds: next,
+      selectedConversationId: nextSelected,
+    };
+    saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, nextSelected);
+    notify();
+  }, []);
+
+  const deleteOrgConversation = useCallback((conversationId: string) => {
+    const nextConversations = globalState.conversations.filter((c) => c.id !== conversationId);
+    const nextOpen = globalState.openConversationIds.filter((id) => id !== conversationId);
+    const nextWorking = globalState.workingConversationIds.filter((id) => id !== conversationId);
+    const nextSelected =
+      globalState.selectedConversationId === conversationId
+        ? (nextOpen[nextOpen.length - 1] ?? nextConversations[0]?.id ?? null)
+        : globalState.selectedConversationId;
+    globalState = {
+      ...globalState,
+      conversations: nextConversations,
+      openConversationIds: nextOpen,
+      workingConversationIds: nextWorking,
+      selectedConversationId: nextSelected,
+    };
+    saveScopedConversations(nextConversations, globalState.activeScope);
+    saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, nextSelected);
+    notify();
+  }, []);
+
+  const renameOrgConversation = useCallback((conversationId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    const nextConversations = globalState.conversations.map((c) =>
+      c.id === conversationId ? { ...c, title: trimmed } : c
+    );
+    globalState = { ...globalState, conversations: nextConversations };
+    saveScopedConversations(nextConversations, globalState.activeScope);
     notify();
   }, []);
 
@@ -1952,6 +2283,7 @@ export function useOrgStore() {
           selectedProjectId: null,
           selectedConversationId: chat.id,
           orgViewMode: 'chat',
+          commandCenterTab: 'tasks',
         };
         saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, chat.id);
       }
@@ -2236,108 +2568,87 @@ export function useOrgStore() {
   }, []);
 
   const addOrgCronJob = useCallback((job: OrgCronJob) => {
-    const nextCron = [...globalState.cronJobs.filter((c) => c.id !== job.id), job];
+    const normalizedJob: OrgCronJob = {
+      ...job,
+      freshSession: job.freshSession !== false,
+      nextRunAt: job.enabled ? (job.nextRunAt ?? computeNextCronRunAt(job.cronExpression)) : undefined,
+    };
+    const nextCron = [...globalState.cronJobs.filter((c) => c.id !== normalizedJob.id), normalizedJob];
     globalState = { ...globalState, cronJobs: nextCron };
     saveStored(STORAGE_KEYS.CRON_JOBS, nextCron);
     notify();
 
     void ipcBridge.cron.addJob
-      .invoke({
-        name: `Org: ${job.name}`,
-        description: `Department: ${job.departmentId}`,
+      ?.invoke?.({
+        name: `Org: ${normalizedJob.name}`,
+        description: `Department: ${normalizedJob.departmentId}`,
         schedule: {
           kind: 'cron',
-          expr: job.cronExpression || '0 9 * * *',
-          description: `Org: ${job.name}`,
+          expr: normalizedJob.cronExpression || '0 9 * * *',
+          description: `Org: ${normalizedJob.name}`,
         },
-        prompt: job.taskDirective,
+        prompt: normalizedJob.taskDirective,
         conversation_id: '',
-        conversation_title: `Org Scheduled: ${job.name}`,
+        conversation_title: `Org Scheduled: ${normalizedJob.name}`,
         created_by: 'user',
         execution_mode: 'new_conversation',
       })
-      .catch((err) => {
+      ?.then((created) => {
+        if (created?.id && created.id !== normalizedJob.id) {
+          updateOrgCronJobImperative(normalizedJob.id, { backendJobId: created.id });
+        }
+      })
+      ?.catch((err) => {
         console.warn('[useOrgStore] Sync add cron job failed:', err);
       });
   }, []);
 
   const removeOrgCronJob = useCallback((jobId: string) => {
+    const target = globalState.cronJobs.find((c) => c.id === jobId);
     const nextCron = globalState.cronJobs.filter((c) => c.id !== jobId);
     globalState = { ...globalState, cronJobs: nextCron };
     saveStored(STORAGE_KEYS.CRON_JOBS, nextCron);
     notify();
 
-    void ipcBridge.cron.removeJob.invoke({ job_id: jobId }).catch((err) => {
+    void ipcBridge.cron.removeJob?.invoke?.({ job_id: target?.backendJobId || jobId })?.catch((err) => {
       console.warn('[useOrgStore] Sync remove cron job failed:', err);
     });
   }, []);
 
   const toggleCronJob = useCallback((jobId: string) => {
     const target = globalState.cronJobs.find((c) => c.id === jobId);
-    const nextCron = globalState.cronJobs.map((c) => (c.id === jobId ? { ...c, enabled: !c.enabled } : c));
-    globalState = { ...globalState, cronJobs: nextCron };
-    saveStored(STORAGE_KEYS.CRON_JOBS, nextCron);
-    notify();
-
-    if (target) {
-      void ipcBridge.cron.updateJob
-        .invoke({
-          job_id: jobId,
-          updates: { enabled: !target.enabled },
-        })
-        .catch((err) => {
-          console.warn('[useOrgStore] Sync update cron job failed:', err);
-        });
-    }
+    if (!target) return;
+    const nextEnabled = !target.enabled;
+    updateOrgCronJobImperative(jobId, {
+      enabled: nextEnabled,
+      nextRunAt: nextEnabled ? computeNextCronRunAt(target.cronExpression) : undefined,
+    });
   }, []);
 
-  const runOrgCronJob = useCallback(
-    async (jobId: string) => {
-      const job = globalState.cronJobs.find((c) => c.id === jobId);
-      if (!job) return;
+  const updateOrgCronJob = useCallback((jobId: string, patch: Partial<OrgCronJob>) => {
+    updateOrgCronJobImperative(jobId, patch);
+  }, []);
 
-      const dept = globalState.hierarchy.departments.find((d) => d.id === job.departmentId);
-      const affectedIds = new Set<string>();
+  const runOrgCronJob = useCallback(async (jobId: string) => {
+    await runOrgCronJobImperative(jobId);
+  }, []);
 
-      // CEO
-      affectedIds.add(globalState.hierarchy.rootCeo.id);
-      affectedIds.add(globalState.hierarchy.rootCeo.ceoAgent.id);
+  // Fresh-start cache: clear backendConversationId for conversations tied to a
+  // department so the next task begins a brand-new ACP conversation (zero
+  // cached context/tokens between runs).
+  const clearOrgConversationCache = useCallback((departmentId?: string) => {
+    clearOrgConversationCacheImperative(departmentId);
+  }, []);
 
-      // Department & Head
-      if (dept) {
-        affectedIds.add(dept.id);
-        affectedIds.add(dept.departmentCeoAgent.id);
+  // Enqueue a task for sequential org execution. Each task runs to completion
+  // before the next starts, with a fresh conversation (zero cached context) per task.
+  const enqueueOrgTask = useCallback((task: OrgQueuedTask) => {
+    enqueueOrgTaskImperative(task);
+  }, []);
 
-        // Primary team and lead
-        if (dept.teams.length > 0) {
-          const primaryTeam = dept.teams[0];
-          affectedIds.add(primaryTeam.id);
-          affectedIds.add(primaryTeam.teamLeadAgent.id);
-          if (primaryTeam.specialistMembers.length > 0) {
-            affectedIds.add(primaryTeam.specialistMembers[0].id);
-          }
-        }
-      }
-
-      // Transition to 'working' and touch activity
-      affectedIds.forEach((id) => {
-        updateNodeStatus(id, 'working');
-        touchNodeActivity(id);
-      });
-
-      try {
-        await ipcBridge.cron.runNow.invoke({ job_id: jobId });
-      } catch (err) {
-        console.warn('[useOrgStore] runOrgCronJob invoke notice:', err);
-      }
-
-      // Transition to recently_finished, which auto-fades to idle after 2000ms
-      affectedIds.forEach((id) => {
-        updateNodeStatus(id, 'recently_finished');
-      });
-    },
-    [updateNodeStatus]
-  );
+  const processOrgTaskQueue = useCallback(async () => {
+    await processOrgTaskQueueImperative();
+  }, []);
 
   // Interactive CEO Delegation Simulation
   const runSimulation = useCallback(async () => {
@@ -2534,6 +2845,7 @@ export function useOrgStore() {
       conversations: nextConversations,
       selectedConversationId: resolvedConv.id,
       orgViewMode: 'chat',
+      commandCenterTab: 'tasks',
       openChatError: null,
     };
 
@@ -2652,10 +2964,21 @@ export function useOrgStore() {
     removeOrgCronJob,
     toggleCronJob,
     runOrgCronJob,
+    updateOrgCronJob,
+    clearOrgConversationCache,
+    enqueueOrgTask,
+    processOrgTaskQueue,
     touchNodeActivity,
     runSimulation,
     setOrgViewMode,
+    setCommandCenterTab,
+    setAutoResumeOnError,
     setSelectedConversationId,
+    setConversationWorking,
+    openConversationSideBySide,
+    closeOpenConversation,
+    deleteOrgConversation,
+    renameOrgConversation,
     openChat,
     clearOpenChatError,
     reorderDepartments,

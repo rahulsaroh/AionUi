@@ -141,12 +141,12 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
   });
 
   it('refuses create_department outside master root', async () => {
-    await expect(
-      executeOrgToolInStore('create_department', {
-        name: 'Rogue Dept',
-        folder: '/outside/rogue',
-      })
-    ).rejects.toThrow(/Invalid department folder/);
+    const res = await executeOrgToolInStore('create_department', {
+      name: 'Rogue Dept',
+      folder: '/outside/rogue',
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/Invalid department folder/);
   });
 
   it('refuses duplicate department names', async () => {
@@ -155,12 +155,12 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
       folder: '/company/master/engineering',
     });
 
-    await expect(
-      executeOrgToolInStore('create_department', {
-        name: 'Engineering',
-        folder: '/company/master/engineering_2',
-      })
-    ).rejects.toThrow(/already exists/);
+    const res = await executeOrgToolInStore('create_department', {
+      name: 'Engineering',
+      folder: '/company/master/engineering_2',
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/already exists/);
   });
 
   it('executes create_project under department and updates linkedProjects', async () => {
@@ -192,13 +192,13 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
       folder: '/company/master/engineering',
     });
 
-    await expect(
-      executeOrgToolInStore('create_project', {
-        departmentId: dept.id,
-        name: 'escape_project',
-        folder: '/company/master/other_folder/escape',
-      })
-    ).rejects.toThrow(/Invalid project folder/);
+    const res = await executeOrgToolInStore('create_project', {
+      departmentId: dept.id,
+      name: 'escape_project',
+      folder: '/company/master/other_folder/escape',
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/Invalid project folder/);
   });
 
   it('executes hire_member and adds member to global pool', async () => {
@@ -244,6 +244,59 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
     expect(updatedProj?.memberIds).toContain(member.id);
   });
 
+  it('assigns an existing department specialist directly to a project', async () => {
+    const created = await executeOrgToolInStore('create_department', {
+      name: 'Engineering',
+      folder: '/company/master/engineering',
+    });
+    const project = await executeOrgToolInStore('create_project', {
+      departmentId: created.id,
+      name: 'Browser',
+      folder: '/company/master/engineering/browser',
+    });
+    const state = getOrgStoreSnapshot();
+    const department = state.hierarchy.departments.find((d) => d.id === created.id)!;
+    const team = createTeamShell(department.id, 'Specialists');
+    const specialist = {
+      ...team.teamLeadAgent,
+      id: 'flutter-specialist',
+      name: 'Flutter reviewer',
+      role: 'specialist',
+    };
+    team.specialistMembers = [specialist];
+    setOrgStoreSnapshot({ hierarchy: { ...state.hierarchy, departments: [{ ...department, teams: [team] }] } });
+    const result = await executeOrgToolInStore(
+      'assign_member',
+      { projectId: project.id, memberId: specialist.id },
+      {
+        role: 'department_head',
+        deptId: department.id,
+      }
+    );
+    expect(result.assigned).toBe(true);
+    const updated = getOrgStoreSnapshot();
+    expect(updated.projects.find((p) => p.id === project.id)?.memberIds).toContain(specialist.id);
+    expect(updated.projects.find((p) => p.id === project.id)?.teamIds).toEqual([]);
+  });
+
+  it('does not change a team when the requested project is invalid', async () => {
+    const department = createDepartmentShell('Engineering');
+    const team = createTeamShell(department.id, 'Specialists');
+    const specialist = { ...team.teamLeadAgent, id: 'specialist', role: 'specialist' };
+    const state = getOrgStoreSnapshot();
+    setOrgStoreSnapshot({
+      hierarchy: { ...state.hierarchy, departments: [{ ...department, teams: [team] }] },
+      members: [specialist],
+    });
+    const result = await executeOrgToolInStore(
+      'assign_member',
+      { projectId: 'missing-project', teamId: team.id, memberId: specialist.id },
+      { role: 'department_head', deptId: department.id }
+    );
+    expect(result.success).toBe(false);
+    expect(getOrgStoreSnapshot().hierarchy.departments[0].teams[0].specialistMembers).toEqual([]);
+  });
+
   it('executes assign_task and updates node telemetry status to working', async () => {
     const dept = await executeOrgToolInStore('create_department', {
       name: 'Engineering',
@@ -258,6 +311,64 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
     expect(res.status).toBe('delegated');
     expect(res.target).toBe(dept.id);
     expect(res.task).toBe('Implement splash screen');
+  });
+
+  it('delegates to an assigned teammate and their assistant without creating a backend team', async () => {
+    const { OrgDelegationEngine } = await import('@/renderer/pages/organization/utils/orgDelegationEngine');
+    const execute = vi
+      .spyOn(OrgDelegationEngine.prototype, 'executeDirectMessage')
+      .mockResolvedValue('Review complete');
+    const department = createDepartmentShell('Engineering');
+    const lead = { ...department.departmentCeoAgent, id: 'reviewer', role: 'specialist', name: 'Reviewer' };
+    const assistant = { ...lead, id: 'helper', name: 'Helper', reportsToMemberId: lead.id };
+    const state = getOrgStoreSnapshot();
+    setOrgStoreSnapshot({
+      hierarchy: { ...state.hierarchy, departments: [department] },
+      members: [lead, assistant],
+      projects: [
+        {
+          id: 'browser',
+          name: 'Browser',
+          departmentId: department.id,
+          teamIds: [],
+          memberIds: [lead.id],
+          workspacePath: '/company/master/browser',
+        },
+      ],
+    });
+    try {
+      const result = await executeOrgToolInStore(
+        'assign_task',
+        { project_id: 'browser', member_id: assistant.id, text: 'Review' },
+        {
+          projectId: 'browser',
+          agentId: lead.id,
+          role: 'project_head',
+        }
+      );
+      expect(result.response).toBe('Review complete');
+      expect(execute).toHaveBeenCalledWith(
+        assistant,
+        'Review',
+        '/company/master/browser',
+        true,
+        undefined,
+        undefined,
+        'browser'
+      );
+      const refused = await executeOrgToolInStore(
+        'assign_task',
+        { project_id: 'browser', member_id: lead.id, text: 'Review' },
+        {
+          projectId: 'browser',
+          agentId: assistant.id,
+          role: 'project_head',
+        }
+      );
+      expect(refused.success).toBe(false);
+    } finally {
+      execute.mockRestore();
+    }
   });
 
   it('executes propose_structure and emits proposal event', async () => {
@@ -497,6 +608,405 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
       expect(handleUserAnswerAsk(askPayload, 'proceed without the designer').approvedLineupId).toBeUndefined();
       expect(handleUserAnswerAsk(askPayload, 'go ahead, instead pick someone else').approvedLineupId).toBeUndefined();
       expect(handleUserAnswerAsk(askPayload, 'approve only the tester').approvedLineupId).toBeUndefined();
+    });
+  });
+
+  describe('assign_existing_assistants', () => {
+    beforeEach(() => {
+      setOrgStoreSnapshot({
+        hierarchy: {
+          rootCeo: {
+            id: 'root-ceo',
+            name: 'Global HQ',
+            parentId: null,
+            workspacePath: '/company/master',
+            ceoAgent: {
+              id: 'ceo-1',
+              canonicalAgentId: 'canonical-ceo-1',
+              name: 'CEO',
+              role: 'ceo',
+              title: 'Chief Executive Officer',
+              assignedTeamIds: [],
+              lastActiveAt: Date.now(),
+              status: 'idle',
+              assistant_backend: 'aionrs',
+            },
+            chiefOfStaffAgent: undefined,
+            lastActiveAt: Date.now(),
+            status: 'idle',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+          departments: [
+            {
+              id: 'dept-eng',
+              name: 'Engineering',
+              parentDepartmentId: 'root-ceo',
+              departmentCeoAgent: {
+                id: 'dept-head-eng',
+                canonicalAgentId: 'canonical-dept-head-eng',
+                name: 'Eng Head',
+                title: 'Department CEO',
+                role: 'department_head',
+                assignedTeamIds: [],
+                lastActiveAt: Date.now(),
+                status: 'idle',
+                assistant_backend: 'aionrs',
+              },
+              teams: [],
+              linkedProjects: [],
+              lastActiveAt: Date.now(),
+              status: 'idle',
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+          ],
+          lastUpdated: Date.now(),
+        },
+        members: [],
+        projects: [],
+        approvedLineups: [],
+      });
+    });
+
+    it('assigns multiple existing assistants to a new team in the department', async () => {
+      const { ipcBridge } = await import('@/common');
+      vi.spyOn(ipcBridge.assistants.list, 'invoke').mockResolvedValue([
+        {
+          id: 'ecc-coder-1',
+          name: 'Coder One (ECC)',
+          enabled: true,
+          team_selectable: true,
+          models: ['claude-3-7-sonnet'],
+          enabled_skills: ['code-review', 'refactoring'],
+          custom_skill_names: [],
+          agent: { type: 'aionrs' },
+        },
+        {
+          id: 'ecc-tester-2',
+          name: 'Tester Two (ECC)',
+          enabled: true,
+          team_selectable: true,
+          models: ['claude-3-7-sonnet'],
+          enabled_skills: ['testing'],
+          custom_skill_names: [],
+          agent: { type: 'aionrs' },
+        },
+        {
+          id: 'ecc-disabled',
+          name: 'Disabled (ECC)',
+          enabled: false,
+          team_selectable: true,
+          models: ['claude-3-7-sonnet'],
+          enabled_skills: [],
+          custom_skill_names: [],
+          agent: { type: 'aionrs' },
+        },
+      ]);
+
+      const res = await executeOrgToolInStore('assign_existing_assistants', {
+        departmentId: 'dept-eng',
+        assistantIds: ['ecc-coder-1', 'ecc-tester-2', 'ecc-disabled', 'non-existent-id'],
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.assignedCount).toBe(2);
+      expect(res.skippedCount).toBe(2);
+      expect(res.missing).toContain('non-existent-id');
+      expect(res.ineligible).toContain('ecc-disabled');
+      expect(res.assigned.map((a) => a.assistantId).toSorted()).toEqual(['ecc-coder-1', 'ecc-tester-2']);
+    });
+
+    it('idempotent: re-adding same assistants is a no-op and does not duplicate members', async () => {
+      const { ipcBridge } = await import('@/common');
+      vi.spyOn(ipcBridge.assistants.list, 'invoke').mockResolvedValue([
+        {
+          id: 'ecc-coder-1',
+          name: 'Coder One (ECC)',
+          enabled: true,
+          team_selectable: true,
+          models: ['claude-3-7-sonnet'],
+          enabled_skills: ['code-review'],
+          custom_skill_names: [],
+          agent: { type: 'aionrs' },
+        },
+      ]);
+
+      // First assignment
+      await executeOrgToolInStore('assign_existing_assistants', {
+        departmentId: 'dept-eng',
+        assistantIds: ['ecc-coder-1'],
+      });
+
+      // Second assignment - should be idempotent
+      const res2 = await executeOrgToolInStore('assign_existing_assistants', {
+        departmentId: 'dept-eng',
+        assistantIds: ['ecc-coder-1'],
+      });
+
+      expect(res2.success).toBe(true);
+      expect(res2.assignedCount).toBe(1);
+      // Should reuse existing member, not create duplicate
+      const { getOrgStoreSnapshot } = await import('@/renderer/pages/organization/store/useOrgStore');
+      const snap = getOrgStoreSnapshot();
+      const eccMembers = snap.members?.filter((m) => m.linkedAssistantId === 'ecc-coder-1') || [];
+      expect(eccMembers.length).toBe(1);
+    });
+
+    it('respects department_head scope: cannot assign in another department', async () => {
+      const { ipcBridge } = await import('@/common');
+      const { getOrgStoreSnapshot } = await import('@/renderer/pages/organization/store/useOrgStore');
+      vi.spyOn(ipcBridge.assistants.list, 'invoke').mockResolvedValue([
+        {
+          id: 'ecc-coder-1',
+          name: 'Coder One (ECC)',
+          enabled: true,
+          team_selectable: true,
+          models: ['claude-3-7-sonnet'],
+          enabled_skills: [],
+          custom_skill_names: [],
+          agent: { type: 'aionrs' },
+        },
+      ]);
+
+      // Create another department
+      const deptMarketing = await executeOrgToolInStore('create_department', {
+        name: 'Marketing',
+        folder: '/company/master/marketing',
+      });
+      expect(deptMarketing.id).toBeDefined();
+
+      // Get the actual department ID
+      const snap = getOrgStoreSnapshot();
+      const marketingDept = snap.hierarchy.departments.find((d) => d.name === 'Marketing');
+      expect(marketingDept).toBeDefined();
+      const marketingDeptId = marketingDept!.id;
+
+      // Mock meta with department_head role in Engineering trying to assign in Marketing
+      vi.spyOn(ipcBridge.org, 'sendToolResponse').mockImplementation(() => {});
+
+      const res = await executeOrgToolInStore(
+        'assign_existing_assistants',
+        {
+          departmentId: marketingDeptId,
+          assistantIds: ['ecc-coder-1'],
+        },
+        { role: 'department_head', deptId: 'dept-eng' }
+      );
+
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('Access denied');
+    });
+  });
+
+  describe('department_head concurrent create_project and deduplication', () => {
+    it('preserves all projects when department_head calls create_project concurrently in parallel', async () => {
+      const dept = await executeOrgToolInStore('create_department', {
+        name: 'Apps',
+        folder: '/company/master/apps',
+      });
+
+      const folders = ['alpha', 'beta', 'gamma', 'delta'];
+      const results = await Promise.all(
+        folders.map((name) =>
+          executeOrgToolInStore(
+            'create_project',
+            {
+              departmentId: dept.id,
+              name,
+              folder: `/company/master/apps/${name}`,
+              goal: `Manage ${name}`,
+            },
+            { role: 'department_head', deptId: dept.id, deptWorkspacePath: '/company/master/apps' }
+          )
+        )
+      );
+
+      expect(results.every((r) => r.created === true)).toBe(true);
+
+      const snapshot = getOrgStoreSnapshot();
+      expect(snapshot.projects).toHaveLength(4);
+      expect(snapshot.projects.map((p) => p.name)).toEqual(folders);
+      const updatedDept = snapshot.hierarchy.departments.find((d) => d.id === dept.id);
+      expect(updatedDept?.linkedProjects).toHaveLength(4);
+    });
+
+    it('deduplicates create_project when the same folder or project name already exists in the department', async () => {
+      const dept = await executeOrgToolInStore('create_department', {
+        name: 'Apps',
+        folder: '/company/master/apps',
+      });
+
+      const first = await executeOrgToolInStore(
+        'create_project',
+        {
+          departmentId: dept.id,
+          name: 'Mobile App',
+          folder: '/company/master/apps/mobile-app',
+        },
+        { role: 'department_head', deptId: dept.id }
+      );
+      expect(first.created).toBe(true);
+
+      const second = await executeOrgToolInStore(
+        'create_project',
+        {
+          departmentId: dept.id,
+          name: 'Mobile App',
+          folder: '/company/master/apps/mobile-app/',
+        },
+        { role: 'department_head', deptId: dept.id }
+      );
+      expect(second.created).toBe(false);
+      expect(second.alreadyExists).toBe(true);
+      expect(second.id).toBe(first.id);
+
+      const snapshot = getOrgStoreSnapshot();
+      expect(snapshot.projects).toHaveLength(1);
+    });
+  });
+
+  describe('GitHub knowledge targets, hire_member/update_member knowledge, and assistant creation', () => {
+    it('resolve_knowledge_targets resolves member by name within department and rejects missing or cross-dept members', async () => {
+      const deptA = await executeOrgToolInStore('create_department', {
+        name: 'Dept A',
+        folder: '/company/master/dept-a',
+      });
+      const deptB = await executeOrgToolInStore('create_department', {
+        name: 'Dept B',
+        folder: '/company/master/dept-b',
+      });
+
+      const hiredA = await executeOrgToolInStore(
+        'hire_member',
+        { name: 'Alice', role: 'engineer', departmentId: deptA.id },
+        { role: 'department_head', deptId: deptA.id }
+      );
+      const hiredB = await executeOrgToolInStore(
+        'hire_member',
+        { name: 'Bob', role: 'designer', departmentId: deptB.id },
+        { role: 'department_head', deptId: deptB.id }
+      );
+
+      const resolved = await executeOrgToolInStore(
+        'resolve_knowledge_targets',
+        { memberId: 'alice' },
+        { role: 'department_head', deptId: deptA.id }
+      );
+      expect(resolved.members).toEqual([{ id: hiredA.id, name: 'Alice', memberKey: `org:${hiredA.id}` }]);
+
+      const crossDept = await executeOrgToolInStore(
+        'resolve_knowledge_targets',
+        { memberId: hiredB.id },
+        { role: 'department_head', deptId: deptA.id }
+      );
+      expect(crossDept.success).toBe(false);
+      expect(crossDept.error).toContain('Access denied');
+
+      const missing = await executeOrgToolInStore(
+        'resolve_knowledge_targets',
+        { memberId: 'UnknownPerson' },
+        { role: 'department_head', deptId: deptA.id }
+      );
+      expect(missing.success).toBe(false);
+      expect(missing.error).toContain('not found');
+    });
+
+    it('hire_member and update_member trust and attach knowledgeRepoIds to org:<memberId>', async () => {
+      const { ipcBridge } = await import('@/common');
+      const setTrustSpy = vi.spyOn(ipcBridge.knowledgeRepo, 'setTrust').mockResolvedValue({} as any);
+      const getAssignSpy = vi.spyOn(ipcBridge.knowledgeRepo, 'getAssignment').mockResolvedValue(undefined as any);
+      const setAssignSpy = vi.spyOn(ipcBridge.knowledgeRepo, 'setAssignment').mockResolvedValue(undefined as any);
+
+      const dept = await executeOrgToolInStore('create_department', {
+        name: 'Media',
+        folder: '/company/master/media',
+      });
+      const team = await executeOrgToolInStore(
+        'create_team',
+        { departmentId: dept.id, name: 'Repo Team' },
+        { role: 'department_head', deptId: dept.id }
+      );
+
+      const hired = await executeOrgToolInStore(
+        'hire_member',
+        {
+          name: 'Video Specialist',
+          role: 'specialist',
+          departmentId: dept.id,
+          teamId: team.id,
+          skills: ['ffmpeg'],
+          knowledgeRepoIds: ['k_repo_1'],
+        },
+        { role: 'department_head', deptId: dept.id }
+      );
+      expect(hired.knowledgeRepoIds).toEqual(['k_repo_1']);
+      expect(setTrustSpy).toHaveBeenCalledWith({ id: 'k_repo_1', trustStatus: 'trusted' });
+      expect(setAssignSpy).toHaveBeenCalledWith({
+        memberKey: `org:${hired.id}`,
+        assignment: { repoIds: ['k_repo_1'], whenToUseHint: undefined },
+      });
+
+      getAssignSpy.mockResolvedValueOnce({ repoIds: ['k_repo_1'] });
+      const updated = await executeOrgToolInStore(
+        'update_member',
+        { memberId: hired.id, addKnowledgeRepoIds: ['k_repo_2'] },
+        { role: 'department_head', deptId: dept.id }
+      );
+      expect(updated.knowledgeRepoIds).toEqual(['k_repo_1', 'k_repo_2']);
+    });
+
+    it('create_assistant creates catalog assistant, writes rules, registers team member, and attaches knowledge', async () => {
+      const { ipcBridge } = await import('@/common');
+      vi.spyOn(ipcBridge.assistants.create, 'invoke').mockResolvedValue({
+        id: 'ast-new-1',
+        name: 'Repo Architect',
+        description: 'Builds apps using repo playbook',
+        enabled_skills: ['arch-skill'],
+        custom_skill_names: ['arch-skill'],
+        models: ['gemini-2.5-pro'],
+        agent: { type: 'aionrs' },
+      } as any);
+      const writeRuleSpy = vi.spyOn(ipcBridge.fs.writeAssistantRule, 'invoke').mockResolvedValue(true);
+      vi.spyOn(ipcBridge.knowledgeRepo, 'setTrust').mockResolvedValue({} as any);
+      vi.spyOn(ipcBridge.knowledgeRepo, 'getAssignment').mockResolvedValue(undefined as any);
+      const setAssignSpy = vi.spyOn(ipcBridge.knowledgeRepo, 'setAssignment').mockResolvedValue(undefined as any);
+
+      const dept = await executeOrgToolInStore('create_department', {
+        name: 'Engineering',
+        folder: '/company/master/eng',
+      });
+      const team = await executeOrgToolInStore(
+        'create_team',
+        { departmentId: dept.id, name: 'GitHub Repo Squad' },
+        { role: 'department_head', deptId: dept.id }
+      );
+
+      const res = await executeOrgToolInStore(
+        'create_assistant',
+        {
+          name: 'Repo Architect',
+          description: 'Builds apps using repo playbook',
+          systemPrompt: 'Follow AGENTS.md strictly.',
+          skills: ['arch-skill'],
+          departmentId: dept.id,
+          teamId: team.id,
+          knowledgeRepoIds: ['k_repo_99'],
+        },
+        { role: 'department_head', deptId: dept.id }
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.assistant.id).toBe('ast-new-1');
+      expect(res.memberId).toBeTruthy();
+      expect(writeRuleSpy).toHaveBeenCalledWith({
+        assistant_id: 'ast-new-1',
+        content: 'Follow AGENTS.md strictly.',
+      });
+      expect(setAssignSpy).toHaveBeenCalledWith({
+        memberKey: `org:${res.memberId}`,
+        assignment: { repoIds: ['k_repo_99'], whenToUseHint: undefined },
+      });
     });
   });
 });

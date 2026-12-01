@@ -6,7 +6,8 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { OrgConversation, OrgHierarchy, OrgProject } from '@/types/organization';
-import { resolveOrgChatTarget } from '@/renderer/pages/organization/utils/openOrgChat';
+import { isRootCeoConversation, resolveOrgChatTarget } from '@/renderer/pages/organization/utils/openOrgChat';
+import { reconcileConversationsWithProjects } from '@/renderer/pages/organization/utils/orgMigration';
 import { removeProjectMemberSource } from '@/renderer/pages/organization/utils/orgCoherence';
 
 const t = (key: string, opts?: Record<string, unknown>) => (opts?.defaultValue as string) || key;
@@ -216,7 +217,7 @@ describe('resolveOrgChatTarget', () => {
     expect(r2.conversation.id).toBe(r1.conversation.id);
   });
 
-  it('reuses existing team when project has no teamIds but department has teams', () => {
+  it('opens a project-head chat without choosing an existing team', () => {
     projects = [makeProject({ id: 'proj-no-team', teamIds: [] })];
     const r1 = resolveOrgChatTarget(
       { type: 'project_head', id: 'proj-no-team' },
@@ -228,10 +229,10 @@ describe('resolveOrgChatTarget', () => {
     );
     expect('error' in r1).toBe(false);
     if ('error' in r1) throw new Error(r1.error);
-    // Should reuse the first team in the department (team-1)
     expect(r1.mutatedHierarchy).toBeUndefined();
     expect(r1.updatedProject).toBeUndefined();
-    expect(r1.conversation.teamId).toBe('team-1');
+    expect(r1.conversation.teamId).toBeUndefined();
+    expect(r1.agent.role).toBe('project_head');
 
     // Subsequent calls should reuse the same conversation
     const r2 = resolveOrgChatTarget(
@@ -247,7 +248,7 @@ describe('resolveOrgChatTarget', () => {
     expect(r2.conversation.id).toBe(r1.conversation.id);
   });
 
-  it('creates new team when project has no teamIds and department has no teams', () => {
+  it('opens a project-head chat without creating a team', () => {
     // Create a hierarchy with no teams
     const emptyDeptHierarchy = {
       ...hierarchy,
@@ -269,29 +270,10 @@ describe('resolveOrgChatTarget', () => {
     );
     expect('error' in r1).toBe(false);
     if ('error' in r1) throw new Error(r1.error);
-    expect(r1.mutatedHierarchy).toBeDefined();
-    expect(r1.updatedProject?.teamIds?.length).toBe(1);
-    const createdTeamId = r1.updatedProject!.teamIds[0];
-    const dept = r1.mutatedHierarchy!.departments.find((d) => d.id === 'dept-1')!;
-    expect(dept.teams.filter((tm) => tm.id === createdTeamId)).toHaveLength(1);
-
-    const h2 = r1.mutatedHierarchy!;
-    const p2 = [r1.updatedProject!];
-    const c2 = [r1.conversation];
-    const r2 = resolveOrgChatTarget({ type: 'project_head', id: 'proj-no-team' }, h2, p2, c2, 'organization', t);
-    expect('error' in r2).toBe(false);
-    if ('error' in r2) throw new Error(r2.error);
-    expect(r2.mutatedHierarchy).toBeUndefined();
-    expect(r2.updatedProject).toBeUndefined();
-    expect(r2.conversation.id).toBe(r1.conversation.id);
-
-    const r3 = resolveOrgChatTarget({ type: 'project_head', id: 'proj-no-team' }, h2, p2, c2, 'organization', t);
-    expect('error' in r3).toBe(false);
-    if ('error' in r3) throw new Error(r3.error);
-    const dept3 = (r3.mutatedHierarchy || h2).departments.find((d) => d.id === 'dept-1')!;
-    const allCreated = dept3.teams.filter((tm) => tm.id === createdTeamId);
-    expect(allCreated).toHaveLength(1);
-    expect(dept3.teams.length).toBe(dept.teams.length);
+    expect(r1.mutatedHierarchy).toBeUndefined();
+    expect(r1.updatedProject).toBeUndefined();
+    expect(r1.conversation.teamId).toBeUndefined();
+    expect(r1.agent.id).toBe('project-head-proj-no-team');
   });
 
   it('creates then reuses member thread; uses project folder when opened from project', () => {
@@ -382,5 +364,61 @@ describe('resolveOrgChatTarget', () => {
     const updated = removeProjectMemberSource(proj, 'm-1', 'team-1');
     expect(updated.memberIds).toEqual(['m-2']);
     expect(updated.memberSources?.['m-1']).toBeUndefined();
+  });
+
+  it('identifies and recovers misclassified Root CEO conversations', () => {
+    const misclassifiedByNode: OrgConversation = {
+      id: 'conv-ceo-legacy-1',
+      title: 'Directive: Build roadmap',
+      type: 'agent_direct',
+      sourceNodeId: 'root-ceo',
+      targetNodeId: 'root-ceo',
+      targetAgentId: 'agent-root-ceo',
+      timestamp: 5000,
+      summary: 'Build roadmap',
+      messages: [
+        {
+          id: 'm1',
+          sender: 'User',
+          role: 'user',
+          content: 'Build Q3 roadmap',
+          timestamp: 5000,
+        },
+      ],
+      mode: 'organization',
+    };
+    const memberDirect: OrgConversation = {
+      id: 'conv-direct-member',
+      title: 'Chat with Member',
+      type: 'agent_direct',
+      sourceNodeId: 'root-ceo',
+      targetNodeId: 'agent-member',
+      targetAgentId: 'agent-member',
+      timestamp: 4000,
+      summary: '',
+      messages: [],
+      mode: 'organization',
+    };
+
+    expect(isRootCeoConversation(misclassifiedByNode, 'agent-root-ceo')).toBe(true);
+    expect(isRootCeoConversation(memberDirect, 'agent-root-ceo')).toBe(false);
+
+    const resolved = resolveOrgChatTarget(
+      { type: 'ceo', id: 'agent-root-ceo' },
+      hierarchy,
+      projects,
+      [memberDirect, misclassifiedByNode],
+      'organization',
+      t
+    );
+    expect('error' in resolved).toBe(false);
+    if ('error' in resolved) throw new Error(resolved.error);
+    expect(resolved.conversation.id).toBe('conv-ceo-legacy-1');
+    expect(resolved.conversation.messages).toHaveLength(1);
+
+    const reconciled = reconcileConversationsWithProjects(hierarchy, projects, [misclassifiedByNode, memberDirect]);
+    expect(reconciled.conversations[0].type).toBe('ceo_directive');
+    expect(reconciled.conversations[0].targetNodeId).toBe('root-ceo');
+    expect(reconciled.conversations[1].type).toBe('agent_direct');
   });
 });

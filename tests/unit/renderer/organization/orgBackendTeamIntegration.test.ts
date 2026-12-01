@@ -15,6 +15,7 @@ import {
   createProjectBackendTeam,
   createTeamChatBackend,
   assignmentSlotForMember,
+  syncAssignmentRoster,
   pickLeadAssistant,
 } from '@/renderer/pages/organization/store/orgBackendTeam';
 import type { TTeam } from '@/common/types/team/teamTypes';
@@ -68,6 +69,39 @@ describe('Organization Backend Teams Integration (Real AionCore Team Engine)', (
       assistants: [],
     } as unknown as TTeam);
     await expect(createTeamChatBackend('original')).rejects.toThrow('no available leader');
+  });
+
+  it('adds a catalog teammate without an existing runtime slot to the team assignment', async () => {
+    const employee = {
+      id: 'employee-catalog',
+      name: 'Reviewer',
+      linkedAssistantId: 'catalog-reviewer',
+    } as OrgAgentMember;
+    const team = { teamLeadAgent: { id: 'lead' }, specialistMembers: [employee] } as OrgTeamNode;
+    const assignment = { id: 'catalog-assignment', assistants: [] } as unknown as TTeam;
+    const add = vi.spyOn(ipcBridge.team.addAgent, 'invoke').mockResolvedValueOnce({
+      slot_id: 'reviewer-slot',
+      assistant_id: 'catalog-reviewer',
+      assistant_name: 'Reviewer',
+      role: 'teammate',
+    } as TTeam['assistants'][number]);
+
+    const result = await syncAssignmentRoster(assignment, team);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        team_id: assignment.id,
+        assistant: expect.objectContaining({ assistant_id: 'catalog-reviewer' }),
+      })
+    );
+    expect(assignmentSlotForMember(result, team, employee)?.slot_id).toBe('reviewer-slot');
+  });
+
+  it('reports a failed teammate provisioning instead of claiming the roster is ready', async () => {
+    const employee = { id: 'employee-failure', name: 'Reviewer', linkedAssistantId: 'missing' } as OrgAgentMember;
+    const team = { teamLeadAgent: { id: 'lead' }, specialistMembers: [employee] } as OrgTeamNode;
+    const assignment = { id: 'failed-assignment', assistants: [] } as unknown as TTeam;
+    vi.spyOn(ipcBridge.team.addAgent, 'invoke').mockRejectedValueOnce(new Error('Assistant unavailable'));
+    await expect(syncAssignmentRoster(assignment, team)).rejects.toThrow('Assistant unavailable');
   });
   beforeEach(() => {
     vi.clearAllMocks();

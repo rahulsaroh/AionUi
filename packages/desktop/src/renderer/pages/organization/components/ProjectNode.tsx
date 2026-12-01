@@ -6,8 +6,8 @@
 
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { Tag, Tooltip } from '@arco-design/web-react';
-import { FolderClose, LinkOne, Edit } from '@icon-park/react';
+import { Button, Tag, Tooltip } from '@arco-design/web-react';
+import { FolderClose, LinkOne, Edit, Plus, Minus } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { OrgProject, OrgNodeStatus, OrgDepartmentNode, OrgTeamNode } from '@/types/organization';
 import { ORG_THEME_PALETTE, computeLifecycleStatus, TIER_NEON_THEMES } from '../utils/orgTheme';
@@ -21,6 +21,8 @@ export interface ProjectNodeData {
   orientation?: 'TB' | 'LR';
   isDescendantWorking?: boolean;
   isDimmed?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
   onSelectNode?: (nodeId: string, type: 'project') => void;
   onEditProject?: () => void;
   onSetFolder?: () => void;
@@ -88,6 +90,20 @@ export const ProjectNode: React.FC<{ data: ProjectNodeData; selected?: boolean }
           </div>
         </div>
 
+        {data.onToggleCollapse && (
+          <Button
+            size='mini'
+            type='text'
+            className='nodrag !text-t-secondary'
+            aria-label={t(data.isCollapsed ? 'team.organization.expand' : 'team.organization.collapse')}
+            aria-expanded={!data.isCollapsed}
+            icon={data.isCollapsed ? <Plus size={12} /> : <Minus size={12} />}
+            onClick={(event) => {
+              event.stopPropagation();
+              data.onToggleCollapse?.();
+            }}
+          />
+        )}
         <Tag
           size='small'
           style={{
@@ -102,7 +118,7 @@ export const ProjectNode: React.FC<{ data: ProjectNodeData; selected?: boolean }
       </div>
 
       {/* Body: Linked Department + Workspace Folder */}
-      <div className='p-8px flex flex-col gap-6px'>
+      <div className={data.isCollapsed ? 'hidden' : 'p-8px flex flex-col gap-6px'}>
         {/* Workspace directory chip */}
         <div
           onClick={(e) => {
@@ -130,7 +146,7 @@ export const ProjectNode: React.FC<{ data: ProjectNodeData; selected?: boolean }
 
         {/* Footer info: team count */}
         <div className='flex items-center justify-between text-9px text-slate-400 px-2px font-mono'>
-          <span>{project.teamIds?.length || 0} Assigned Teams</span>
+          <span>{t('team.organization.assignedTeammates', { count: project.memberIds?.length ?? 0 })}</span>
           {onEditProject && (
             <span
               onClick={(e) => {
@@ -170,6 +186,7 @@ export function areProjectPropsEqual(
   const p = prev.data;
   const n = next.data;
   if (p.isDimmed !== n.isDimmed) return false;
+  if (p.isCollapsed !== n.isCollapsed) return false;
   if (p.isDescendantWorking !== n.isDescendantWorking) return false;
   if (p.orientation !== n.orientation) return false;
   if (p.project !== n.project) return false;

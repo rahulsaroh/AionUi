@@ -400,6 +400,109 @@ export function initSchema(db: ISqliteDriver): void {
     updated_at INTEGER NOT NULL
   )`);
 
+  // Organization goals table
+  db.exec(`CREATE TABLE IF NOT EXISTS org_goals (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    outcome TEXT,
+    target_date TEXT,
+    department_id TEXT,
+    owner_member_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    linked_project_ids TEXT NOT NULL DEFAULT '[]',
+    linked_task_ids TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_goals_dept ON org_goals(department_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_goals_status ON org_goals(status)');
+
+  // Organization milestones table
+  db.exec(`CREATE TABLE IF NOT EXISTS org_milestones (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    target_date TEXT,
+    completed INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER,
+    order_index INTEGER NOT NULL DEFAULT 0,
+    linked_project_ids TEXT NOT NULL DEFAULT '[]',
+    linked_task_ids TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (goal_id) REFERENCES org_goals(id) ON DELETE CASCADE
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_milestones_goal ON org_milestones(goal_id, order_index)');
+
+  // Organization authoritative tasks table
+  db.exec(`CREATE TABLE IF NOT EXISTS org_tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    department_id TEXT,
+    project_id TEXT,
+    goal_id TEXT,
+    milestone_id TEXT,
+    team_id TEXT,
+    owner_member_id TEXT,
+    owner_name TEXT,
+    conversation_id TEXT,
+    backend_team_id TEXT,
+    backend_task_id TEXT,
+    backend_slot_id TEXT,
+    backend_status TEXT,
+    correlation_id TEXT,
+    priority TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'planned',
+    blocker_reason TEXT,
+    cancel_reason TEXT,
+    due_date TEXT,
+    due_at INTEGER,
+    recurrence TEXT,
+    recurrence_parent_id TEXT,
+    scheduled_start_at INTEGER,
+    scheduled_for_today INTEGER NOT NULL DEFAULT 0,
+    depends_on_task_ids TEXT NOT NULL DEFAULT '[]',
+    deliverables TEXT NOT NULL DEFAULT '[]',
+    acceptance_criteria TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    started_at INTEGER,
+    review_requested_at INTEGER,
+    completed_at INTEGER,
+    completion_history_known INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT,
+    updated_by TEXT
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_status ON org_tasks(status)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_project ON org_tasks(project_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_dept ON org_tasks(department_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_owner ON org_tasks(owner_member_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_due ON org_tasks(due_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_tasks_completed ON org_tasks(completed_at)');
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_org_tasks_backend ON org_tasks(backend_team_id, backend_task_id) WHERE backend_team_id IS NOT NULL AND backend_task_id IS NOT NULL'
+  );
+
+  // Organization append-only task event history
+  db.exec(`CREATE TABLE IF NOT EXISTS org_task_events (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    actor_id TEXT,
+    actor_name TEXT,
+    actor_kind TEXT NOT NULL DEFAULT 'user',
+    from_status TEXT,
+    to_status TEXT,
+    payload TEXT,
+    timestamp INTEGER NOT NULL,
+    FOREIGN KEY (task_id) REFERENCES org_tasks(id) ON DELETE CASCADE
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_task_events_task ON org_task_events(task_id, timestamp DESC)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_org_task_events_type_ts ON org_task_events(type, timestamp DESC)');
+
   console.log('[Database] Schema initialized successfully');
 }
 
@@ -428,4 +531,4 @@ export function setDatabaseVersion(db: ISqliteDriver, version: number): void {
  * Current database schema version
  * Update this when adding new migrations in migrations.ts
  */
-export const CURRENT_DB_VERSION = 35;
+export const CURRENT_DB_VERSION = 39;

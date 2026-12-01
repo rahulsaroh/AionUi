@@ -11,8 +11,9 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
 import type { OrgProject } from '@/types/organization';
+import styles from './Sider.module.css';
 
-interface SiderProjectRowProps {
+type SiderProjectRowProps = {
   project: OrgProject;
   isSelected: boolean;
   isExpanded?: boolean;
@@ -21,7 +22,7 @@ interface SiderProjectRowProps {
   onEdit: (e?: React.MouseEvent | Event) => void;
   onNewChat: (e?: React.MouseEvent | Event) => void;
   siderTooltipProps: SiderTooltipProps;
-}
+};
 
 const statusColorMap: Record<string, string> = {
   active: 'var(--success)',
@@ -56,8 +57,10 @@ export const SiderProjectRow: React.FC<SiderProjectRowProps> = ({
         onOpenChat();
       }}
       className={classNames(
-        'group flex items-center justify-between px-8px py-4px rounded-6px cursor-pointer transition-colors text-12px text-t-primary select-none',
-        isSelected ? 'bg-[rgba(var(--primary-6),0.10)] border border-[rgba(var(--primary-6),0.20)]' : 'hover:bg-fill-2'
+        'group flex items-center justify-between px-8px py-5px rounded-6px cursor-pointer transition-all text-12px text-t-primary select-none',
+        isSelected
+          ? `${styles.rowHighlightActive}`
+          : 'border border-transparent hover:bg-fill-2 text-t-secondary hover:text-t-primary'
       )}
     >
       <div className='flex items-center gap-6px truncate min-w-0'>
@@ -77,6 +80,12 @@ export const SiderProjectRow: React.FC<SiderProjectRowProps> = ({
               }
             }}
             className='size-14px flex items-center justify-center text-t-tertiary hover:text-t-primary rounded hover:bg-fill-3 shrink-0 cursor-pointer'
+            aria-expanded={isExpanded}
+            aria-label={`${
+              isExpanded
+                ? t('team.organization.collapse', { defaultValue: 'Collapse' })
+                : t('team.organization.expand', { defaultValue: 'Expand' })
+            }: ${project.name}`}
             title={
               isExpanded
                 ? t('common.collapse', { defaultValue: 'Collapse project' })

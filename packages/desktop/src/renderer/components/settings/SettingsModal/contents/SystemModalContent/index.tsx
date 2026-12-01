@@ -12,6 +12,7 @@ import { backfillMissingHandbooks } from '@/renderer/utils/memberHandbook/backfi
 import AionScrollArea from '@/renderer/components/base/AionScrollArea';
 import FeedbackButton from '@/renderer/components/base/FeedbackButton';
 import { useCrossSessionMessageEnabled } from '@/renderer/hooks/chat/useCrossSessionMessageEnabled';
+import { useOrgStore } from '@/renderer/pages/organization/store/useOrgStore';
 import { getClientBusinessSetting, setClientBusinessSetting } from '@/renderer/services/clientBusinessSettings';
 import {
   DEFAULT_TEXT_PREVIEW_LIMIT_MB,
@@ -61,6 +62,9 @@ const SystemModalContent: React.FC = () => {
   const [cronNotificationEnabled, setCronNotificationEnabled] = useState(false);
   const [promptTimeout, setPromptTimeout] = useState<number>(300);
   const [agentIdleTimeout, setAgentIdleTimeout] = useState<number>(5);
+  const { orgAgentTimeoutSeconds, setOrgAgentTimeoutSeconds } = useOrgStore();
+  const [orgTimeoutDraft, setOrgTimeoutDraft] = useState<number | undefined>(orgAgentTimeoutSeconds);
+  useEffect(() => setOrgTimeoutDraft(orgAgentTimeoutSeconds), [orgAgentTimeoutSeconds]);
   /**
    * The committed limit — what is stored, and what the field falls back to.
    *
@@ -478,6 +482,31 @@ const SystemModalContent: React.FC = () => {
           step={5}
           style={{ width: 120 }}
           suffix='min'
+        />
+      ),
+    },
+    {
+      key: 'orgAgentTimeout',
+      label: t('settings.orgAgentTimeout'),
+      description: t('settings.orgAgentTimeoutDesc'),
+      component: (
+        <InputNumber
+          aria-label={t('settings.orgAgentTimeout')}
+          value={orgTimeoutDraft}
+          onChange={(value) => setOrgTimeoutDraft(typeof value === 'number' ? value : undefined)}
+          onBlur={() => {
+            const value =
+              orgTimeoutDraft === undefined
+                ? orgAgentTimeoutSeconds
+                : Math.max(0, Math.min(3600, Math.round(orgTimeoutDraft)));
+            setOrgTimeoutDraft(value);
+            setOrgAgentTimeoutSeconds(value);
+          }}
+          min={0}
+          max={3600}
+          step={15}
+          style={{ width: 120 }}
+          suffix='s'
         />
       ),
     },

@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { isRootCeoConversation, resolveProjectHead } from '../utils/openOrgChat';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { Button, Input, Message, Spin, Dropdown, Menu, Popover, Radio, Tooltip } from '@arco-design/web-react';
+import { Button, Input, Message, Dropdown, Menu, Popover, Radio, Tooltip } from '@arco-design/web-react';
 import {
   Send,
   NetworkTree,
@@ -23,6 +24,8 @@ import {
   Edit,
   BookOne,
   Copy,
+  PlayOne,
+  Refresh,
 } from '@icon-park/react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
@@ -34,14 +37,26 @@ import { OrgMessageContent } from './teamChat/OrgMessageContent';
 import { useOrgStore, type AutoApprovePermissionsMode } from '../store/useOrgStore';
 import { OrgModelSelector } from './OrgModelSelector';
 import { runAgentTurn, buildAgentSystemContext, type OrgChatTarget } from '../utils/agentTurn';
+import {
+  buildResumePromptWithContext,
+  findLastSubstantiveUserMessage,
+  isInterruptedErrorMessage,
+} from '../utils/ceoExecutionService';
 import { OrgMasterFolderModal } from './OrgMasterFolderModal';
 import { OrgProposalCard, type StructureProposalData } from './OrgProposalCard';
 import { OrgTeamChatHeader } from './teamChat/OrgTeamChatHeader';
 import { OrgTeamChatSlot } from './teamChat/OrgTeamChatSlot';
+import { OrgChatHistoryPopover } from './teamChat/OrgChatHistoryPopover';
 import teamChatStyles from './teamChat/TeamChat.module.css';
 import type { OrgTeamChatViewMode } from './teamChat/types';
 import OrgEntityEditModal from './OrgEntityEditModal';
 import { MemberKnowledgePanel } from '@/renderer/components/knowledge';
+import {
+  dispatchWorkspaceStateEvent,
+  dispatchWorkspaceToggleEvent,
+  WORKSPACE_TOGGLE_EVENT,
+} from '@/renderer/utils/workspace/workspaceEvents';
+import { OrgChatRightSidebar } from '../rightSidebar/OrgChatRightSidebar';
 import {
   setupOrgToolBridgeListener,
   onStructureProposed,
@@ -94,7 +109,15 @@ export const OrgChatErrorPanel: React.FC<OrgChatErrorPanelProps> = ({ error, onD
   );
 };
 
-export const OrgChatView: React.FC = () => {
+type OrgChatViewProps = {
+  conversationId?: string;
+  isSideBySidePane?: boolean;
+};
+
+export const OrgChatView: React.FC<OrgChatViewProps> = ({
+  conversationId: conversationIdProp,
+  isSideBySidePane = false,
+}) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const {
@@ -105,7 +128,9 @@ export const OrgChatView: React.FC = () => {
     selectedConversationId,
     selectedTeamId,
     selectedProjectId,
+    orgViewMode,
     setSelectedConversationId,
+    setConversationWorking = () => {},
     setOrgViewMode,
     setSelectedDepartment,
     setSelectedTeam,
@@ -125,6 +150,8 @@ export const OrgChatView: React.FC = () => {
     clearOpenChatError,
     autoApprovePermissions = 'off',
     setAutoApprovePermissions = () => {},
+    autoResumeOnError = false,
+    setAutoResumeOnError = () => {},
   } = useOrgStore();
 
   const [inputPrompt, setInputPrompt] = useState('');
@@ -145,6 +172,17 @@ export const OrgChatView: React.FC = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
   const cancelRef = useRef<(() => Promise<void>) | null>(null);
   const lastAskUserPayloadRef = useRef<AskUserPayload | null>(null);
+  const autoResumeAttemptsRef = useRef<Record<string, number>>({});
+  const autoResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoResumeTimerRef.current) {
+        clearTimeout(autoResumeTimerRef.current);
+        autoResumeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const copyToClipboard = async (text: string, id: string) => {
     try {
@@ -220,16 +258,18 @@ export const OrgChatView: React.FC = () => {
     [permissionQueue]
   );
 
-  // Active conversation: selected from sidebar or the latest Root CEO conversation
+  // Active conversation: explicit pane prop, selected from sidebar, or the latest Root CEO conversation
+  const effectiveConversationId = conversationIdProp ?? selectedConversationId;
   const activeConversation = useMemo<OrgConversation | undefined>(() => {
-    if (selectedConversationId) {
-      return conversations.find((c) => c.id === selectedConversationId);
+    if (effectiveConversationId) {
+      return conversations.find((c) => c.id === effectiveConversationId);
     }
-    // Default to the newest ceo_directive conversation if available
+    // Default to the newest Root CEO conversation if available
+    const rootCeoAgentId = hierarchy.rootCeo.ceoAgent?.id;
     return conversations
-      .filter((c) => c.type === 'ceo_directive' && !c.projectId)
+      .filter((c) => isRootCeoConversation(c, rootCeoAgentId))
       .toSorted((a, b) => b.timestamp - a.timestamp)[0];
-  }, [conversations, selectedConversationId]);
+  }, [conversations, effectiveConversationId, hierarchy.rootCeo.ceoAgent?.id]);
 
   // Bound project if active conversation is targeted to a specific project
   const activeProject = useMemo(() => {
@@ -241,11 +281,25 @@ export const OrgChatView: React.FC = () => {
     if (activeProject) {
       return hierarchy.departments.find((d) => d.id === activeProject.departmentId);
     }
+    if (activeConversation?.departmentId) {
+      const byDeptId = hierarchy.departments.find((d) => d.id === activeConversation.departmentId);
+      if (byDeptId) return byDeptId;
+    }
     if (activeConversation?.targetNodeId && activeConversation.targetNodeId !== 'root-ceo') {
-      return hierarchy.departments.find((d) => d.id === activeConversation.targetNodeId);
+      const byTargetNode = hierarchy.departments.find((d) => d.id === activeConversation.targetNodeId);
+      if (byTargetNode) return byTargetNode;
+    }
+    if (activeConversation?.targetAgentId) {
+      return hierarchy.departments.find((d) => d.departmentCeoAgent?.id === activeConversation.targetAgentId);
     }
     return undefined;
-  }, [activeProject, activeConversation?.targetNodeId, hierarchy.departments]);
+  }, [
+    activeProject,
+    activeConversation?.departmentId,
+    activeConversation?.targetNodeId,
+    activeConversation?.targetAgentId,
+    hierarchy.departments,
+  ]);
 
   // Specific agent target if this is a direct 1:1 chat
   const activeTargetAgent = useMemo<import('@/types/organization').OrgAgentMember | undefined>(() => {
@@ -267,6 +321,7 @@ export const OrgChatView: React.FC = () => {
   }, [activeConversation?.targetAgentId, hierarchy]);
 
   const activeTeam = useMemo(() => {
+    if (activeProject) return undefined;
     if (selectedTeamId) {
       for (const dept of hierarchy.departments) {
         const team = dept.teams.find((tm) => tm.id === selectedTeamId);
@@ -294,12 +349,6 @@ export const OrgChatView: React.FC = () => {
         }
       }
     }
-    if (activeProject && activeProject.teamIds && activeProject.teamIds.length > 0) {
-      for (const dept of hierarchy.departments) {
-        const team = dept.teams.find((tm) => activeProject.teamIds.includes(tm.id));
-        if (team) return team;
-      }
-    }
     return undefined;
   }, [selectedTeamId, activeConversation?.teamId, activeTargetAgent, activeProject, hierarchy.departments]);
 
@@ -307,15 +356,10 @@ export const OrgChatView: React.FC = () => {
     setEditingMember(null);
   }, []);
 
-  const activeProjectHead = useMemo(() => {
-    if (!activeProject) return undefined;
-    if (activeTeam?.teamLeadAgent) return activeTeam.teamLeadAgent;
-    if (activeProject.teamIds.length > 0 && activeDept) {
-      const team = activeDept.teams.find((tm) => activeProject.teamIds.includes(tm.id));
-      if (team?.teamLeadAgent) return team.teamLeadAgent;
-    }
-    return activeDept?.departmentCeoAgent || activeDept?.pmAgent;
-  }, [activeProject, activeDept, activeTeam]);
+  const activeProjectHead = useMemo(
+    () => (activeProject ? resolveProjectHead(activeProject, hierarchy) : undefined),
+    [activeProject, hierarchy]
+  );
 
   const { providers, getAvailableModels, formatModelLabel } = useModelProviderList();
 
@@ -426,7 +470,7 @@ export const OrgChatView: React.FC = () => {
   }, [hierarchy, storeMembers]);
 
   const effectiveTeam = useMemo<OrgTeamNode | undefined>(() => {
-    if (activeTeam) return activeTeam;
+    if (!activeProject) return activeTeam;
     if (activeProject) {
       const lead = activeProjectHead || {
         id: `lead-${activeProject.id}`,
@@ -694,6 +738,7 @@ export const OrgChatView: React.FC = () => {
 
       const conv = getMemberConversation(member);
       setExecutingMemberIds((prev) => ({ ...prev, [member.id]: true }));
+      setConversationWorking(conv.id, true);
       setMemberLiveSteps((prev) => ({
         ...prev,
         [member.id]: t('team.organization.startingAgent', {
@@ -751,6 +796,7 @@ export const OrgChatView: React.FC = () => {
         workspacePath: activeWorkspace,
         workspacePaths: activeWorkspacePaths,
         departmentName: activeDept?.name,
+        departmentId: activeDept?.id,
         roleLabel: targetAgent.title || targetAgent.role,
       });
 
@@ -821,6 +867,9 @@ export const OrgChatView: React.FC = () => {
               }
               break;
             case 'error':
+              if (event.data.backendConversationId) {
+                lastMemberBackendConvId = event.data.backendConversationId;
+              }
               throw new Error(event.data.error || 'Unknown error');
             case 'done':
               finalSynthesis = event.data.finalSynthesis || accumulatedText;
@@ -870,6 +919,7 @@ export const OrgChatView: React.FC = () => {
           timestamp: Date.now(),
         });
       } finally {
+        setConversationWorking(conv.id, false);
         setExecutingMemberIds((prev) => ({ ...prev, [member.id]: false }));
         setMemberLiveSteps((prev) => ({ ...prev, [member.id]: null }));
         setMemberStreaming((prev) => ({ ...prev, [member.id]: '' }));
@@ -1023,7 +1073,27 @@ export const OrgChatView: React.FC = () => {
     }
   }, [messages.length, liveStepText, isExecuting, streamingContent]);
 
+  const isHaltedMessage = useCallback(
+    (msg: OrgConversationMessage) => {
+      const haltedPrefix = t('team.organization.halted', { defaultValue: 'Halted:' });
+      return isInterruptedErrorMessage(msg, haltedPrefix);
+    },
+    [t]
+  );
+
+  const canResumeInterruptedTask = useMemo(() => {
+    if (isExecuting || !messages.length) return false;
+    const lastMsg = messages[messages.length - 1];
+    const hasTask = Boolean(findLastSubstantiveUserMessage(messages));
+    if (!hasTask) return false;
+    return isHaltedMessage(lastMsg) || lastMsg.role === 'user';
+  }, [isExecuting, messages, isHaltedMessage]);
+
   const stopExecution = useCallback(async () => {
+    if (autoResumeTimerRef.current) {
+      clearTimeout(autoResumeTimerRef.current);
+      autoResumeTimerRef.current = null;
+    }
     // Cancel the underlying ACP conversation(s)
     if (cancelRef.current) {
       await cancelRef.current();
@@ -1033,32 +1103,26 @@ export const OrgChatView: React.FC = () => {
     setIsExecuting(false);
     setLiveStepText(null);
     setStreamingContent('');
+    if (activeConversation?.id) {
+      setConversationWorking(activeConversation.id, false);
+    }
     updateNodeStatus(currentTargetAgent.id, 'recently_finished');
     setTimeout(() => updateNodeStatus(currentTargetAgent.id, 'idle'), 3000);
-  }, [currentTargetAgent.id, updateNodeStatus]);
+  }, [activeConversation?.id, currentTargetAgent.id, setConversationWorking, updateNodeStatus]);
 
-  const retryExecution = useCallback(async () => {
-    if (!activeConversation || !errorState) return;
-    setErrorState(null);
-    // Find the last user message and re-execute with it (no duplicate)
-    const lastUserMsg = [...activeConversation.messages].toReversed().find((m) => m.role === 'user');
-    if (lastUserMsg) {
-      // Remove the error message from the conversation first
-      const messagesWithoutError = activeConversation.messages.filter((m) => m.id !== errorState.threadId);
-      // Update conversation with messages minus error
-      addOrgConversation({
-        ...activeConversation,
-        messages: messagesWithoutError,
-      });
-      // Execute with the existing user message
-      await executeTurn(lastUserMsg.content, lastUserMsg);
-    }
-  }, [activeConversation, errorState]);
-
-  // Core execution logic that can reuse an existing user message (for retry)
+  // Core execution logic that can reuse an existing user message (for retry/resume)
   const executeTurn = useCallback(
-    async (prompt: string, existingUserMessage?: OrgConversationMessage) => {
+    async (
+      prompt: string,
+      existingUserMessage?: OrgConversationMessage,
+      overrideMessages?: OrgConversationMessage[],
+      isAutoResume = false
+    ) => {
       if (isExecuting) return;
+      if (autoResumeTimerRef.current) {
+        clearTimeout(autoResumeTimerRef.current);
+        autoResumeTimerRef.current = null;
+      }
       const turnStartedAt = Date.now();
       setIsExecuting(true);
       setStreamingContent('');
@@ -1074,7 +1138,8 @@ export const OrgChatView: React.FC = () => {
       // Step 1b: auto-title from first user message (first 40 chars, trimmed)
       const isNewChatTitle =
         !activeConversation?.title ||
-        activeConversation.title === t('team.organization.newChat', { defaultValue: 'New chat' });
+        activeConversation.title === t('team.organization.newChat', { defaultValue: 'New chat' }) ||
+        activeConversation.title === t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' });
       const autoTitle = isNewChatTitle ? computeAutoTitle(prompt, activeConversation?.title) : undefined;
 
       const isCeoDirective = isCeoChat;
@@ -1088,6 +1153,7 @@ export const OrgChatView: React.FC = () => {
 
       const targetAgent: OrgAgentMember = {
         ...currentTargetAgent,
+        status: currentTargetAgent.status === 'error' ? 'working' : currentTargetAgent.status,
         model: resolvedModel || currentTargetAgent.model,
         assistant_backend:
           currentTargetAgent.assistant_backend === 'acp' &&
@@ -1113,6 +1179,7 @@ export const OrgChatView: React.FC = () => {
             workspacePath: activeWorkspace,
             workspacePaths: activeWorkspacePaths,
             departmentName: activeDept?.name,
+            departmentId: activeDept?.id,
             roleLabel: targetAgent.title || targetAgent.role,
           });
 
@@ -1149,42 +1216,57 @@ export const OrgChatView: React.FC = () => {
 
       const targetConvId =
         activeConversation?.id ??
-        (activeProject
-          ? `conv-proj-${activeProject.id}-${Date.now()}`
-          : activeTeam
-            ? `conv-team-${activeTeam.id}-${Date.now()}`
-            : activeTargetAgent
-              ? `conv-direct-${targetAgent.id}-${Date.now()}`
-              : `conv-ceo-${Date.now()}`);
+        (isCeoDirective
+          ? `conv-ceo-${Date.now()}`
+          : activeProject
+            ? `conv-proj-${activeProject.id}-${Date.now()}`
+            : activeTeam
+              ? `conv-team-${activeTeam.id}-${Date.now()}`
+              : activeTargetAgent
+                ? `conv-direct-${targetAgent.id}-${Date.now()}`
+                : `conv-ceo-${Date.now()}`);
       const initialConvTitle =
         // Step 1b: auto-title from first user message
         autoTitle ??
         activeConversation?.title ??
-        (activeProject
-          ? `${activeProject.name} - Chat`
-          : activeTeam
-            ? `${activeTeam.name} - Chat`
-            : activeTargetAgent
-              ? `Chat with ${targetAgent.name}`
-              : `Directive: ${prompt.slice(0, 36)}...`);
+        (isCeoDirective
+          ? `Directive: ${prompt.slice(0, 36)}...`
+          : activeProject
+            ? `${activeProject.name} - Chat`
+            : activeTeam
+              ? `${activeTeam.name} - Chat`
+              : activeTargetAgent
+                ? `Chat with ${targetAgent.name}`
+                : `Directive: ${prompt.slice(0, 36)}...`);
 
       // Optimistically update conversation with user message
-      const existingMessages = activeConversation?.messages ?? [];
+      const existingMessages = overrideMessages ?? activeConversation?.messages ?? [];
       // Filter out any existing error messages
-      const cleanMessages = existingMessages.filter((m) => m.role !== 'system' || !m.content.includes('Halted:'));
+      const cleanMessages = existingMessages.filter((m) => !isHaltedMessage(m));
+      const nextMessages =
+        existingUserMessage && cleanMessages.some((m) => m.id === existingUserMessage.id)
+          ? cleanMessages
+          : [...cleanMessages, userMessage];
       const interimConversation: OrgConversation = {
         id: targetConvId,
         title: initialConvTitle,
-        type:
-          activeProject || activeTeam
+        type: isCeoDirective
+          ? 'ceo_directive'
+          : activeProject || activeTeam
             ? 'team_execution'
             : activeTargetAgent
               ? 'agent_direct'
               : activeConversation?.type || 'ceo_directive',
-        sourceNodeId: activeConversation?.sourceNodeId || activeTeam?.id || activeDept?.id || 'root-ceo',
-        targetNodeId: activeConversation?.targetNodeId || activeTeam?.id || activeDept?.id || 'root-ceo',
-        projectId: activeProject?.id,
-        teamId: activeConversation?.teamId || activeTeam?.id || activeProject?.teamIds?.[0],
+        sourceNodeId: isCeoDirective
+          ? 'root-ceo'
+          : activeConversation?.sourceNodeId || activeTeam?.id || activeDept?.id || 'root-ceo',
+        targetNodeId: isCeoDirective
+          ? 'root-ceo'
+          : activeConversation?.targetNodeId || activeTeam?.id || activeDept?.id || 'root-ceo',
+        departmentId: isCeoDirective ? undefined : activeDept?.id || activeConversation?.departmentId,
+        mode: 'organization',
+        projectId: isCeoDirective ? undefined : activeProject?.id,
+        teamId: isCeoDirective ? undefined : activeProject ? undefined : activeConversation?.teamId || activeTeam?.id,
         targetAgentId: targetAgent.id,
         targetRole: targetAgent.role,
         targetAgentName: targetAgent.name,
@@ -1192,11 +1274,48 @@ export const OrgChatView: React.FC = () => {
         backendConversationId: activeConversation?.backendConversationId,
         timestamp: Date.now(),
         summary: prompt,
-        messages: [...cleanMessages, userMessage],
+        messages: nextMessages,
       };
       addOrgConversation(interimConversation);
-      setSelectedConversationId(targetConvId);
+      if (!isSideBySidePane) {
+        setSelectedConversationId(targetConvId);
+      }
+      setConversationWorking(targetConvId, true);
 
+      if (!isAutoResume) {
+        autoResumeAttemptsRef.current[targetConvId] = 0;
+      }
+
+      const scheduleAutoResume = (failedConv: OrgConversation) => {
+        if (!autoResumeOnError || abortControllerRef.current?.signal.aborted) return;
+        const attempts = autoResumeAttemptsRef.current[targetConvId] ?? 0;
+        const maxAttempts = 3;
+        if (attempts >= maxAttempts) return;
+        const lastTaskMsg = findLastSubstantiveUserMessage(failedConv.messages);
+        if (!lastTaskMsg) return;
+
+        autoResumeAttemptsRef.current[targetConvId] = attempts + 1;
+        const nextAttempt = attempts + 1;
+        Message.info(
+          t('team.organization.autoResuming', {
+            defaultValue: 'Error occurred. Auto-resuming task ({{attempt}}/{{max}})...',
+            attempt: nextAttempt,
+            max: maxAttempts,
+          })
+        );
+        const messagesWithoutError = failedConv.messages.filter((m) => !isHaltedMessage(m));
+        const resumePrompt = buildResumePromptWithContext('Resume', failedConv.messages);
+        autoResumeTimerRef.current = setTimeout(() => {
+          autoResumeTimerRef.current = null;
+          addOrgConversation({
+            ...failedConv,
+            messages: messagesWithoutError,
+          });
+          void executeTurn(resumePrompt, lastTaskMsg, messagesWithoutError, true);
+        }, 1500);
+      };
+
+      let lastBackendConvId: string | undefined = activeConversation?.backendConversationId;
       try {
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
@@ -1206,7 +1325,6 @@ export const OrgChatView: React.FC = () => {
         let capturedToolMessages: ToolMessage[] = [];
         let capturedDurationMs: number | undefined;
         let createdEntitiesMsg: OrgConversationMessage | null = null;
-        let lastBackendConvId: string | undefined = activeConversation?.backendConversationId;
 
         // Unified execution: CEO, project head, team lead and member all go
         // through runAgentTurn with the active thread's target.
@@ -1325,6 +1443,9 @@ export const OrgChatView: React.FC = () => {
               }
               break;
             case 'error':
+              if (event.data.backendConversationId) {
+                lastBackendConvId = event.data.backendConversationId;
+              }
               throw new Error(event.data.error || 'Unknown error');
             case 'done':
               finalSynthesis = event.data.finalSynthesis || accumulatedText;
@@ -1358,20 +1479,26 @@ export const OrgChatView: React.FC = () => {
         const finalConversation: OrgConversation = {
           ...interimConversation,
           summary: (finalSynthesis || accumulatedText).slice(0, 80),
-          targetNodeId: activeDept?.id || interimConversation.targetNodeId,
-          projectId: activeProject?.id,
-          teamId: activeConversation?.teamId || activeProject?.teamIds?.[0],
+          departmentId: isCeoDirective ? undefined : activeDept?.id || interimConversation.departmentId,
+          targetNodeId: isCeoDirective ? 'root-ceo' : activeDept?.id || interimConversation.targetNodeId,
+          projectId: isCeoDirective ? undefined : activeProject?.id,
+          teamId: isCeoDirective ? undefined : activeConversation?.teamId || activeProject?.teamIds?.[0],
           backendConversationId:
             lastBackendConvId || interimConversation.backendConversationId || activeConversation?.backendConversationId,
-          messages: [...cleanMessages, userMessage, ...(createdEntitiesMsg ? [createdEntitiesMsg] : []), agentMessage],
+          messages: [...nextMessages, ...(createdEntitiesMsg ? [createdEntitiesMsg] : []), agentMessage],
         };
         addOrgConversation(finalConversation);
-        Message.success(
-          t('team.organization.responseReceived', {
-            defaultValue: 'Response received from {{agent}}',
-            agent: targetAgent.name,
-          })
-        );
+        if (isHaltedMessage(agentMessage)) {
+          scheduleAutoResume(finalConversation);
+        } else {
+          autoResumeAttemptsRef.current[targetConvId] = 0;
+          Message.success(
+            t('team.organization.responseReceived', {
+              defaultValue: 'Response received from {{agent}}',
+              agent: targetAgent.name,
+            })
+          );
+        }
       } catch (err) {
         if (abortControllerRef.current?.signal.aborted) {
           // User stopped execution, don't show error
@@ -1384,13 +1511,18 @@ export const OrgChatView: React.FC = () => {
           content: `${t('team.organization.halted', { defaultValue: 'Halted:' })} ${err instanceof Error ? err.message : String(err)}`,
           timestamp: Date.now(),
         };
-        addOrgConversation({
+        const failedConversation: OrgConversation = {
           ...interimConversation,
-          messages: [...cleanMessages, userMessage, errorMsg],
-        });
+          backendConversationId:
+            lastBackendConvId || interimConversation.backendConversationId || activeConversation?.backendConversationId,
+          messages: [...nextMessages, errorMsg],
+        };
+        addOrgConversation(failedConversation);
         setErrorState({ message: err instanceof Error ? err.message : String(err), threadId: targetConvId });
+        scheduleAutoResume(failedConversation);
         // No error toast - error shown inline in thread
       } finally {
+        setConversationWorking(targetConvId, false);
         setIsExecuting(false);
         setLiveStepText(null);
         setStreamingContent('');
@@ -1419,9 +1551,40 @@ export const OrgChatView: React.FC = () => {
       addOrgConversation,
       setSelectedConversationId,
       updateNodeStatus,
+      isHaltedMessage,
+      autoResumeOnError,
       t,
     ]
   );
+
+  const retryExecution = useCallback(async () => {
+    if (!activeConversation || isExecuting) return;
+    const lastUserMsg =
+      findLastSubstantiveUserMessage(activeConversation.messages) ??
+      [...activeConversation.messages].toReversed().find((m) => m.role === 'user');
+    if (!lastUserMsg) return;
+    setErrorState(null);
+    const messagesWithoutError = activeConversation.messages.filter((m) => !isHaltedMessage(m));
+    addOrgConversation({
+      ...activeConversation,
+      messages: messagesWithoutError,
+    });
+    await executeTurn(lastUserMsg.content, lastUserMsg, messagesWithoutError);
+  }, [activeConversation, isExecuting, isHaltedMessage, addOrgConversation, executeTurn]);
+
+  const resumeExecution = useCallback(async () => {
+    if (!activeConversation || isExecuting) return;
+    const lastTaskMsg = findLastSubstantiveUserMessage(activeConversation.messages);
+    if (!lastTaskMsg) return;
+    setErrorState(null);
+    const messagesWithoutError = activeConversation.messages.filter((m) => !isHaltedMessage(m));
+    const resumePrompt = buildResumePromptWithContext('Resume', activeConversation.messages);
+    addOrgConversation({
+      ...activeConversation,
+      messages: messagesWithoutError,
+    });
+    await executeTurn(resumePrompt, lastTaskMsg, messagesWithoutError);
+  }, [activeConversation, isExecuting, isHaltedMessage, addOrgConversation, executeTurn]);
 
   const handleSendMessage = useCallback(async () => {
     if (!inputPrompt.trim() || isExecuting) return;
@@ -1442,14 +1605,18 @@ export const OrgChatView: React.FC = () => {
   };
 
   const handleNewConversation = () => {
-    if (activeConversation?.type === 'agent_direct' && activeTargetAgent) {
-      const newConvId = `conv-direct-${activeTargetAgent.id}-${Date.now()}`;
+    if (!isCeoChat && activeConversation?.type === 'agent_direct' && activeTargetAgent) {
+      const isDeptHead = Boolean(activeDept && activeDept.departmentCeoAgent?.id === activeTargetAgent.id);
+      const newConvId = isDeptHead
+        ? `conv-dept-${activeDept!.id}-${Date.now()}`
+        : `conv-direct-${activeTargetAgent.id}-${Date.now()}`;
       addOrgConversation({
         id: newConvId,
         title: `Chat with ${activeTargetAgent.name}`,
         type: 'agent_direct',
+        departmentId: activeDept?.id,
         sourceNodeId: activeTeam?.id || activeDept?.id || 'root-ceo',
-        targetNodeId: activeTargetAgent.id,
+        targetNodeId: isDeptHead ? activeDept!.id : activeTargetAgent.id,
         projectId: activeProject?.id,
         teamId: activeTeam?.id || activeProject?.teamIds?.[0],
         targetAgentId: activeTargetAgent.id,
@@ -1516,12 +1683,17 @@ export const OrgChatView: React.FC = () => {
     }
     // New CEO chat
     const newConvId = `conv-ceo-${Date.now()}`;
+    const rootCeoAgent = hierarchy.rootCeo.ceoAgent;
     addOrgConversation({
       id: newConvId,
       title: t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' }),
       type: 'ceo_directive',
       sourceNodeId: 'root-ceo',
       targetNodeId: 'root-ceo',
+      targetAgentId: rootCeoAgent?.id,
+      targetAgentName: rootCeoAgent?.name,
+      targetRole: rootCeoAgent?.role,
+      targetAgentModel: rootCeoAgent?.model,
       timestamp: Date.now(),
       summary: '',
       messages: [],
@@ -1553,6 +1725,43 @@ export const OrgChatView: React.FC = () => {
         ? t('team.organization.statusError', { defaultValue: 'Error' })
         : t('team.organization.statusIdle', { defaultValue: 'Idle' });
 
+  const [rightSiderCollapsed, setRightSiderCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('org:right-sider-collapsed') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const handleWorkspaceToggle = (event: Event) => {
+      event.preventDefault();
+      setRightSiderCollapsed((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('org:right-sider-collapsed', String(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    };
+    window.addEventListener(WORKSPACE_TOGGLE_EVENT, handleWorkspaceToggle);
+    return () => {
+      window.removeEventListener(WORKSPACE_TOGGLE_EVENT, handleWorkspaceToggle);
+    };
+  }, []);
+
+  useEffect(() => {
+    dispatchWorkspaceStateEvent(rightSiderCollapsed);
+  }, [rightSiderCollapsed]);
+
+  useEffect(() => {
+    return () => {
+      dispatchWorkspaceStateEvent(true);
+    };
+  }, []);
+
   const isTeamChat = !isCeoChat && Boolean(effectiveTeam) && teamMembers.length > 1;
 
   if (isTeamChat && effectiveTeam) {
@@ -1571,7 +1780,8 @@ export const OrgChatView: React.FC = () => {
           onOpenFolder={() => void handleOpenWorkspaceFolder()}
           workspacePath={activeWorkspacePath}
           onNewConversation={handleNewConversation}
-          onOpenCanvas={() => setOrgViewMode('canvas')}
+          onOpenCanvas={() => setOrgViewMode(orgViewMode === 'split' ? 'chat' : 'split')}
+          isCanvasOpen={orgViewMode === 'split'}
           onEditMember={(m) => setEditingMember(m)}
         />
 
@@ -1733,6 +1943,20 @@ export const OrgChatView: React.FC = () => {
               )}
             </div>
           )}
+          <OrgChatRightSidebar
+            collapsed={rightSiderCollapsed}
+            onToggle={() => dispatchWorkspaceToggleEvent()}
+            workspacePath={activeWorkspacePath}
+            agentName={currentMember?.name || effectiveTeam.name}
+            agentRole={currentMember?.title || currentMember?.role}
+            departmentName={activeDept?.name}
+            teamName={effectiveTeam.name}
+            projectName={activeProject?.name}
+            isCeoChat={false}
+            onOpenWorkspaceFolder={() => void handleOpenWorkspaceFolder()}
+            onOpenKnowledge={currentMember ? () => setKnowledgeMember(currentMember) : undefined}
+            onEditTeammate={currentMember ? () => setEditingMember(currentMember) : undefined}
+          />
         </div>
 
         <OrgMasterFolderModal visible={isMasterModalOpen} onClose={() => setIsMasterModalOpen(false)} />
@@ -1765,502 +1989,847 @@ export const OrgChatView: React.FC = () => {
   }
 
   return (
-    <div className='flex flex-col h-full w-full bg-[var(--color-bg-1)] overflow-hidden select-text'>
-      {/* Header */}
-      <div className='h-54px px-20px border-b border-[var(--color-border-2)] bg-[var(--color-bg-2)] flex items-center justify-between shrink-0 select-none'>
-        <div className='flex items-center gap-12px min-w-0'>
-          <span className='size-34px rounded-10px bg-amber-500/15 text-amber-300 flex items-center justify-center text-18px shadow-sm shrink-0'>
-            {isCeoChat ? '👑' : <Robot size={18} theme='outline' className='text-primary' />}
-          </span>
-          <div className='flex flex-col min-w-0 gap-2px'>
-            <div className='flex items-center gap-8px min-w-0'>
-              <span className='font-bold text-14px text-t-primary truncate' title={currentTargetAgent.name}>
-                {currentTargetAgent.name}
-              </span>
-              <span className='text-12px text-t-secondary px-6px py-0.5px rounded-full bg-fill-2 border border-[var(--color-border-2)] truncate'>
-                {currentTargetAgent.title || currentTargetAgent.role}
-              </span>
-              <OrgModelSelector
-                currentModel={currentAgentModel}
-                onSelectModel={handleSelectAgentModel}
-                disabled={isExecuting}
-              />
-              {!isCeoChat && (
-                <>
-                  <Tooltip content={t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}>
-                    <Button
-                      type='text'
-                      size='mini'
-                      icon={<BookOne size={13} theme='outline' />}
-                      onClick={() => setKnowledgeMember(currentTargetAgent)}
-                      aria-label='Knowledge & Documents'
-                      className='!px-4px !h-24px text-t-secondary hover:text-primary'
-                    />
-                  </Tooltip>
-                  <Tooltip content={t('team.organization.editTeammate', { defaultValue: 'Edit teammate & knowledge' })}>
-                    <Button
-                      type='text'
-                      size='mini'
-                      icon={<Edit size={13} theme='outline' />}
-                      onClick={() => setEditingMember(currentTargetAgent)}
-                      aria-label='Edit teammate'
-                      className='!px-4px !h-24px text-t-secondary hover:text-primary'
-                    />
-                  </Tooltip>
-                </>
-              )}
-              <span
-                className='flex items-center gap-4px text-12px font-mono shrink-0'
-                aria-label={`${t('team.organization.status', { defaultValue: 'Status' })}: ${runStatusLabel}`}
-              >
-                <span
-                  className={classNames('size-6px rounded-full', {
-                    'bg-emerald-500': runStatus === 'idle',
-                    'bg-emerald-400 animate-pulse': runStatus === 'running',
-                    'bg-red-400': runStatus === 'error',
-                  })}
-                />
-                <span
-                  className={classNames({
-                    'text-t-tertiary': runStatus === 'idle',
-                    'text-emerald-400': runStatus === 'running',
-                    'text-red-400': runStatus === 'error',
-                  })}
-                >
-                  {runStatusLabel}
+    <div className='flex h-full w-full bg-[var(--color-bg-1)] overflow-hidden select-text'>
+      <div className='flex flex-col flex-1 min-w-0 h-full overflow-hidden'>
+        {/* Header */}
+        <div className='h-54px px-20px border-b border-[var(--color-border-2)] bg-[var(--color-bg-2)] flex items-center justify-between shrink-0 select-none'>
+          <div className='flex items-center gap-12px min-w-0'>
+            <span className='size-34px rounded-10px bg-amber-500/15 text-amber-300 flex items-center justify-center text-18px shadow-sm shrink-0'>
+              {isCeoChat ? '👑' : <Robot size={18} theme='outline' className='text-primary' />}
+            </span>
+            <div className='flex flex-col min-w-0 gap-2px'>
+              <div className='flex items-center gap-8px min-w-0'>
+                <span className='font-bold text-14px text-t-primary truncate' title={currentTargetAgent.name}>
+                  {currentTargetAgent.name}
                 </span>
-              </span>
-            </div>
-            <div
-              role='button'
-              tabIndex={0}
-              onClick={() => void handleOpenWorkspaceFolder()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  void handleOpenWorkspaceFolder();
-                }
-              }}
-              aria-label={
-                activeWorkspacePath
-                  ? t('team.organization.openFolder', { defaultValue: 'Open working folder' })
-                  : t('team.organization.bindFolderClick', { defaultValue: 'Click to bind Organization Folder' })
-              }
-              className='flex items-center gap-4px text-12px font-mono text-t-tertiary hover:text-primary transition-colors cursor-pointer truncate max-w-420px group'
-              title={activeWorkspacePath || t('team.organization.bindFolderClick', { defaultValue: 'Bind folder' })}
-            >
-              <FolderClose
-                size={12}
-                theme='outline'
-                className={classNames('shrink-0', activeWorkspacePath ? 'text-amber-400' : 'text-t-tertiary')}
-              />
-              <span className='truncate'>
-                {activeWorkspacePath ||
-                  t('team.organization.bindFolderClick', { defaultValue: 'Click to bind Organization Folder' })}
-              </span>
-              {activeWorkspacePath && (
+                <span className='text-12px text-t-secondary px-6px py-0.5px rounded-full bg-fill-2 border border-[var(--color-border-2)] truncate'>
+                  {currentTargetAgent.title || currentTargetAgent.role}
+                </span>
+                <OrgModelSelector
+                  currentModel={currentAgentModel}
+                  onSelectModel={handleSelectAgentModel}
+                  disabled={isExecuting}
+                />
+                {!isCeoChat && (
+                  <>
+                    <Tooltip content={t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}>
+                      <Button
+                        type='text'
+                        size='mini'
+                        icon={<BookOne size={13} theme='outline' />}
+                        onClick={() => setKnowledgeMember(currentTargetAgent)}
+                        aria-label='Knowledge & Documents'
+                        className='!px-4px !h-24px text-t-secondary hover:text-primary'
+                      />
+                    </Tooltip>
+                    <Tooltip
+                      content={t('team.organization.editTeammate', { defaultValue: 'Edit teammate & knowledge' })}
+                    >
+                      <Button
+                        type='text'
+                        size='mini'
+                        icon={<Edit size={13} theme='outline' />}
+                        onClick={() => setEditingMember(currentTargetAgent)}
+                        aria-label='Edit teammate'
+                        className='!px-4px !h-24px text-t-secondary hover:text-primary'
+                      />
+                    </Tooltip>
+                  </>
+                )}
                 <span
-                  role='button'
-                  tabIndex={0}
-                  aria-label={t('team.organization.unbindFolder', { defaultValue: 'Unbind folder' })}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleClearWorkspaceFolder(e);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
+                  className='flex items-center gap-4px text-12px font-mono shrink-0'
+                  aria-label={`${t('team.organization.status', { defaultValue: 'Status' })}: ${runStatusLabel}`}
+                >
+                  <span
+                    className={classNames('size-6px rounded-full', {
+                      'bg-emerald-500': runStatus === 'idle',
+                      'bg-emerald-400 animate-pulse': runStatus === 'running',
+                      'bg-red-400': runStatus === 'error',
+                    })}
+                  />
+                  <span
+                    className={classNames({
+                      'text-t-tertiary': runStatus === 'idle',
+                      'text-emerald-400': runStatus === 'running',
+                      'text-red-400': runStatus === 'error',
+                    })}
+                  >
+                    {runStatusLabel}
+                  </span>
+                </span>
+              </div>
+              <div
+                role='button'
+                tabIndex={0}
+                onClick={() => void handleOpenWorkspaceFolder()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void handleOpenWorkspaceFolder();
+                  }
+                }}
+                aria-label={
+                  activeWorkspacePath
+                    ? t('team.organization.openFolder', { defaultValue: 'Open working folder' })
+                    : t('team.organization.bindFolderClick', { defaultValue: 'Click to bind Organization Folder' })
+                }
+                className='flex items-center gap-4px text-12px font-mono text-t-tertiary hover:text-primary transition-colors cursor-pointer truncate max-w-420px group'
+                title={activeWorkspacePath || t('team.organization.bindFolderClick', { defaultValue: 'Bind folder' })}
+              >
+                <FolderClose
+                  size={12}
+                  theme='outline'
+                  className={classNames('shrink-0', activeWorkspacePath ? 'text-amber-400' : 'text-t-tertiary')}
+                />
+                <span className='truncate'>
+                  {activeWorkspacePath ||
+                    t('team.organization.bindFolderClick', { defaultValue: 'Click to bind Organization Folder' })}
+                </span>
+                {activeWorkspacePath && (
+                  <span
+                    role='button'
+                    tabIndex={0}
+                    aria-label={t('team.organization.unbindFolder', { defaultValue: 'Unbind folder' })}
+                    onClick={(e) => {
                       e.stopPropagation();
                       handleClearWorkspaceFolder(e);
-                    }
-                  }}
-                  className='opacity-0 group-hover:opacity-100 hover:text-red-400 transition-opacity ml-2px flex items-center'
-                  title={t('team.organization.unbindFolder', { defaultValue: 'Unbind folder' })}
-                >
-                  <Close size={10} theme='outline' />
-                </span>
-              )}
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleClearWorkspaceFolder(e);
+                      }
+                    }}
+                    className='opacity-0 group-hover:opacity-100 hover:text-red-400 transition-opacity ml-2px flex items-center'
+                    title={t('team.organization.unbindFolder', { defaultValue: 'Unbind folder' })}
+                  >
+                    <Close size={10} theme='outline' />
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className='flex items-center gap-8px shrink-0'>
+            <Dropdown
+              trigger='click'
+              position='br'
+              droplist={
+                <Menu>
+                  <Menu.Item key='new-ceo-chat' onClick={handleNewConversation}>
+                    {t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
+                  </Menu.Item>
+                  {activeProject && (
+                    <Menu.Item
+                      key='new-project-chat'
+                      onClick={() => {
+                        const newConvId = `conv-proj-${activeProject!.id}-${Date.now()}`;
+                        addOrgConversation({
+                          id: newConvId,
+                          title: `${activeProject!.name} - Chat`,
+                          type: 'team_execution',
+                          sourceNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
+                          targetNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
+                          projectId: activeProject!.id,
+                          teamId: activeProject!.teamIds?.[0],
+                          timestamp: Date.now(),
+                          summary: '',
+                          messages: [],
+                        });
+                        setSelectedConversationId(newConvId);
+                        setInputPrompt('');
+                      }}
+                    >
+                      {t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })}
+                    </Menu.Item>
+                  )}
+                  {activeTeam && (
+                    <Menu.Item
+                      key='new-team-chat'
+                      onClick={() => {
+                        const newConvId = `conv-team-${activeTeam!.id}-${Date.now()}`;
+                        addOrgConversation({
+                          id: newConvId,
+                          title: `${activeTeam!.name} - Chat`,
+                          type: 'team_execution',
+                          sourceNodeId: activeTeam!.id,
+                          targetNodeId: activeTeam!.id,
+                          teamId: activeTeam!.id,
+                          timestamp: Date.now(),
+                          summary: '',
+                          messages: [],
+                        });
+                        setSelectedConversationId(newConvId);
+                        setInputPrompt('');
+                      }}
+                    >
+                      {t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })}
+                    </Menu.Item>
+                  )}
+                  {!isCeoChat && activeTargetAgent && (
+                    <Menu.Item
+                      key='new-direct-chat'
+                      onClick={() => {
+                        const isDeptHead = Boolean(
+                          activeDept && activeDept.departmentCeoAgent?.id === currentTargetAgent.id
+                        );
+                        const newConvId = isDeptHead
+                          ? `conv-dept-${activeDept!.id}-${Date.now()}`
+                          : `conv-direct-${currentTargetAgent.id}-${Date.now()}`;
+                        addOrgConversation({
+                          id: newConvId,
+                          title: t('team.organization.newDirectChat', {
+                            defaultValue: 'Chat with {{name}}',
+                            name: currentTargetAgent.name,
+                          }),
+                          type: 'agent_direct',
+                          departmentId: activeDept?.id,
+                          sourceNodeId: activeDept?.id || 'root-ceo',
+                          targetNodeId: isDeptHead ? activeDept!.id : currentTargetAgent.id,
+                          targetAgentId: currentTargetAgent.id,
+                          targetRole: currentTargetAgent.role,
+                          targetAgentName: currentTargetAgent.name,
+                          targetAgentModel: currentTargetAgent.model,
+                          timestamp: Date.now(),
+                          summary: '',
+                          messages: [],
+                        });
+                        setSelectedConversationId(newConvId);
+                        setInputPrompt('');
+                      }}
+                    >
+                      {t('team.organization.newMessage', { defaultValue: 'New Message' })}
+                    </Menu.Item>
+                  )}
+                </Menu>
+              }
+            >
+              <Button
+                size='small'
+                type='secondary'
+                icon={<Plus size={13} theme='outline' />}
+                onClick={handleNewConversation}
+                className='!rounded-8px !text-12px'
+              >
+                {activeProject
+                  ? t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })
+                  : activeTeam
+                    ? t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })
+                    : !isCeoChat && activeTargetAgent
+                      ? t('team.organization.newMessage', { defaultValue: 'New Message' })
+                      : t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
+              </Button>
+            </Dropdown>
+
+            <OrgChatHistoryPopover
+              conversations={
+                isCeoChat
+                  ? conversations.filter((c) => isRootCeoConversation(c, hierarchy.rootCeo.ceoAgent?.id))
+                  : activeProject
+                    ? conversations.filter((c) => c.projectId === activeProject.id)
+                    : activeTeam
+                      ? conversations.filter((c) => c.teamId === activeTeam.id)
+                      : activeTargetAgent
+                        ? conversations.filter((c) => c.targetAgentId === activeTargetAgent.id && !c.projectId)
+                        : conversations
+              }
+              activeConversationId={activeConversation?.id}
+              onSelectConversation={(convId) => {
+                setSelectedConversationId(convId);
+                setOrgViewMode('chat');
+              }}
+            />
+
+            <Popover
+              trigger='click'
+              position='br'
+              title={
+                <div className='font-semibold text-13px text-t-primary'>
+                  {t('team.organization.autoApprovePermissionsTitle', {
+                    defaultValue: 'Auto-approve agent tool permissions',
+                  })}
+                </div>
+              }
+              content={
+                <div className='flex flex-col gap-12px max-w-320px p-4px'>
+                  <div className='text-12px text-t-secondary leading-snug'>
+                    {t('team.organization.autoApprovePermissionsHelp', {
+                      defaultValue:
+                        'When on, agent tool requests (including shell commands) are allowed without asking. Folder and shell guards still apply.',
+                    })}
+                  </div>
+                  <Radio.Group
+                    direction='vertical'
+                    value={autoApprovePermissions}
+                    onChange={(val: string) => setAutoApprovePermissions(val as AutoApprovePermissionsMode)}
+                    className='flex flex-col gap-8px'
+                  >
+                    <Radio value='off'>
+                      <div className='flex flex-col'>
+                        <span className='text-12px font-medium text-t-primary'>
+                          {t('team.organization.autoApproveModeOff', { defaultValue: 'Off' })}
+                        </span>
+                        <span className='text-11px text-t-tertiary'>
+                          {t('team.organization.autoApproveModeOffDesc', {
+                            defaultValue: 'Ask for confirmation on all agent tool requests',
+                          })}
+                        </span>
+                      </div>
+                    </Radio>
+                    <Radio value='read_only'>
+                      <div className='flex flex-col'>
+                        <span className='text-12px font-medium text-t-primary'>
+                          {t('team.organization.autoApproveModeReadOnly', {
+                            defaultValue: 'Read-only tools only',
+                          })}
+                        </span>
+                        <span className='text-11px text-t-tertiary'>
+                          {t('team.organization.autoApproveModeReadOnlyDesc', {
+                            defaultValue: 'Auto-approve scan_folder, list_org, get_status, list_project_tasks',
+                          })}
+                        </span>
+                      </div>
+                    </Radio>
+                    <Radio value='all'>
+                      <div className='flex flex-col'>
+                        <span className='text-12px font-medium text-t-primary'>
+                          {t('team.organization.autoApproveModeAll', { defaultValue: 'All tools' })}
+                        </span>
+                        <span className='text-11px text-t-tertiary'>
+                          {t('team.organization.autoApproveModeAllDesc', {
+                            defaultValue: 'Auto-approve all tool and shell requests',
+                          })}
+                        </span>
+                      </div>
+                    </Radio>
+                  </Radio.Group>
+                </div>
+              }
+            >
+              <Button
+                size='small'
+                type={autoApprovePermissions !== 'off' ? 'primary' : 'secondary'}
+                icon={<Setting size={13} theme='outline' />}
+                className='!rounded-8px !text-12px'
+                title={t('team.organization.autoApprovePermissionsTitle', {
+                  defaultValue: 'Auto-approve agent tool permissions',
+                })}
+                aria-label={t('team.organization.autoApprovePermissionsTitle', {
+                  defaultValue: 'Auto-approve agent tool permissions',
+                })}
+              >
+                {autoApprovePermissions === 'all'
+                  ? '⚡ Auto-approve: All'
+                  : autoApprovePermissions === 'read_only'
+                    ? '👁️ Auto-approve: Read-only'
+                    : 'Permissions'}
+              </Button>
+            </Popover>
+
+            <Button
+              size='small'
+              type={autoResumeOnError ? 'primary' : 'secondary'}
+              icon={<PlayOne size={13} theme='outline' />}
+              aria-pressed={autoResumeOnError}
+              title={t('team.organization.autoResumeTooltip', {
+                defaultValue: 'Automatically resume interrupted or errored tasks (up to 3 attempts)',
+              })}
+              onClick={() => setAutoResumeOnError(!autoResumeOnError)}
+              className='!rounded-8px !text-12px'
+            >
+              {autoResumeOnError
+                ? t('team.organization.autoResumeOn', { defaultValue: 'Auto-resume: On' })
+                : t('team.organization.autoResumeOff', { defaultValue: 'Auto-resume: Off' })}
+            </Button>
+
+            <Button
+              size='small'
+              type={orgViewMode === 'split' ? 'secondary' : 'primary'}
+              icon={<NetworkTree size={14} theme='outline' />}
+              aria-pressed={orgViewMode === 'split'}
+              title={
+                orgViewMode === 'split'
+                  ? t('team.organization.closeSideBySideCanvas', { defaultValue: 'Close 2D Canvas' })
+                  : t('team.organization.openSideBySideCanvas', { defaultValue: 'Open 2D Canvas side by side' })
+              }
+              onClick={() => setOrgViewMode(orgViewMode === 'split' ? 'chat' : 'split')}
+              className='!rounded-8px !text-12px'
+            >
+              🗺️ 2D Canvas
+            </Button>
           </div>
         </div>
 
-        <div className='flex items-center gap-8px shrink-0'>
-          <Dropdown
-            trigger='click'
-            position='br'
-            droplist={
-              <Menu>
-                <Menu.Item key='new-ceo-chat' onClick={handleNewConversation}>
-                  {t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
-                </Menu.Item>
-                {activeProject && (
-                  <Menu.Item
-                    key='new-project-chat'
-                    onClick={() => {
-                      const newConvId = `conv-proj-${activeProject!.id}-${Date.now()}`;
-                      addOrgConversation({
-                        id: newConvId,
-                        title: `${activeProject!.name} - Chat`,
-                        type: 'team_execution',
-                        sourceNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
-                        targetNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
-                        projectId: activeProject!.id,
-                        teamId: activeProject!.teamIds?.[0],
-                        timestamp: Date.now(),
-                        summary: '',
-                        messages: [],
-                      });
-                      setSelectedConversationId(newConvId);
-                      setInputPrompt('');
-                    }}
-                  >
-                    {t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })}
-                  </Menu.Item>
-                )}
-                {activeTeam && (
-                  <Menu.Item
-                    key='new-team-chat'
-                    onClick={() => {
-                      const newConvId = `conv-team-${activeTeam!.id}-${Date.now()}`;
-                      addOrgConversation({
-                        id: newConvId,
-                        title: `${activeTeam!.name} - Chat`,
-                        type: 'team_execution',
-                        sourceNodeId: activeTeam!.id,
-                        targetNodeId: activeTeam!.id,
-                        teamId: activeTeam!.id,
-                        timestamp: Date.now(),
-                        summary: '',
-                        messages: [],
-                      });
-                      setSelectedConversationId(newConvId);
-                      setInputPrompt('');
-                    }}
-                  >
-                    {t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })}
-                  </Menu.Item>
-                )}
-                {activeTargetAgent && (
-                  <Menu.Item
-                    key='new-direct-chat'
-                    onClick={() => {
-                      const newConvId = `conv-direct-${currentTargetAgent.id}-${Date.now()}`;
-                      addOrgConversation({
-                        id: newConvId,
-                        title: t('team.organization.newDirectChat', {
-                          defaultValue: 'Chat with {{name}}',
-                          name: currentTargetAgent.name,
-                        }),
-                        type: 'agent_direct',
-                        sourceNodeId: 'root-ceo',
-                        targetNodeId: currentTargetAgent.id,
-                        targetAgentId: currentTargetAgent.id,
-                        timestamp: Date.now(),
-                        summary: '',
-                        messages: [],
-                      });
-                      setSelectedConversationId(newConvId);
-                      setInputPrompt('');
-                    }}
-                  >
-                    {t('team.organization.newMessage', { defaultValue: 'New Message' })}
-                  </Menu.Item>
-                )}
-              </Menu>
-            }
-          >
-            <Button
-              size='small'
-              type='secondary'
-              icon={<Plus size={13} theme='outline' />}
-              onClick={handleNewConversation}
-              className='!rounded-8px !text-12px'
-            >
-              {activeProject
-                ? t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })
-                : activeTeam
-                  ? t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })
-                  : activeTargetAgent
-                    ? t('team.organization.newMessage', { defaultValue: 'New Message' })
-                    : t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
-            </Button>
-          </Dropdown>
+        {/* Inline open-chat error (set when the sidebar cannot resolve a target) */}
+        <OrgChatErrorPanel error={openChatError} onDismiss={clearOpenChatError} />
 
-          <Popover
-            trigger='click'
-            position='br'
-            title={
-              <div className='font-semibold text-13px text-t-primary'>
-                {t('team.organization.autoApprovePermissionsTitle', {
-                  defaultValue: 'Auto-approve agent tool permissions',
-                })}
-              </div>
-            }
-            content={
-              <div className='flex flex-col gap-12px max-w-320px p-4px'>
-                <div className='text-12px text-t-secondary leading-snug'>
-                  {t('team.organization.autoApprovePermissionsHelp', {
-                    defaultValue:
-                      'When on, agent tool requests (including shell commands) are allowed without asking. Folder and shell guards still apply.',
-                  })}
-                </div>
-                <Radio.Group
-                  direction='vertical'
-                  value={autoApprovePermissions}
-                  onChange={(val: string) => setAutoApprovePermissions(val as AutoApprovePermissionsMode)}
-                  className='flex flex-col gap-8px'
-                >
-                  <Radio value='off'>
-                    <div className='flex flex-col'>
-                      <span className='text-12px font-medium text-t-primary'>
-                        {t('team.organization.autoApproveModeOff', { defaultValue: 'Off' })}
-                      </span>
-                      <span className='text-11px text-t-tertiary'>
-                        {t('team.organization.autoApproveModeOffDesc', {
-                          defaultValue: 'Ask for confirmation on all agent tool requests',
-                        })}
-                      </span>
-                    </div>
-                  </Radio>
-                  <Radio value='read_only'>
-                    <div className='flex flex-col'>
-                      <span className='text-12px font-medium text-t-primary'>
-                        {t('team.organization.autoApproveModeReadOnly', {
-                          defaultValue: 'Read-only tools only',
-                        })}
-                      </span>
-                      <span className='text-11px text-t-tertiary'>
-                        {t('team.organization.autoApproveModeReadOnlyDesc', {
-                          defaultValue: 'Auto-approve scan_folder, list_org, get_status, list_project_tasks',
-                        })}
-                      </span>
-                    </div>
-                  </Radio>
-                  <Radio value='all'>
-                    <div className='flex flex-col'>
-                      <span className='text-12px font-medium text-t-primary'>
-                        {t('team.organization.autoApproveModeAll', { defaultValue: 'All tools' })}
-                      </span>
-                      <span className='text-11px text-t-tertiary'>
-                        {t('team.organization.autoApproveModeAllDesc', {
-                          defaultValue: 'Auto-approve all tool and shell requests',
-                        })}
-                      </span>
-                    </div>
-                  </Radio>
-                </Radio.Group>
-              </div>
-            }
-          >
-            <Button
-              size='small'
-              type={autoApprovePermissions !== 'off' ? 'primary' : 'secondary'}
-              icon={<Setting size={13} theme='outline' />}
-              className='!rounded-8px !text-12px'
-              title={t('team.organization.autoApprovePermissionsTitle', {
-                defaultValue: 'Auto-approve agent tool permissions',
-              })}
-              aria-label={t('team.organization.autoApprovePermissionsTitle', {
-                defaultValue: 'Auto-approve agent tool permissions',
-              })}
-            >
-              {autoApprovePermissions === 'all'
-                ? '⚡ Auto-approve: All'
-                : autoApprovePermissions === 'read_only'
-                  ? '👁️ Auto-approve: Read-only'
-                  : 'Permissions'}
-            </Button>
-          </Popover>
-
-          <Button
-            size='small'
-            type='primary'
-            icon={<NetworkTree size={14} theme='outline' />}
-            onClick={() => setOrgViewMode('canvas')}
-            className='!rounded-8px !text-12px'
-          >
-            🗺️ 2D Canvas
-          </Button>
-        </div>
-      </div>
-
-      {/* Inline open-chat error (set when the sidebar cannot resolve a target) */}
-      <OrgChatErrorPanel error={openChatError} onDismiss={clearOpenChatError} />
-
-      {/* Message timeline */}
-      <div ref={scrollRef} className='flex-1 overflow-y-auto p-24px flex flex-col gap-18px min-h-0'>
-        {messages.length === 0 ? (
-          <div className='my-auto flex flex-col items-center justify-center max-w-560px mx-auto text-center gap-16px select-none py-32px'>
-            <span className='size-64px rounded-20px bg-gradient-to-tr from-amber-500/20 via-primary/15 to-emerald-500/20 flex items-center justify-center text-32px shadow-md border border-amber-500/30'>
-              {activeProject ? (
-                <FolderClose size={32} theme='outline' className='text-amber-400' />
-              ) : activeTeam ? (
-                <Peoples size={32} theme='outline' className='text-primary' />
-              ) : activeTargetAgent ? (
-                <Robot size={32} theme='outline' className='text-primary' />
-              ) : (
-                '👑'
-              )}
-            </span>
-            <div className='flex flex-col gap-6px'>
-              <h2 className='text-18px font-bold text-t-primary m-0'>
-                {activeProject
-                  ? t('team.organization.projectWorkspace', {
-                      defaultValue: 'Project Workspace: {{name}}',
-                      name: activeProject.name,
-                    })
-                  : activeTeam
-                    ? t('team.organization.teamWorkspace', {
-                        defaultValue: 'Team Workspace: {{name}}',
-                        name: activeTeam.name,
-                      })
-                    : activeTargetAgent
-                      ? t('team.organization.directLine', {
-                          defaultValue: 'Direct Line: {{name}}',
-                          name: activeTargetAgent.name,
-                        })
-                      : t('team.organization.globalExecutiveCommand', { defaultValue: 'Global Executive Command' })}
-              </h2>
-              <p className='text-13px text-t-secondary m-0 leading-relaxed'>
+        {/* Message timeline */}
+        <div ref={scrollRef} className='flex-1 overflow-y-auto p-24px flex flex-col gap-18px min-h-0'>
+          {messages.length === 0 ? (
+            <div className='my-auto flex flex-col items-center justify-center max-w-560px mx-auto text-center gap-16px select-none py-32px'>
+              <span className='size-64px rounded-20px bg-gradient-to-tr from-amber-500/20 via-primary/15 to-emerald-500/20 flex items-center justify-center text-32px shadow-md border border-amber-500/30'>
                 {activeProject ? (
-                  <>
-                    {t('team.organization.conversingWithProjectLead', {
-                      defaultValue:
-                        'Conversing with <strong>{{lead}}</strong> in project workspace <code>{{workspace}}</code>. Interact directly with code, tasks, and project deliverables.',
-                      lead: activeProjectHead?.name || 'Project Lead',
-                      workspace: activeWorkspacePath || 'bound workspace',
-                    })}
-                  </>
+                  <FolderClose size={32} theme='outline' className='text-amber-400' />
                 ) : activeTeam ? (
-                  <>
-                    {t('team.organization.conversingWithTeamLead', {
-                      defaultValue:
-                        'Conversing with <strong>{{lead}}</strong> for team <strong>{{team}}</strong>. Powered by assigned AI Model: <code>{{model}}</code>.',
-                      lead: activeTeam.teamLeadAgent.name,
-                      team: activeTeam.name,
-                      model: currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model',
-                    })}
-                  </>
+                  <Peoples size={32} theme='outline' className='text-primary' />
                 ) : activeTargetAgent ? (
-                  <>
-                    {t('team.organization.conversingWithAgent', {
-                      defaultValue:
-                        'Conversing directly with <strong>{{name}}</strong> ({{role}}). Powered by assigned AI Model: <code>{{model}}</code>.',
-                      name: activeTargetAgent.name,
-                      role: activeTargetAgent.title || activeTargetAgent.role,
-                      model: currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model',
-                    })}
-                  </>
+                  <Robot size={32} theme='outline' className='text-primary' />
                 ) : (
-                  <>
-                    {t('team.organization.conversingWithRootCeo', {
-                      defaultValue:
-                        'You are directly conversing with the <strong>Root Organization CEO</strong>. Issue top-level mandates, direct organizational structuring (such as creating departments, teams, projects, or hiring specialists).',
-                    })}
-                  </>
+                  '👑'
                 )}
-              </p>
-            </div>
-
-            <div className='flex flex-col gap-8px w-full mt-8px'>
-              <span className='text-11px font-mono text-t-tertiary uppercase tracking-wider'>
-                {t('team.organization.suggestedTopics', { defaultValue: 'Suggested Topics' })}
               </span>
               <div className='flex flex-col gap-6px'>
-                {(activeProject
-                  ? [
-                      t('team.organization.suggestReviewProject', {
-                        defaultValue: 'Review the project files and architecture',
-                      }),
-                      t('team.organization.suggestProjectDeliverables', {
-                        defaultValue: 'What are the key deliverables and status for this project?',
-                      }),
-                      t('team.organization.suggestImplementFeature', {
-                        defaultValue: 'Help me implement the next feature for this project',
-                      }),
-                    ]
-                  : activeTeam
+                <h2 className='text-18px font-bold text-t-primary m-0'>
+                  {activeProject
+                    ? t('team.organization.projectWorkspace', {
+                        defaultValue: 'Project Workspace: {{name}}',
+                        name: activeProject.name,
+                      })
+                    : activeTeam
+                      ? t('team.organization.teamWorkspace', {
+                          defaultValue: 'Team Workspace: {{name}}',
+                          name: activeTeam.name,
+                        })
+                      : activeTargetAgent
+                        ? t('team.organization.directLine', {
+                            defaultValue: 'Direct Line: {{name}}',
+                            name: activeTargetAgent.name,
+                          })
+                        : t('team.organization.globalExecutiveCommand', { defaultValue: 'Global Executive Command' })}
+                </h2>
+                <p className='text-13px text-t-secondary m-0 leading-relaxed'>
+                  {activeProject ? (
+                    <>
+                      {t('team.organization.conversingWithProjectLead', {
+                        defaultValue:
+                          'Conversing with <strong>{{lead}}</strong> in project workspace <code>{{workspace}}</code>. Interact directly with code, tasks, and project deliverables.',
+                        lead: activeProjectHead?.name || 'Project Lead',
+                        workspace: activeWorkspacePath || 'bound workspace',
+                      })}
+                    </>
+                  ) : activeTeam ? (
+                    <>
+                      {t('team.organization.conversingWithTeamLead', {
+                        defaultValue:
+                          'Conversing with <strong>{{lead}}</strong> for team <strong>{{team}}</strong>. Powered by assigned AI Model: <code>{{model}}</code>.',
+                        lead: activeTeam.teamLeadAgent.name,
+                        team: activeTeam.name,
+                        model: currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model',
+                      })}
+                    </>
+                  ) : activeTargetAgent ? (
+                    <>
+                      {t('team.organization.conversingWithAgent', {
+                        defaultValue:
+                          'Conversing directly with <strong>{{name}}</strong> ({{role}}). Powered by assigned AI Model: <code>{{model}}</code>.',
+                        name: activeTargetAgent.name,
+                        role: activeTargetAgent.title || activeTargetAgent.role,
+                        model: currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model',
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      {t('team.organization.conversingWithRootCeo', {
+                        defaultValue:
+                          'You are directly conversing with the <strong>Root Organization CEO</strong>. Issue top-level mandates, direct organizational structuring (such as creating departments, teams, projects, or hiring specialists).',
+                      })}
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className='flex flex-col gap-8px w-full mt-8px'>
+                <span className='text-11px font-mono text-t-tertiary uppercase tracking-wider'>
+                  {t('team.organization.suggestedTopics', { defaultValue: 'Suggested Topics' })}
+                </span>
+                <div className='flex flex-col gap-6px'>
+                  {(activeProject
                     ? [
-                        t('team.organization.suggestTeamPriorities', {
-                          defaultValue: 'What are your active priorities and task status?',
+                        t('team.organization.suggestReviewProject', {
+                          defaultValue: 'Review the project files and architecture',
                         }),
-                        t('team.organization.suggestTeamDeliverables', {
-                          defaultValue: 'Review our team deliverables and suggest improvements',
+                        t('team.organization.suggestProjectDeliverables', {
+                          defaultValue: 'What are the key deliverables and status for this project?',
                         }),
-                        t('team.organization.suggestSprintBreakdown', {
-                          defaultValue: 'Prepare a sprint breakdown for our assigned tasks',
+                        t('team.organization.suggestImplementFeature', {
+                          defaultValue: 'Help me implement the next feature for this project',
                         }),
                       ]
-                    : activeTargetAgent
+                    : activeTeam
                       ? [
-                          t('team.organization.suggestAgentPriorities', {
+                          t('team.organization.suggestTeamPriorities', {
                             defaultValue: 'What are your active priorities and task status?',
                           }),
-                          t('team.organization.suggestAgentDeliverables', {
-                            defaultValue: 'Review our workspace deliverables and suggest improvements',
+                          t('team.organization.suggestTeamDeliverables', {
+                            defaultValue: 'Review our team deliverables and suggest improvements',
                           }),
-                          t('team.organization.suggestAgentSprint', {
+                          t('team.organization.suggestSprintBreakdown', {
                             defaultValue: 'Prepare a sprint breakdown for our assigned tasks',
                           }),
                         ]
-                      : [
-                          t('team.organization.suggestCreateDeptEngineering', {
-                            defaultValue: 'Create department Engineering',
-                          }),
-                          t('team.organization.suggestCreateDeptMarketing', {
-                            defaultValue: 'Create department Growth Marketing',
-                          }),
-                          t('team.organization.suggestCreateTeamMobile', {
-                            defaultValue: 'Create team Mobile in department Engineering',
-                          }),
-                          t('team.organization.suggestHireSpecialist', {
-                            defaultValue: 'Hire specialist Performance Engineer to team Mobile with model gpt-4o',
-                          }),
-                          t('team.organization.suggestCreateProject', {
-                            defaultValue: 'Create project iOS Redesign under department Engineering',
-                          }),
-                        ]
-                ).map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type='button'
-                    onClick={() => handleQuickPrompt(suggestion)}
-                    className='w-full px-14px py-8px rounded-10px bg-fill-2 hover:bg-fill-3 border border-[var(--color-border-2)] text-left text-12px text-t-primary hover:border-primary/40 transition-all cursor-pointer flex items-center justify-between group'
-                  >
-                    <span>{suggestion}</span>
-                    <span className='text-primary opacity-0 group-hover:opacity-100 text-11px font-mono transition-opacity'>
-                      Use ›
-                    </span>
-                  </button>
-                ))}
+                      : activeTargetAgent
+                        ? [
+                            ...(activeDept && activeTargetAgent.role === 'department_head'
+                              ? [
+                                  t('team.organization.suggestDiscoverDeptProjects', {
+                                    defaultValue:
+                                      'Search for all projects under this department folder and add them automatically',
+                                  }),
+                                ]
+                              : []),
+                            t('team.organization.suggestAgentPriorities', {
+                              defaultValue: 'What are your active priorities and task status?',
+                            }),
+                            t('team.organization.suggestAgentDeliverables', {
+                              defaultValue: 'Review our workspace deliverables and suggest improvements',
+                            }),
+                            t('team.organization.suggestAgentSprint', {
+                              defaultValue: 'Prepare a sprint breakdown for our assigned tasks',
+                            }),
+                          ]
+                        : [
+                            t('team.organization.suggestCreateDeptEngineering', {
+                              defaultValue: 'Create department Engineering',
+                            }),
+                            t('team.organization.suggestCreateDeptMarketing', {
+                              defaultValue: 'Create department Growth Marketing',
+                            }),
+                            t('team.organization.suggestCreateTeamMobile', {
+                              defaultValue: 'Create team Mobile in department Engineering',
+                            }),
+                            t('team.organization.suggestHireSpecialist', {
+                              defaultValue: 'Hire specialist Performance Engineer to team Mobile with model gpt-4o',
+                            }),
+                            t('team.organization.suggestCreateProject', {
+                              defaultValue: 'Create project iOS Redesign under department Engineering',
+                            }),
+                          ]
+                  ).map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type='button'
+                      onClick={() => handleQuickPrompt(suggestion)}
+                      className='w-full px-14px py-8px rounded-10px bg-fill-2 hover:bg-fill-3 border border-[var(--color-border-2)] text-left text-12px text-t-primary hover:border-primary/40 transition-all cursor-pointer flex items-center justify-between group'
+                    >
+                      <span>{suggestion}</span>
+                      <span className='text-primary opacity-0 group-hover:opacity-100 text-11px font-mono transition-opacity'>
+                        Use ›
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <>
-            {messages.map((msg) => {
-              const isUser = msg.role === 'user';
-              const displayContent = isUser ? stripTaskBreakdownPrompt(msg.content) : msg.content;
-              return (
-                <div
-                  key={msg.id}
-                  className={classNames(
-                    'flex gap-12px max-w-800px w-full',
-                    isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                  )}
-                >
-                  {/* Avatar */}
+          ) : (
+            <>
+              {messages.map((msg, idx) => {
+                const isUser = msg.role === 'user';
+                const displayContent = isUser ? stripTaskBreakdownPrompt(msg.content) : msg.content;
+                const showPersistedRecovery =
+                  isHaltedMessage(msg) &&
+                  idx === messages.length - 1 &&
+                  !isExecuting &&
+                  errorState?.threadId !== activeConversation?.id &&
+                  Boolean(findLastSubstantiveUserMessage(messages));
+                return (
                   <div
+                    key={msg.id}
                     className={classNames(
-                      'size-32px rounded-full flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm',
-                      isUser
-                        ? 'bg-message-user text-primary border border-primary/20'
-                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                      'flex gap-12px max-w-800px w-full',
+                      isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'
                     )}
                   >
-                    {isUser ? (
-                      <User size={16} theme='outline' />
-                    ) : activeProject ? (
+                    {/* Avatar */}
+                    <div
+                      className={classNames(
+                        'size-32px rounded-full flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm',
+                        isUser
+                          ? 'bg-message-user text-primary border border-primary/20'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                      )}
+                    >
+                      {isUser ? (
+                        <User size={16} theme='outline' />
+                      ) : activeProject ? (
+                        <FolderClose size={16} theme='outline' className='text-amber-400' />
+                      ) : activeTeam ? (
+                        <Peoples size={16} theme='outline' className='text-primary' />
+                      ) : activeTargetAgent ? (
+                        <Robot size={16} theme='outline' className='text-primary' />
+                      ) : (
+                        '👑'
+                      )}
+                    </div>
+
+                    {/* Bubble */}
+                    <div
+                      className={classNames(
+                        'flex flex-col gap-4px min-w-0 max-w-[85%]',
+                        isUser ? 'items-end' : 'items-start'
+                      )}
+                    >
+                      <div className='flex items-center gap-6px text-11px text-t-tertiary select-none px-2px'>
+                        <span className='font-semibold text-t-secondary'>{msg.sender}</span>
+                        <span>•</span>
+                        <span>
+                          {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                        <Button
+                          type='text'
+                          size='mini'
+                          icon={<Copy size={11} theme='outline' />}
+                          onClick={() => void copyToClipboard(displayContent, msg.id)}
+                          aria-label='Copy message'
+                          className='!px-2px !h-16px text-t-tertiary hover:text-primary ml-auto'
+                        />
+                        {copiedId === msg.id && <span className='text-9px text-emerald-400 ml-2px'>Copied</span>}
+                      </div>
+
+                      <div
+                        className={classNames(
+                          'p-14px rounded-14px text-13px leading-relaxed border shadow-sm select-text whitespace-pre-wrap break-words',
+                          isUser
+                            ? 'bg-message-user border-primary/15 text-t-primary rounded-tr-2px'
+                            : msg.role === 'system'
+                              ? 'bg-orange-500/10 border-orange-500/30 text-t-primary rounded-tl-2px'
+                              : 'bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px'
+                        )}
+                      >
+                        {isUser ? (
+                          displayContent
+                        ) : (
+                          <OrgMessageContent
+                            content={displayContent}
+                            toolMessages={msg.toolMessages}
+                            durationMs={msg.durationMs}
+                          />
+                        )}
+                        {msg.createdEntities && msg.createdEntities.length > 0 && (
+                          <div className='mt-10px flex flex-wrap gap-6px'>
+                            {msg.createdEntities.map((ref) => (
+                              <button
+                                key={`${ref.type}-${ref.id}`}
+                                type='button'
+                                onClick={() => handleSelectCreatedEntity(ref)}
+                                className='inline-flex items-center gap-6px px-8px py-3px rounded-6px bg-primary-light-1 hover:bg-primary-light-2 border border-primary-light-3 text-left text-12px text-t-primary font-medium transition-colors cursor-pointer'
+                                aria-label={ref.name}
+                              >
+                                <span className='text-10px font-mono uppercase opacity-75'>[{ref.type}]</span>
+                                <span className='truncate max-w-220px'>{ref.name}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {showPersistedRecovery && (
+                          <div className='mt-10px flex items-center gap-8px flex-wrap'>
+                            <Button
+                              size='small'
+                              type='primary'
+                              icon={<PlayOne size={12} theme='outline' />}
+                              onClick={() => void resumeExecution()}
+                              className='!text-11px'
+                            >
+                              {t('team.organization.resume', { defaultValue: 'Resume' })}
+                            </Button>
+                            <Button
+                              size='small'
+                              type='secondary'
+                              icon={<Refresh size={12} theme='outline' />}
+                              onClick={() => void retryExecution()}
+                              className='!text-11px'
+                            >
+                              {t('team.organization.retry', { defaultValue: 'Retry' })}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Active structure proposal card */}
+              {activeProposal && (
+                <div className='flex gap-12px max-w-800px w-full mr-auto'>
+                  <div className='size-32px rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
+                    👑
+                  </div>
+                  <div className='flex flex-col gap-4px min-w-0 max-w-[90%]'>
+                    <div className='text-11px text-t-tertiary px-2px'>Root CEO • Proposed Organization Structure</div>
+                    <OrgProposalCard
+                      cardData={activeProposal}
+                      onApprove={(createdRefs, lineupId) => {
+                        setActiveProposal(null);
+                        if (activeConversation && (createdRefs.length > 0 || lineupId)) {
+                          const approvalText = lineupId
+                            ? `User approved the proposal. approved_lineup_id=${lineupId}. Use this id in assign_task.`
+                            : 'User approved the proposal.';
+                          const entityMsg: OrgConversationMessage = {
+                            id: `msg-${Date.now()}-created`,
+                            sender: 'System',
+                            role: 'system',
+                            content: `${t('team.organization.createdEntities', { defaultValue: 'Created:' })}\nApproved and instantiated ${createdRefs.length} organizational entities.\n${approvalText}`,
+                            timestamp: Date.now(),
+                            createdEntities: createdRefs,
+                          };
+                          addOrgConversation({
+                            ...activeConversation,
+                            messages: [...activeConversation.messages, entityMsg],
+                          });
+                        }
+                      }}
+                      onReject={() => {
+                        setActiveProposal(null);
+                        if (activeConversation) {
+                          const rejectMsg: OrgConversationMessage = {
+                            id: `msg-${Date.now()}-reject`,
+                            sender: 'System',
+                            role: 'system',
+                            content: 'Organization structure proposal rejected by user.',
+                            timestamp: Date.now(),
+                          };
+                          addOrgConversation({
+                            ...activeConversation,
+                            messages: [...activeConversation.messages, rejectMsg],
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Active lineup confirmation card */}
+              {activeAskLineup && (
+                <div className='flex gap-12px max-w-800px w-full mr-auto'>
+                  <div className='size-32px rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
+                    👥
+                  </div>
+                  <div className='flex flex-col gap-6px p-12px rounded-lg bg-[var(--color-bg-2)] border border-[var(--color-border-2)] text-13px max-w-[90%] shadow-sm'>
+                    <div className='text-11px font-mono text-t-tertiary px-2px'>
+                      Root CEO • Team Lineup Confirmation
+                    </div>
+                    <div className='font-medium text-t-primary'>{activeAskLineup.question}</div>
+                    <div className='flex flex-wrap gap-8px my-4px'>
+                      {Array.isArray(activeAskLineup.suggestedMembers || activeAskLineup.members) &&
+                        (
+                          (activeAskLineup.suggestedMembers || activeAskLineup.members) as Array<{
+                            name?: string;
+                            role?: string;
+                            assistant?: string;
+                          }>
+                        ).map((m, idx) => (
+                          <div
+                            key={idx}
+                            className='px-8px py-4px rounded bg-[var(--color-fill-2)] text-12px border border-[var(--color-border-2)] flex items-center gap-4px'
+                          >
+                            <span className='font-medium'>{m.name || 'Agent'}</span>
+                            {(m.role || m.assistant) && (
+                              <span className='text-t-tertiary text-11px'>({m.role || m.assistant})</span>
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                    <div className='flex gap-8px mt-4px'>
+                      <Button
+                        type='primary'
+                        size='small'
+                        onClick={() => {
+                          const res = handleUserAnswerAsk(activeAskLineup, 'yes');
+                          setActiveAskLineup(null);
+                          lastAskUserPayloadRef.current = null;
+                          void executeTurn(res.answer);
+                        }}
+                      >
+                        {t('common.approve', { defaultValue: 'Approve' })}
+                      </Button>
+                      <Button
+                        size='small'
+                        onClick={() => {
+                          setActiveAskLineup(null);
+                          lastAskUserPayloadRef.current = null;
+                          void executeTurn('No, do not recruit this lineup.');
+                        }}
+                      >
+                        {t('common.reject', { defaultValue: 'Reject' })}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Active permission request card */}
+              {activePermission && (
+                <div className='flex gap-12px max-w-800px w-full mr-auto'>
+                  <div className='size-32px rounded-full bg-orange-500/20 text-orange-400 border border-orange-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
+                    ⚠️
+                  </div>
+                  <div className='flex flex-col gap-4px min-w-0 max-w-[90%]'>
+                    <div className='text-11px font-mono text-t-tertiary px-2px flex items-center gap-6px'>
+                      <span>
+                        {activePermission.agentName ? `${activePermission.agentName} • ` : 'Agent • '}
+                        {activePermission.toolName ? `${activePermission.toolName} • ` : ''}
+                        Permission Request
+                      </span>
+                      {permissionQueue.length > 1 && (
+                        <span className='px-6px py-1px rounded-full bg-orange-500/20 text-orange-400 text-10px font-medium'>
+                          1 of {permissionQueue.length}
+                        </span>
+                      )}
+                    </div>
+                    <div className='p-14px rounded-8px border border-orange-500/30 bg-bg-2 shadow-sm flex flex-col gap-10px'>
+                      <div className='text-13px font-semibold text-t-primary'>{activePermission.description}</div>
+                      <div className='text-12px text-t-secondary'>
+                        This agent action requires confirmation before proceeding.
+                      </div>
+                      <div className='flex items-center gap-8px flex-wrap pt-4px'>
+                        {activePermission.options && activePermission.options.length > 0 ? (
+                          activePermission.options.map((opt) => (
+                            <Button
+                              key={opt.option_id || opt.name}
+                              type={
+                                opt.kind?.includes('allow') || opt.option_id?.includes('allow') ? 'primary' : 'default'
+                              }
+                              status={
+                                opt.kind?.includes('deny') ||
+                                opt.kind?.includes('reject') ||
+                                opt.option_id?.includes('deny') ||
+                                opt.option_id?.includes('reject')
+                                  ? 'danger'
+                                  : 'default'
+                              }
+                              size='small'
+                              onClick={() => void handleResolvePermission(opt.option_id)}
+                            >
+                              {opt.name || opt.option_id || 'Allow'}
+                            </Button>
+                          ))
+                        ) : (
+                          <>
+                            <Button
+                              type='primary'
+                              size='small'
+                              onClick={() => void handleResolvePermission('proceed_once')}
+                            >
+                              Allow Once
+                            </Button>
+                            <Button size='small' status='danger' onClick={() => void handleResolvePermission('deny')}>
+                              Deny
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Live execution indicator */}
+              {isExecuting && (
+                <div className='flex gap-12px max-w-800px w-full mr-auto'>
+                  <div className='size-32px rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
+                    {activeProject ? (
                       <FolderClose size={16} theme='outline' className='text-amber-400' />
                     ) : activeTeam ? (
                       <Peoples size={16} theme='outline' className='text-primary' />
@@ -2270,427 +2839,213 @@ export const OrgChatView: React.FC = () => {
                       '👑'
                     )}
                   </div>
-
-                  {/* Bubble */}
-                  <div
-                    className={classNames(
-                      'flex flex-col gap-4px min-w-0 max-w-[85%]',
-                      isUser ? 'items-end' : 'items-start'
-                    )}
-                  >
-                    <div className='flex items-center gap-6px text-11px font-mono text-t-tertiary select-none px-2px'>
-                      <span className='font-semibold text-t-secondary'>{msg.sender}</span>
-                      <span>•</span>
-                      <span>
-                        {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                      <Button
-                        type='text'
-                        size='mini'
-                        icon={<Copy size={11} theme='outline' />}
-                        onClick={() => void copyToClipboard(displayContent, msg.id)}
-                        aria-label='Copy message'
-                        className='!px-2px !h-16px text-t-tertiary hover:text-primary ml-auto'
-                      />
-                      {copiedId === msg.id && <span className='text-9px text-emerald-400 ml-2px'>Copied</span>}
-                    </div>
-
-                    <div
-                      className={classNames(
-                        'p-14px rounded-14px text-13px leading-relaxed border shadow-sm select-text whitespace-pre-wrap break-words',
-                        isUser
-                          ? 'bg-message-user border-primary/15 text-t-primary rounded-tr-2px'
-                          : msg.role === 'system'
-                            ? 'bg-orange-500/10 border-orange-500/30 text-t-primary rounded-tl-2px'
-                            : 'bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px'
-                      )}
-                    >
-                      {isUser ? (
-                        displayContent
-                      ) : (
-                        <OrgMessageContent
-                          content={displayContent}
-                          toolMessages={msg.toolMessages}
-                          durationMs={msg.durationMs}
-                        />
-                      )}
-                      {msg.createdEntities && msg.createdEntities.length > 0 && (
-                        <div className='mt-10px flex flex-wrap gap-6px'>
-                          {msg.createdEntities.map((ref) => (
-                            <button
-                              key={`${ref.type}-${ref.id}`}
-                              type='button'
-                              onClick={() => handleSelectCreatedEntity(ref)}
-                              className='inline-flex items-center gap-6px px-8px py-3px rounded-6px bg-primary-light-1 hover:bg-primary-light-2 border border-primary-light-3 text-left text-12px text-t-primary font-medium transition-colors cursor-pointer'
-                              aria-label={ref.name}
-                            >
-                              <span className='text-10px font-mono uppercase opacity-75'>[{ref.type}]</span>
-                              <span className='truncate max-w-220px'>{ref.name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Active structure proposal card */}
-            {activeProposal && (
-              <div className='flex gap-12px max-w-800px w-full mr-auto'>
-                <div className='size-32px rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
-                  👑
-                </div>
-                <div className='flex flex-col gap-4px min-w-0 max-w-[90%]'>
-                  <div className='text-11px font-mono text-t-tertiary px-2px'>
-                    Root CEO • Proposed Organization Structure
-                  </div>
-                  <OrgProposalCard
-                    cardData={activeProposal}
-                    onApprove={(createdRefs, lineupId) => {
-                      setActiveProposal(null);
-                      if (activeConversation && (createdRefs.length > 0 || lineupId)) {
-                        const approvalText = lineupId
-                          ? `User approved the proposal. approved_lineup_id=${lineupId}. Use this id in assign_task.`
-                          : 'User approved the proposal.';
-                        const entityMsg: OrgConversationMessage = {
-                          id: `msg-${Date.now()}-created`,
-                          sender: 'System',
-                          role: 'system',
-                          content: `${t('team.organization.createdEntities', { defaultValue: 'Created:' })}\nApproved and instantiated ${createdRefs.length} organizational entities.\n${approvalText}`,
-                          timestamp: Date.now(),
-                          createdEntities: createdRefs,
-                        };
-                        addOrgConversation({
-                          ...activeConversation,
-                          messages: [...activeConversation.messages, entityMsg],
-                        });
-                      }
-                    }}
-                    onReject={() => {
-                      setActiveProposal(null);
-                      if (activeConversation) {
-                        const rejectMsg: OrgConversationMessage = {
-                          id: `msg-${Date.now()}-reject`,
-                          sender: 'System',
-                          role: 'system',
-                          content: 'Organization structure proposal rejected by user.',
-                          timestamp: Date.now(),
-                        };
-                        addOrgConversation({
-                          ...activeConversation,
-                          messages: [...activeConversation.messages, rejectMsg],
-                        });
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Active lineup confirmation card */}
-            {activeAskLineup && (
-              <div className='flex gap-12px max-w-800px w-full mr-auto'>
-                <div className='size-32px rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
-                  👥
-                </div>
-                <div className='flex flex-col gap-6px p-12px rounded-lg bg-[var(--color-bg-2)] border border-[var(--color-border-2)] text-13px max-w-[90%] shadow-sm'>
-                  <div className='text-11px font-mono text-t-tertiary px-2px'>Root CEO • Team Lineup Confirmation</div>
-                  <div className='font-medium text-t-primary'>{activeAskLineup.question}</div>
-                  <div className='flex flex-wrap gap-8px my-4px'>
-                    {Array.isArray(activeAskLineup.suggestedMembers || activeAskLineup.members) &&
-                      (
-                        (activeAskLineup.suggestedMembers || activeAskLineup.members) as Array<{
-                          name?: string;
-                          role?: string;
-                          assistant?: string;
-                        }>
-                      ).map((m, idx) => (
-                        <div
-                          key={idx}
-                          className='px-8px py-4px rounded bg-[var(--color-fill-2)] text-12px border border-[var(--color-border-2)] flex items-center gap-4px'
-                        >
-                          <span className='font-medium'>{m.name || 'Agent'}</span>
-                          {(m.role || m.assistant) && (
-                            <span className='text-t-tertiary text-11px'>({m.role || m.assistant})</span>
+                  <div className='flex flex-col gap-4px min-w-0 flex-1 max-w-[85%]'>
+                    <span className='text-11px font-semibold text-t-secondary px-2px'>{currentTargetAgent.name}</span>
+                    <div className='p-14px rounded-14px bg-[var(--color-bg-2)] border border-primary/25 text-t-primary rounded-tl-2px flex flex-col gap-10px shadow-sm text-13px leading-relaxed relative group'>
+                      <div className='flex items-center justify-between gap-8px pb-8px border-b border-[var(--color-border-2)]/60'>
+                        <span className='inline-flex items-center gap-6px text-12px font-medium text-t-secondary'>
+                          <span className='size-7px rounded-full bg-primary animate-pulse shrink-0' />
+                          {isCeoChat
+                            ? t('team.organization.delegating', { defaultValue: 'Delegating...' })
+                            : t('team.organization.responding', { defaultValue: 'Responding...' })}
+                        </span>
+                        <div className='flex items-center gap-4px shrink-0'>
+                          {streamingContent && (
+                            <Button
+                              size='mini'
+                              type='text'
+                              icon={<Copy size={11} theme='outline' />}
+                              onClick={() => void copyToClipboard(streamingContent, 'streaming')}
+                              aria-label='Copy streaming content'
+                              className='!px-4px !h-20px text-t-tertiary hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity'
+                            />
                           )}
+                          <Button
+                            size='mini'
+                            type='secondary'
+                            icon={<Close size={12} theme='outline' />}
+                            onClick={stopExecution}
+                            className='!text-11px !h-22px !px-8px text-t-secondary hover:text-t-primary'
+                          >
+                            {t('team.organization.stop', { defaultValue: 'Stop' })}
+                          </Button>
                         </div>
-                      ))}
-                  </div>
-                  <div className='flex gap-8px mt-4px'>
-                    <Button
-                      type='primary'
-                      size='small'
-                      onClick={() => {
-                        const res = handleUserAnswerAsk(activeAskLineup, 'yes');
-                        setActiveAskLineup(null);
-                        lastAskUserPayloadRef.current = null;
-                        void executeTurn(res.answer);
-                      }}
-                    >
-                      {t('common.approve', { defaultValue: 'Approve' })}
-                    </Button>
-                    <Button
-                      size='small'
-                      onClick={() => {
-                        setActiveAskLineup(null);
-                        lastAskUserPayloadRef.current = null;
-                        void executeTurn('No, do not recruit this lineup.');
-                      }}
-                    >
-                      {t('common.reject', { defaultValue: 'Reject' })}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Active permission request card */}
-            {activePermission && (
-              <div className='flex gap-12px max-w-800px w-full mr-auto'>
-                <div className='size-32px rounded-full bg-orange-500/20 text-orange-400 border border-orange-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
-                  ⚠️
-                </div>
-                <div className='flex flex-col gap-4px min-w-0 max-w-[90%]'>
-                  <div className='text-11px font-mono text-t-tertiary px-2px flex items-center gap-6px'>
-                    <span>
-                      {activePermission.agentName ? `${activePermission.agentName} • ` : 'Agent • '}
-                      {activePermission.toolName ? `${activePermission.toolName} • ` : ''}
-                      Permission Request
-                    </span>
-                    {permissionQueue.length > 1 && (
-                      <span className='px-6px py-1px rounded-full bg-orange-500/20 text-orange-400 text-10px font-medium'>
-                        1 of {permissionQueue.length}
-                      </span>
-                    )}
-                  </div>
-                  <div className='p-14px rounded-8px border border-orange-500/30 bg-bg-2 shadow-sm flex flex-col gap-10px'>
-                    <div className='text-13px font-semibold text-t-primary'>{activePermission.description}</div>
-                    <div className='text-12px text-t-secondary'>
-                      This agent action requires confirmation before proceeding.
-                    </div>
-                    <div className='flex items-center gap-8px flex-wrap pt-4px'>
-                      {activePermission.options && activePermission.options.length > 0 ? (
-                        activePermission.options.map((opt) => (
-                          <Button
-                            key={opt.option_id || opt.name}
-                            type={
-                              opt.kind?.includes('allow') || opt.option_id?.includes('allow') ? 'primary' : 'default'
-                            }
-                            status={
-                              opt.kind?.includes('deny') ||
-                              opt.kind?.includes('reject') ||
-                              opt.option_id?.includes('deny') ||
-                              opt.option_id?.includes('reject')
-                                ? 'danger'
-                                : 'default'
-                            }
-                            size='small'
-                            onClick={() => void handleResolvePermission(opt.option_id)}
-                          >
-                            {opt.name || opt.option_id || 'Allow'}
-                          </Button>
-                        ))
-                      ) : (
-                        <>
-                          <Button
-                            type='primary'
-                            size='small'
-                            onClick={() => void handleResolvePermission('proceed_once')}
-                          >
-                            Allow Once
-                          </Button>
-                          <Button size='small' status='danger' onClick={() => void handleResolvePermission('deny')}>
-                            Deny
-                          </Button>
-                        </>
-                      )}
+                      </div>
+                      <div className='text-t-primary min-w-0'>
+                        {streamingContent || liveToolMessages.length || liveStepText ? (
+                          <OrgMessageContent
+                            content={streamingContent}
+                            toolMessages={liveToolMessages}
+                            activityText={liveStepText}
+                          />
+                        ) : (
+                          <span className='text-12px text-t-secondary'>
+                            {t('team.organization.processingDirective', { defaultValue: 'Processing directive...' })}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Live execution indicator */}
-            {isExecuting && (
-              <div className='flex gap-12px max-w-800px w-full mr-auto'>
-                <div className='size-32px rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
-                  {activeProject ? (
-                    <FolderClose size={16} theme='outline' className='text-amber-400' />
-                  ) : activeTeam ? (
-                    <Peoples size={16} theme='outline' className='text-primary' />
-                  ) : activeTargetAgent ? (
-                    <Robot size={16} theme='outline' className='text-primary' />
-                  ) : (
-                    '👑'
-                  )}
-                </div>
-                <div className='flex flex-col gap-4px max-w-[85%]'>
-                  <span className='text-11px font-mono text-t-tertiary px-2px'>
-                    {currentTargetAgent.name} (
-                    {isCeoChat
-                      ? t('team.organization.delegating', { defaultValue: 'Delegating...' })
-                      : t('team.organization.responding', { defaultValue: 'Responding...' })}
-                    )
-                  </span>
-                  <div className='p-12px rounded-14px bg-[var(--color-bg-2)] border border-primary/30 text-t-primary rounded-tl-2px flex items-center gap-10px shadow-sm text-12px font-mono relative group'>
-                    <Spin dot size={12} />
-                    <div className='text-primary min-w-0'>
-                      {streamingContent || liveToolMessages.length || liveStepText ? (
-                        <OrgMessageContent
-                          content={streamingContent}
-                          toolMessages={liveToolMessages}
-                          activityText={liveStepText}
-                        />
-                      ) : (
-                        t('team.organization.processingDirective', { defaultValue: 'Processing directive...' })
-                      )}
+              {/* Inline error with resume & retry */}
+              {errorState && errorState.threadId === activeConversation?.id && !isExecuting && (
+                <div className='flex gap-12px max-w-800px w-full mr-auto'>
+                  <div className='size-32px rounded-full bg-red-500/20 text-red-400 border border-red-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
+                    <Robot size={16} theme='outline' className='text-red-400' />
+                  </div>
+                  <div className='flex flex-col gap-4px max-w-[85%]'>
+                    <div className='p-12px rounded-14px bg-red-500/10 border border-red-500/30 text-red-400 rounded-tl-2px flex items-center gap-10px flex-wrap shadow-sm text-12px'>
+                      <span className='truncate flex-1 min-w-0'>{errorState.message}</span>
+                      <div className='flex items-center gap-6px ml-auto shrink-0'>
+                        <Button
+                          size='small'
+                          type='primary'
+                          icon={<PlayOne size={12} theme='outline' />}
+                          onClick={() => void resumeExecution()}
+                          className='!text-11px'
+                        >
+                          {t('team.organization.resume', { defaultValue: 'Resume' })}
+                        </Button>
+                        <Button
+                          size='small'
+                          type='secondary'
+                          icon={<Refresh size={12} theme='outline' />}
+                          onClick={() => void retryExecution()}
+                          className='!text-11px'
+                        >
+                          {t('team.organization.retry', { defaultValue: 'Retry' })}
+                        </Button>
+                      </div>
                     </div>
-                    {streamingContent && (
-                      <Button
-                        size='mini'
-                        type='text'
-                        icon={<Copy size={11} theme='outline' />}
-                        onClick={() => void copyToClipboard(streamingContent, 'streaming')}
-                        aria-label='Copy streaming content'
-                        className='!px-2px !h-16px text-t-tertiary hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity'
-                      />
-                    )}
-                    <Button
-                      size='small'
-                      type='text'
-                      icon={<Close size={14} theme='outline' />}
-                      onClick={stopExecution}
-                      className='!text-11px ml-auto text-emerald-400 hover:text-emerald-300'
-                    >
-                      {t('team.organization.stop', { defaultValue: 'Stop' })}
-                    </Button>
                   </div>
                 </div>
-              </div>
-            )}
-
-            {/* Inline error with retry */}
-            {errorState && !isExecuting && (
-              <div className='flex gap-12px max-w-800px w-full mr-auto'>
-                <div className='size-32px rounded-full bg-red-500/20 text-red-400 border border-red-500/30 flex items-center justify-center text-14px shrink-0 mt-2px shadow-sm'>
-                  <Robot size={16} theme='outline' className='text-red-400' />
-                </div>
-                <div className='flex flex-col gap-4px max-w-[85%]'>
-                  <div className='p-12px rounded-14px bg-red-500/10 border border-red-500/30 text-red-400 rounded-tl-2px flex items-center gap-10px shadow-sm text-12px font-mono'>
-                    <span className='truncate'>{errorState.message}</span>
-                    <Button
-                      size='small'
-                      type='primary'
-                      icon={<Loading size={12} theme='outline' />}
-                      onClick={retryExecution}
-                      className='!text-11px ml-auto'
-                    >
-                      {t('team.organization.retry', { defaultValue: 'Retry' })}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Send Box */}
-      <div className='p-16px border-t border-[var(--color-border-2)] bg-[var(--color-bg-2)] shrink-0 select-none'>
-        <div className='max-w-860px mx-auto flex flex-col gap-8px'>
-          {/* Show a "Connect a model" prompt if no model is configured */}
-          {!currentAgentModel && (
-            <div className='flex items-center gap-10px px-14px py-8px rounded-10px bg-orange-500/10 border border-orange-500/30 text-13px text-t-primary'>
-              <span className='flex-1'>
-                {t('team.organization.noModelConfigured', {
-                  defaultValue: 'No AI model connected. Connect a model in Settings to start chatting.',
-                })}
-              </span>
-              <Button
-                size='small'
-                type='secondary'
-                onClick={() => void navigate('/settings/model')}
-                className='!text-12px shrink-0'
-              >
-                {t('team.organization.goToSettings', { defaultValue: 'Open Settings' })}
-              </Button>
-            </div>
+              )}
+            </>
           )}
-          <div className='relative rounded-12px border border-[var(--color-border-2)] focus-within:border-primary bg-[var(--color-bg-1)] shadow-sm transition-colors overflow-hidden'>
-            <Input.TextArea
-              rows={3}
-              value={inputPrompt}
-              onChange={handleInputChange}
-              onKeyDown={handleKeyDown}
-              disabled={isExecuting || !currentAgentModel}
-              placeholder={placeholderText}
-              className='!border-none !bg-transparent !p-12px !text-13px resize-none'
-              autoFocus
-            />
+        </div>
 
-            <div className='flex items-center justify-between px-12px py-6px border-t border-[var(--color-border-2)]/40 bg-[var(--color-bg-2)]/50'>
-              <div className='flex items-center gap-8px min-w-0 flex-wrap'>
-                <span className='hidden sm:inline text-12px font-mono text-t-tertiary truncate'>
-                  Press <kbd className='px-4px py-1px rounded bg-fill-2 text-t-secondary'>Enter</kbd> to send,{' '}
-                  <kbd className='px-4px py-1px rounded bg-fill-2 text-t-secondary'>Shift+Enter</kbd> for new line
+        {/* Send Box */}
+        <div className='p-16px border-t border-[var(--color-border-2)] bg-[var(--color-bg-2)] shrink-0 select-none'>
+          <div className='max-w-860px mx-auto flex flex-col gap-8px'>
+            {/* Show a "Connect a model" prompt if no model is configured */}
+            {!currentAgentModel && (
+              <div className='flex items-center gap-10px px-14px py-8px rounded-10px bg-orange-500/10 border border-orange-500/30 text-13px text-t-primary'>
+                <span className='flex-1'>
+                  {t('team.organization.noModelConfigured', {
+                    defaultValue: 'No AI model connected. Connect a model in Settings to start chatting.',
+                  })}
                 </span>
-              </div>
-
-              <div className='flex items-center gap-4px shrink-0'>
                 <Button
-                  size='mini'
-                  type='text'
-                  icon={<Copy size={13} theme='outline' />}
-                  disabled={!inputPrompt.trim()}
-                  onClick={() => void copyToClipboard(inputPrompt, 'input')}
-                  aria-label='Copy input'
-                  className='!rounded-8px !h-26px !px-8px text-t-secondary hover:text-primary disabled:opacity-50'
-                />
-                <Button
-                  type='primary'
                   size='small'
-                  icon={isExecuting ? <Close size={13} theme='outline' /> : <Send size={13} theme='outline' />}
-                  loading={false}
-                  disabled={!inputPrompt.trim() || isExecuting || !currentAgentModel}
-                  onClick={() => void (isExecuting ? stopExecution() : handleSendMessage())}
-                  className='!rounded-8px !px-14px !h-28px !font-medium shrink-0'
+                  type='secondary'
+                  onClick={() => void navigate('/settings/model')}
+                  className='!text-12px shrink-0'
                 >
-                  {isExecuting
-                    ? t('team.organization.stop', { defaultValue: 'Stop' })
-                    : t('team.organization.send', { defaultValue: 'Send' })}
+                  {t('team.organization.goToSettings', { defaultValue: 'Open Settings' })}
                 </Button>
+              </div>
+            )}
+            <div className='relative rounded-12px border border-[var(--color-border-2)] focus-within:border-primary bg-[var(--color-bg-1)] shadow-sm transition-colors overflow-hidden'>
+              <Input.TextArea
+                rows={3}
+                value={inputPrompt}
+                onChange={handleInputChange}
+                onKeyDown={handleKeyDown}
+                disabled={isExecuting || !currentAgentModel}
+                placeholder={placeholderText}
+                className='!border-none !bg-transparent !p-12px !text-13px resize-none'
+                autoFocus
+              />
+
+              <div className='flex items-center justify-between px-12px py-6px border-t border-[var(--color-border-2)]/40 bg-[var(--color-bg-2)]/50'>
+                <div className='flex items-center gap-8px min-w-0 flex-wrap'>
+                  <span className='hidden sm:inline text-12px font-mono text-t-tertiary truncate'>
+                    Press <kbd className='px-4px py-1px rounded bg-fill-2 text-t-secondary'>Enter</kbd> to send,{' '}
+                    <kbd className='px-4px py-1px rounded bg-fill-2 text-t-secondary'>Shift+Enter</kbd> for new line
+                  </span>
+                </div>
+
+                <div className='flex items-center gap-4px shrink-0'>
+                  {canResumeInterruptedTask && currentAgentModel && (
+                    <Button
+                      type='secondary'
+                      size='small'
+                      icon={<PlayOne size={13} theme='outline' />}
+                      onClick={() => void resumeExecution()}
+                      className='!rounded-8px !px-12px !h-28px !font-medium shrink-0'
+                    >
+                      {t('team.organization.resume', { defaultValue: 'Resume' })}
+                    </Button>
+                  )}
+                  <Button
+                    size='mini'
+                    type='text'
+                    icon={<Copy size={13} theme='outline' />}
+                    disabled={!inputPrompt.trim()}
+                    onClick={() => void copyToClipboard(inputPrompt, 'input')}
+                    aria-label='Copy input'
+                    className='!rounded-8px !h-26px !px-8px text-t-secondary hover:text-primary disabled:opacity-50'
+                  />
+                  <Button
+                    type='primary'
+                    size='small'
+                    icon={isExecuting ? <Close size={13} theme='outline' /> : <Send size={13} theme='outline' />}
+                    loading={false}
+                    disabled={!inputPrompt.trim() || isExecuting || !currentAgentModel}
+                    onClick={() => void (isExecuting ? stopExecution() : handleSendMessage())}
+                    className='!rounded-8px !px-14px !h-28px !font-medium shrink-0'
+                  >
+                    {isExecuting
+                      ? t('team.organization.stop', { defaultValue: 'Stop' })
+                      : t('team.organization.send', { defaultValue: 'Send' })}
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
         </div>
+
+        <OrgMasterFolderModal visible={isMasterModalOpen} onClose={() => setIsMasterModalOpen(false)} />
+
+        {editingMember && (
+          <OrgEntityEditModal
+            visible={Boolean(editingMember)}
+            entity='member'
+            data={editingMember}
+            context={{
+              departmentId: activeDept?.id,
+              teamId: activeTeam?.id,
+            }}
+            onClose={() => setEditingMember(null)}
+            onSave={handleSaveMember}
+          />
+        )}
+
+        {knowledgeMember && (
+          <MemberKnowledgePanel
+            memberKey={`org:${knowledgeMember.id}`}
+            memberName={knowledgeMember.name}
+            visible={Boolean(knowledgeMember)}
+            onClose={() => setKnowledgeMember(null)}
+          />
+        )}
       </div>
-
-      <OrgMasterFolderModal visible={isMasterModalOpen} onClose={() => setIsMasterModalOpen(false)} />
-
-      {editingMember && (
-        <OrgEntityEditModal
-          visible={Boolean(editingMember)}
-          entity='member'
-          data={editingMember}
-          context={{
-            departmentId: activeDept?.id,
-            teamId: activeTeam?.id,
-          }}
-          onClose={() => setEditingMember(null)}
-          onSave={handleSaveMember}
-        />
-      )}
-
-      {knowledgeMember && (
-        <MemberKnowledgePanel
-          memberKey={`org:${knowledgeMember.id}`}
-          memberName={knowledgeMember.name}
-          visible={Boolean(knowledgeMember)}
-          onClose={() => setKnowledgeMember(null)}
-        />
-      )}
+      <OrgChatRightSidebar
+        collapsed={rightSiderCollapsed}
+        onToggle={() => dispatchWorkspaceToggleEvent()}
+        workspacePath={activeWorkspacePath}
+        agentName={currentTargetAgent.name}
+        agentRole={currentTargetAgent.title || currentTargetAgent.role}
+        departmentName={activeDept?.name}
+        teamName={activeTeam?.name}
+        projectName={activeProject?.name}
+        isCeoChat={isCeoChat}
+        onOpenWorkspaceFolder={() => void handleOpenWorkspaceFolder()}
+        onOpenKnowledge={!isCeoChat ? () => setKnowledgeMember(currentTargetAgent) : undefined}
+        onEditTeammate={!isCeoChat ? () => setEditingMember(currentTargetAgent) : undefined}
+      />
     </div>
   );
 };

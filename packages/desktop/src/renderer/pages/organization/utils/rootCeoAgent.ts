@@ -80,6 +80,40 @@ export const ROOT_CEO_TOOLS: CeoToolDefinition[] = [
     },
   },
   {
+    name: 'update_member',
+    description:
+      'Updates an existing member configuration (name, role, skills, addSkills, removeSkills, systemPrompt/rules, model).',
+    parameters: {
+      type: 'object',
+      properties: {
+        memberId: { type: 'string', description: 'ID or exact name of the member to update' },
+        name: { type: 'string', description: 'Updated display name' },
+        role: { type: 'string', description: 'Updated role or specialty' },
+        skills: { type: 'array', items: { type: 'string' }, description: 'Full replacement skills list' },
+        addSkills: { type: 'array', items: { type: 'string' }, description: 'Skill names to add' },
+        removeSkills: { type: 'array', items: { type: 'string' }, description: 'Skill names to remove' },
+        systemPrompt: { type: 'string', description: 'Updated system prompt, rules, or instructions' },
+        model: { type: 'string', description: 'Updated model ID' },
+      },
+      required: ['memberId'],
+    },
+  },
+  {
+    name: 'import_github_skills',
+    description:
+      'Imports skills from a GitHub repository URL or owner/repo slug and optionally attaches them to a member.',
+    parameters: {
+      type: 'object',
+      properties: {
+        repoUrl: { type: 'string', description: 'GitHub repository URL or owner/repo' },
+        branch: { type: 'string', description: 'Optional branch name' },
+        subpath: { type: 'string', description: 'Optional subdirectory inside the repo' },
+        memberId: { type: 'string', description: 'Optional member ID to attach imported skills to' },
+      },
+      required: ['repoUrl'],
+    },
+  },
+  {
     name: 'assign_member',
     description: 'Assigns an existing member from the shared pool to a project.',
     parameters: {

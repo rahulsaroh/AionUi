@@ -239,6 +239,10 @@ describe('Custom Memo Comparators (re-render protection)', () => {
       expect(areProjectPropsEqual({ data: baseData }, { data: { ...baseData, project: nextProj } })).toBe(false);
     });
 
+    it('updates the project card when it is collapsed or expanded', () => {
+      expect(areProjectPropsEqual({ data: baseData }, { data: { ...baseData, isCollapsed: true } })).toBe(false);
+    });
+
     it('returns false on project status change', () => {
       const nextProj: OrgProject = { ...baseProj, status: 'completed' };
       expect(areProjectPropsEqual({ data: baseData }, { data: { ...baseData, project: nextProj } })).toBe(false);
@@ -281,6 +285,10 @@ describe('Custom Memo Comparators (re-render protection)', () => {
       isDimmed: false,
       orientation: 'TB',
     };
+
+    it('updates the CEO control when its branch is collapsed', () => {
+      expect(areRootCeoPropsEqual({ data: baseData }, { data: { ...baseData, isCollapsed: true } })).toBe(false);
+    });
 
     it('returns true when identical', () => {
       expect(areRootCeoPropsEqual({ data: baseData, selected: false }, { data: baseData, selected: false })).toBe(true);

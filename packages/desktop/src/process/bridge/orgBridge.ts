@@ -5,9 +5,11 @@
  */
 
 import { ipcMain, dialog, BrowserWindow } from 'electron';
+import { existsSync } from 'node:fs';
 import type { OrgProject } from '@/types/organization';
 import { assertWithinScope, type ScopeCheckResult } from '../services/org/pathGuard';
 import { orgStorageService, isValidOrgStorageKey, MAX_STORAGE_VALUE_BYTES } from '../services/org/orgStorageService';
+import { registerOrgTaskBridge } from './orgTaskBridge';
 import { discoverProjectsInFolder, type DiscoveredProject } from '../services/org/projectDiscovery';
 import { OrgFolderTools, checkRiskyCommand } from '../services/org/folderTools';
 import { issueCommandApprovalToken, issueFileApprovalToken } from '../services/org/orgApproval';
@@ -33,6 +35,7 @@ import { BUILTIN_ORG_MCP_NAME, BUILTIN_ORG_SCRIPT } from '../resources/builtinMc
 import { getBuiltinMcpScriptPath } from '../utils/initStorage';
 
 export function registerOrgBridge(): void {
+  registerOrgTaskBridge();
   ipcMain.handle(
     'org:assertWithinScope',
     async (
@@ -475,11 +478,15 @@ export function registerOrgBridge(): void {
         projectId?: string;
         deptWorkspacePath?: string;
         approvalPolicy?: string;
+        agentId?: string;
       }
     ) => {
       try {
-        const { port, token } = await startOrgBridgeServer();
         const scriptPath = getBuiltinMcpScriptPath(BUILTIN_ORG_SCRIPT);
+        if (!existsSync(scriptPath)) {
+          throw new Error(`Organization tool server is missing: ${scriptPath}. Rebuild the built-in MCP servers.`);
+        }
+        const { port, token } = await startOrgBridgeServer();
         return {
           id: 'builtin-org',
           name: BUILTIN_ORG_MCP_NAME,
@@ -491,6 +498,7 @@ export function registerOrgBridge(): void {
               AIONUI_ORG_BRIDGE_PORT: String(port),
               AIONUI_ORG_BRIDGE_TOKEN: token,
               AIONUI_ORG_ROLE: params?.role || 'ceo',
+              ...(params?.agentId ? { AIONUI_ORG_AGENT_ID: params.agentId } : {}),
               ...(params?.deptId ? { AIONUI_ORG_DEPT_ID: params.deptId } : {}),
               ...(params?.projectId ? { AIONUI_ORG_PROJECT_ID: params.projectId } : {}),
               ...(params?.deptWorkspacePath ? { AIONUI_ORG_DEPT_WORKSPACE: params.deptWorkspacePath } : {}),

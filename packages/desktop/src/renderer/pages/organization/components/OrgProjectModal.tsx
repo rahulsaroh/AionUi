@@ -11,13 +11,12 @@ import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import type { TProviderWithModel } from '@/common/config/storage';
 import type { OrgProject, OrgAgentModelConfig } from '@/types/organization';
-import { useAuth } from '@renderer/hooks/context/AuthContext';
 import { WorkspaceFolderSelect } from '@renderer/components/workspace';
 import { useModelProviderList } from '@/renderer/hooks/agent/useModelProviderList';
 import { useTeamAssistantOptions } from '@/renderer/pages/team/hooks/useTeamAssistantOptions';
 import { useOrgStore } from '../store/useOrgStore';
 import { validateWithinMaster, validateOrgFolder, getDefaultProjectPath } from '../utils/orgPathUtils';
-import { createProjectBackendTeam } from '../store/orgBackendTeam';
+import { listOrganizationTeammates, listProjectTeamMembers } from '../utils/orgRoster';
 
 type OrgProjectModalProps = {
   visible: boolean;
@@ -27,29 +26,15 @@ type OrgProjectModalProps = {
   onClose: () => void;
 };
 
-export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
-  visible,
-  project,
-  defaultDepartmentId,
-  defaultTeamId,
-  onClose,
-}) => {
+export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({ visible, project, defaultDepartmentId, onClose }) => {
   const { t, i18n } = useTranslation();
-  let user: { id?: string } | undefined;
-  try {
-    const auth = useAuth();
-    user = auth.user;
-  } catch {
-    // In standalone or test environments without AuthProvider
-    user = undefined;
-  }
-  const { hierarchy, upsertOrgProject, deleteOrgProject } = useOrgStore();
+  const { hierarchy, members, upsertOrgProject, deleteOrgProject } = useOrgStore();
   const { assistants: availableAssistants } = useTeamAssistantOptions(i18n?.language ?? 'en-US');
   const { providers, getAvailableModels, formatModelLabel } = useModelProviderList();
 
   const [name, setName] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [teamId, setTeamId] = useState('');
+  const [memberIds, setMemberIds] = useState<string[]>([]);
   const [leadAssistantId, setLeadAssistantId] = useState('');
   const [modelId, setModelId] = useState('');
   const [folderPaths, setFolderPaths] = useState<string[]>([]);
@@ -80,12 +65,25 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
     };
   }, [folderPaths, masterRoot]);
 
+  const teammates = useMemo(
+    () => listOrganizationTeammates(hierarchy.departments, members ?? []),
+    [hierarchy.departments, members]
+  );
+
   useEffect(() => {
     if (!visible) return;
     if (project) {
       setName(project.name);
       setDepartmentId(project.departmentId);
-      setTeamId(project.teamIds?.[0] ?? '');
+      setMemberIds(
+        project.memberIds?.length
+          ? project.memberIds
+          : listProjectTeamMembers(
+              project,
+              hierarchy.departments.find((item) => item.id === project.departmentId),
+              teammates
+            ).map((member) => member.id)
+      );
       setLeadAssistantId(project.leadAssistantId ?? '');
       setModelId(project.model?.modelId ?? '');
       setFolderPaths(
@@ -102,18 +100,13 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
     const fallbackDept = defaultDepartmentId || hierarchy.departments[0]?.id || '';
     setName('');
     setDepartmentId(fallbackDept);
-    setTeamId(defaultTeamId ?? '');
+    setMemberIds([]);
     setLeadAssistantId('');
     setModelId('');
     setFolderPaths(['']);
     setDescription('');
     setStatus('active');
-  }, [visible, project, defaultDepartmentId, defaultTeamId, hierarchy.departments]);
-
-  const teamOptions = useMemo(() => {
-    const department = hierarchy.departments.find((item) => item.id === departmentId);
-    return department?.teams ?? [];
-  }, [hierarchy.departments, departmentId]);
+  }, [visible, project, defaultDepartmentId, hierarchy.departments, teammates]);
 
   const modelOptions = useMemo(() => {
     const list: Array<{ label: string; value: string; group?: string; providerId?: string }> = [];
@@ -137,12 +130,6 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
     }
     return list;
   }, [providers, getAvailableModels, formatModelLabel, modelId, t]);
-
-  useEffect(() => {
-    if (teamId && !teamOptions.some((team) => team.id === teamId)) {
-      setTeamId('');
-    }
-  }, [teamId, teamOptions]);
 
   const handleSave = async () => {
     if (!name.trim() || !departmentId || saving) return;
@@ -175,7 +162,7 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
     }
 
     setSaving(true);
-    let backendTeamId = project?.backendTeamId;
+    const backendTeamId = project?.backendTeamId;
 
     try {
       const matchedOpt = modelOptions.find((o) => o.value === modelId.trim());
@@ -187,20 +174,7 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
           }
         : undefined;
 
-      if (!backendTeamId) {
-        if (!effectivePath) {
-          throw new Error('Project folder path is required to initialize the project team.');
-        }
-        backendTeamId = await createProjectBackendTeam({
-          name: name.trim(),
-          workspacePath: effectivePath,
-          description: description.trim() || undefined,
-          preferredAssistantId: leadAssistantId || undefined,
-          preferredModel: selectedModelConfig,
-          masterRoot,
-          userId: user?.id ?? 'system_default_user',
-        });
-      } else if (selectedModelConfig?.modelId) {
+      if (backendTeamId && selectedModelConfig?.modelId) {
         try {
           const existingTeam = (await ipcBridge.team.get.invoke({ id: backendTeamId })) as {
             assistants?: Array<{ role?: string; conversation_id?: string }>;
@@ -222,11 +196,13 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
         }
       }
 
-      upsertOrgProject({
+      await upsertOrgProject({
         id: project?.id ?? `proj-${Date.now()}`,
         name: name.trim(),
         departmentId,
-        teamIds: teamId ? [teamId] : [],
+        teamIds: [],
+        memberIds,
+        memberSources: Object.fromEntries(memberIds.map((id) => [id, { direct: true }])),
         path: effectivePath || undefined,
         workspacePath: effectivePath || undefined,
         workspacePaths: effectivePaths,
@@ -320,16 +296,18 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({
           </Select>
         </div>
         <div className='flex flex-col gap-4px'>
-          <span className='text-12px text-t-secondary'>{t('team.organization.team', { defaultValue: 'Team' })}</span>
+          <span className='text-12px text-t-secondary'>{t('team.organization.teammates')}</span>
           <Select
-            value={teamId}
-            onChange={setTeamId}
+            mode='multiple'
+            value={memberIds}
+            onChange={setMemberIds}
             allowClear
-            placeholder={t('team.organization.noTeam', { defaultValue: 'No team' })}
+            showSearch
+            placeholder={t('team.organization.selectProjectTeammates')}
           >
-            {teamOptions.map((team) => (
-              <Select.Option key={team.id} value={team.id}>
-                {team.name}
+            {teammates.map((member) => (
+              <Select.Option key={member.id} value={member.id}>
+                {member.name}
               </Select.Option>
             ))}
           </Select>

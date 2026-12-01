@@ -146,4 +146,106 @@ describe('runCeoTurn Service', () => {
 
     executeDirectiveSpy.mockRestore();
   });
+  it('includes the preceding request when retrying a delegated task', async () => {
+    const { OrgDelegationEngine } = await import('@/renderer/pages/organization/utils/orgDelegationEngine');
+    const executeDirectiveSpy = vi.spyOn(OrgDelegationEngine.prototype, 'executeDirective');
+    const conversation = {
+      id: 'conv-retry',
+      title: 'Retry',
+      type: 'ceo_directive' as const,
+      sourceNodeId: 'root-ceo',
+      targetNodeId: 'root-ceo',
+      timestamp: 1,
+      messages: [
+        { id: '1', sender: 'User', role: 'user' as const, content: 'Audit AI Browser', timestamp: 1 },
+        { id: '2', sender: 'CEO', role: 'assistant' as const, content: 'Failed', timestamp: 2 },
+        { id: '3', sender: 'User', role: 'user' as const, content: 'retry', timestamp: 3 },
+      ],
+    };
+    const { events } = runCeoTurn('test-thread', 'retry', {
+      hierarchy: dummyHierarchy,
+      projects: dummyProjects,
+      userPrompt: 'retry',
+      useRealExecution: false,
+      conversation,
+    });
+    for await (const _ of events) {
+      // Drain events.
+    }
+    expect(executeDirectiveSpy.mock.calls[0][0]).toContain('Audit AI Browser');
+    executeDirectiveSpy.mockRestore();
+  });
+
+  it('reconstructs task and error context when resuming even with a directory prefix', async () => {
+    const { OrgDelegationEngine } = await import('@/renderer/pages/organization/utils/orgDelegationEngine');
+    const executeDirectiveSpy = vi.spyOn(OrgDelegationEngine.prototype, 'executeDirective');
+    const conversation = {
+      id: 'conv-resume',
+      title: 'Resume',
+      type: 'ceo_directive' as const,
+      sourceNodeId: 'root-ceo',
+      targetNodeId: 'root-ceo',
+      timestamp: 1,
+      messages: [
+        { id: '1', sender: 'User', role: 'user' as const, content: 'Build billing dashboard', timestamp: 1 },
+        { id: '2', sender: 'Root CEO', role: 'system' as const, content: 'Halted: Model timeout error', timestamp: 2 },
+        { id: '3', sender: 'User', role: 'user' as const, content: 'resume', timestamp: 3 },
+      ],
+    };
+    const { events } = runCeoTurn('test-thread', '[Organization Directory]\n\nresume', {
+      hierarchy: dummyHierarchy,
+      projects: dummyProjects,
+      userPrompt: '[Organization Directory]\n\nresume',
+      rawUserText: 'resume',
+      useRealExecution: false,
+      conversation,
+    });
+    for await (const _ of events) {
+      // Drain events.
+    }
+    const passedPrompt = executeDirectiveSpy.mock.calls[0][0];
+    expect(passedPrompt).toContain('[Organization Directory]');
+    expect(passedPrompt).toContain('[Resume Interrupted Task]');
+    expect(passedPrompt).toContain('Build billing dashboard');
+    expect(passedPrompt).toContain('Halted: Model timeout error');
+    executeDirectiveSpy.mockRestore();
+  });
+
+  it('recognizes [Error: Agent ...] assistant messages with toolMessages when resuming', async () => {
+    const { buildResumePromptWithContext, isInterruptedErrorMessage } =
+      await import('@/renderer/pages/organization/utils/ceoExecutionService');
+    const errorReply = {
+      id: 'a-err',
+      sender: 'Global Organization CEO',
+      role: 'assistant' as const,
+      content:
+        '[Error: Agent "Global Organization CEO" failed to respond (model: hydrogen-low). Reason: Org agent step timed out: no stream activity for 450s.]',
+      toolMessages: [
+        {
+          id: 't1',
+          msg_id: 't1',
+          conversation_id: 'conv-1',
+          type: 'tool_call',
+          content: { call_id: 't1', name: 'assign_member', args: {}, status: 'success' },
+        },
+      ],
+      timestamp: 2,
+    };
+    expect(isInterruptedErrorMessage(errorReply)).toBe(true);
+
+    const prompt = buildResumePromptWithContext('resume', [
+      {
+        id: 'u1',
+        sender: 'User',
+        role: 'user',
+        content: 'assign all teammates to all projects and start auditing',
+        timestamp: 1,
+      },
+      errorReply as unknown as import('@/types/organization').OrgConversationMessage,
+    ]);
+    expect(prompt).toContain('[Resume Interrupted Task]');
+    expect(prompt).toContain('assign all teammates to all projects and start auditing');
+    expect(prompt).toContain('Tools already invoked before interruption: assign_member');
+    expect(prompt).toContain('Previous attempt failed with:');
+  });
 });

@@ -434,6 +434,22 @@ export interface ElectronBridgeAPI {
   onOrgExecuteToolCall?: (
     callback: (payload: { callId: string; tool: string; args: any; meta: any }) => void
   ) => () => void;
+  orgTasksList?: (filter?: unknown) => Promise<any>;
+  orgTasksGet?: (id: string) => Promise<any>;
+  orgTasksGetEvents?: (taskId: string) => Promise<any[]>;
+  orgTasksCreate?: (input: unknown) => Promise<any>;
+  orgTasksUpdate?: (input: unknown) => Promise<any>;
+  orgTasksDelete?: (id: string) => Promise<boolean>;
+  orgTasksSyncBackend?: (input: unknown) => Promise<any[]>;
+  orgTasksValidateDeliverables?: (params: unknown) => Promise<any[]>;
+  orgTasksGetReport?: (params: unknown) => Promise<any>;
+  orgGoalsList?: () => Promise<any[]>;
+  orgGoalsCreate?: (input: unknown) => Promise<any>;
+  orgGoalsUpdate?: (input: unknown) => Promise<any>;
+  orgGoalsDelete?: (id: string) => Promise<boolean>;
+  orgMilestonesCreate?: (input: unknown) => Promise<any>;
+  orgMilestonesUpdate?: (input: unknown) => Promise<any>;
+  orgMilestonesDelete?: (id: string) => Promise<boolean>;
   onOrgLiveStep?: (callback: (payload: { step: string; tool?: string; args?: any }) => void) => () => void;
   onOrgApprovalRequest?: (
     callback: (payload: {

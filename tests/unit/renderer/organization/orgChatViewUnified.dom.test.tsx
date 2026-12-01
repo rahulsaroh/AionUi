@@ -604,4 +604,69 @@ describe('OrgChatView unified agent turn', () => {
       );
     });
   });
+
+  it('routes department_head chat with department workspace, discovery suggestion, and preserves departmentId on New Message', async () => {
+    const deptConv: OrgConversation = {
+      id: 'conv-dept-1',
+      title: 'New chat',
+      type: 'agent_direct',
+      departmentId: 'dept-1',
+      sourceNodeId: 'dept-1',
+      targetNodeId: 'dept-1',
+      targetAgentId: 'agent-dept-head',
+      targetRole: 'department_head',
+      targetAgentName: 'Dept Head',
+      timestamp: 1,
+      summary: '',
+      messages: [],
+    };
+
+    storeState = {
+      ...storeState,
+      projects: [],
+      conversations: [deptConv],
+      selectedConversationId: 'conv-dept-1',
+    };
+
+    renderView();
+
+    const discoverySuggestion = screen.getByText(
+      'Search for all projects under this department folder and add them automatically'
+    );
+    expect(discoverySuggestion).toBeInTheDocument();
+
+    fireEvent.click(discoverySuggestion);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => {
+      expect(runAgentTurnMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: { type: 'department_head', id: 'dept-1' },
+          workspacePath: '/dept-eng',
+          systemContext: expect.stringContaining('create_project'),
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(storeState.addOrgConversation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'conv-dept-1',
+          departmentId: 'dept-1',
+          targetNodeId: 'dept-1',
+        })
+      );
+    });
+
+    // Clicking "New Message" must keep departmentId and targetNodeId: 'dept-1'
+    fireEvent.click(screen.getByRole('button', { name: 'New Message' }));
+    expect(storeState.addOrgConversation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'agent_direct',
+        departmentId: 'dept-1',
+        targetNodeId: 'dept-1',
+        targetAgentId: 'agent-dept-head',
+      })
+    );
+  });
 });

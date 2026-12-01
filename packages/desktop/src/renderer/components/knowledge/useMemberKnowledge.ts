@@ -72,13 +72,21 @@ export function useMemberKnowledge(memberKey?: string) {
         void knowledgeRepo.list().then((latest) => {
           if (latest) setAllRepos(latest);
         });
+        if (memberKey) {
+          void knowledgeRepo.getAssignment(memberKey).then((assignment) => {
+            if (assignment) {
+              setAssignedRepoIds(assignment.repoIds || []);
+              setWhenToUseHint(assignment.whenToUseHint || '');
+            }
+          });
+        }
       }
     });
 
     return () => {
       unsubscribe();
     };
-  }, []);
+  }, [memberKey]);
 
   const assignedRepos = useMemo(() => {
     const idSet = new Set(assignedRepoIds);

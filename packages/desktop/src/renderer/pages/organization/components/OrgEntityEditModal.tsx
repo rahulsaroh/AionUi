@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { belongsToProjectRoster, listOrganizationTeammates, listProjectTeamMembers } from '../utils/orgRoster';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Input, Modal, Select, Tag, InputNumber, Message } from '@arco-design/web-react';
 import { Edit, FolderOpen, Setting, Terminal, LinkOne } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { OrgAgentMember, OrgDepartmentNode, OrgProject, OrgTeamNode } from '@/types/organization';
+import type { Assistant } from '@/common/types/agent/assistantTypes';
+import { ipcBridge } from '@/common';
 import { useOrgStore } from '../store/useOrgStore';
 import { WorkspaceFolderSelect } from '@renderer/components/workspace';
 import { MemberKnowledgePanel, KnowledgeChip } from '@/renderer/components/knowledge';
@@ -47,8 +50,9 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     updateTeamNode,
     updateTeamMember,
     updateMember,
-    addTeamMember,
     upsertOrgProject,
+    upsertMember,
+    members,
     updateRootCeo,
     updateAgentModel,
     removeDepartment,
@@ -80,11 +84,30 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
   const [buildCmd, setBuildCmd] = useState('');
   const [runCmd, setRunCmd] = useState('');
   const [projectDeptId, setProjectDeptId] = useState('');
-  const [projectTeamId, setProjectTeamId] = useState('');
+  const [memberAssistantId, setMemberAssistantId] = useState('');
+  const [reportsToMemberId, setReportsToMemberId] = useState('');
+  const [projectMemberIds, setProjectMemberIds] = useState<string[]>([]);
   const [projectStatus, setProjectStatus] = useState<'active' | 'dormant' | 'done'>('active');
   const [pathScopeError, setPathScopeError] = useState<string | null>(null);
+  const [assistants, setAssistants] = useState<Assistant[]>([]);
 
   const masterRoot = hierarchy.rootCeo.workspacePath || null;
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void ipcBridge.assistants.list
+      .invoke()
+      .then((list) => {
+        if (!cancelled) setAssistants((list as Assistant[]) ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setAssistants([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
 
   useEffect(() => {
     const paths = (entity === 'team' || entity === 'project' ? folderPaths : [folderPath]).filter((path) =>
@@ -149,10 +172,22 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     [hierarchy.departments]
   );
 
-  const teamOptions = useMemo(() => {
-    const dept = hierarchy.departments.find((d) => d.id === projectDeptId);
-    return dept?.teams.map((t) => ({ label: t.name, value: t.id })) ?? [];
-  }, [hierarchy.departments, projectDeptId]);
+  const teammates = useMemo(
+    () => listOrganizationTeammates(hierarchy.departments, members ?? []),
+    [hierarchy.departments, members]
+  );
+
+  const assistantOptions = useMemo(() => {
+    const list = (assistants ?? [])
+      .filter((a) => a.enabled !== false && a.team_selectable !== false)
+      .map((a) => ({ label: a.name, value: a.id }));
+    const linkedId = (data as OrgAgentMember | null)?.linkedAssistantId;
+    if (linkedId && !list.some((o) => o.value === linkedId)) {
+      const linked = (assistants ?? []).find((a) => a.id === linkedId);
+      list.unshift({ label: linked ? `${linked.name} (unavailable)` : `${linkedId} (missing)`, value: linkedId });
+    }
+    return list;
+  }, [assistants, data]);
 
   const isEdit = Boolean(data);
 
@@ -160,12 +195,19 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     if (!visible) return;
     if (!data) {
       setProjectRepoIds([]);
+      setMemberName('');
+      setMemberRole('');
+      setMemberPrompt('');
+      setMemberMcp('');
+      setModelId('');
+      setReportsToMemberId('');
+      setMemberAssistantId('');
       return;
     }
     setFolderPath('');
     setFolderPaths([]);
     setProjectDeptId('');
-    setProjectTeamId('');
+    setProjectMemberIds([]);
 
     if (entity === 'ceo') {
       const rootCeo = hierarchy.rootCeo;
@@ -181,7 +223,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
       setDescription(dept.description ?? '');
       setHeadName(dept.departmentCeoAgent.name);
       setHeadPrompt(dept.departmentCeoAgent.title ?? '');
-      setModelId(dept.departmentCeoAgent.model?.modelId ?? 'claude-3-7-sonnet');
+      setModelId(dept.departmentCeoAgent.model?.modelId ?? '');
       setParentDeptId(dept.parentDepartmentId ?? '');
       setFolderPath(dept.workspacePath ?? '');
     } else if (entity === 'team') {
@@ -197,10 +239,14 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
         team.workspacePaths?.length ? team.workspacePaths : team.workspacePath ? [team.workspacePath] : ['']
       );
     } else if (entity === 'member') {
+      setReportsToMemberId(
+        teammates.find((person) => person.id === (data as OrgAgentMember).id)?.reportsToMemberId ?? ''
+      );
+      setMemberAssistantId((data as OrgAgentMember).linkedAssistantId || '');
       const member = data as OrgAgentMember;
       setMemberName(member.name);
       setMemberRole(member.title ?? member.role);
-      setMemberPrompt(member.title ?? '');
+      setMemberPrompt(member.systemPrompt ?? '');
       setModelId(member.model?.modelId ?? 'claude-3-7-sonnet');
       setMemberMcp(member.assistant_backend ?? '');
     } else if (entity === 'project') {
@@ -208,7 +254,15 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
       setName(project.name);
       setDescription(project.description ?? '');
       setProjectDeptId(project.departmentId);
-      setProjectTeamId(project.teamIds?.[0] ?? '');
+      setProjectMemberIds(
+        project.memberIds?.length
+          ? project.memberIds
+          : listProjectTeamMembers(
+              project,
+              hierarchy.departments.find((dept) => dept.id === project.departmentId),
+              teammates
+            ).map((member) => member.id)
+      );
       setFolderPath(project.workspacePath ?? project.path ?? '');
       setFolderPaths(
         project.workspacePaths?.length
@@ -227,6 +281,14 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     const paths = (entity === 'team' || entity === 'project' ? folderPaths : [folderPath]).filter((path) =>
       path.trim()
     );
+    if (!masterRoot && paths.length > 0 && entity !== 'ceo') {
+      const errMsg = t('team.organization.noMasterRootWarning', {
+        defaultValue: 'Set an Organization Master Folder to bind workspace files inside the department.',
+      });
+      Message.error(errMsg);
+      setPathScopeError(errMsg);
+      return;
+    }
     if (masterRoot) {
       for (const path of paths) {
         const check = await validateWithinMaster(path, masterRoot);
@@ -272,7 +334,10 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     if (entity === 'department' && data) {
       const dept = data as OrgDepartmentNode;
       if (!name.trim()) return;
-      const matchedProvider = providers?.find((provider) => getAvailableModels(provider).includes(modelId));
+      const trimmedModelId = modelId.trim();
+      const matchedProvider = trimmedModelId
+        ? providers?.find((provider) => getAvailableModels(provider).includes(trimmedModelId))
+        : undefined;
       updateDepartment(dept.id, {
         name: name.trim(),
         description: description.trim() || undefined,
@@ -280,11 +345,16 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
           ...dept.departmentCeoAgent,
           name: headName.trim() || dept.departmentCeoAgent.name,
           title: headPrompt.trim() || dept.departmentCeoAgent.title,
-          model: {
-            modelId: modelId.trim() || 'claude-3-7-sonnet',
-            providerId: matchedProvider?.id,
-            modelName: matchedProvider && formatModelLabel ? formatModelLabel(matchedProvider, modelId) : modelId,
-          },
+          model: trimmedModelId
+            ? {
+                modelId: trimmedModelId,
+                providerId: matchedProvider?.id,
+                modelName:
+                  matchedProvider && formatModelLabel
+                    ? formatModelLabel(matchedProvider, trimmedModelId)
+                    : trimmedModelId,
+              }
+            : undefined,
         },
         parentDepartmentId: parentDeptId.trim() || null,
         workspacePath: folderPath.trim() || undefined,
@@ -331,33 +401,41 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
         if (targetTeamId) {
           updateTeamMember(targetTeamId, member.id, {
             name: memberName.trim(),
-            title: memberPrompt.trim() || undefined,
+            reportsToMemberId,
+            linkedAssistantId: memberAssistantId || undefined,
+            systemPrompt: memberPrompt.trim() || undefined,
             role: (memberRole.trim() || member.role) as OrgAgentMember['role'],
-            model: { modelId: modelId.trim() || 'claude-3-7-sonnet' },
+            model: modelId.trim() ? { modelId: modelId.trim() } : undefined,
             assistant_backend: memberMcp.trim() || undefined,
           });
         }
         updateMember(member.id, {
           name: memberName.trim(),
-          title: memberPrompt.trim() || undefined,
+          reportsToMemberId,
+          linkedAssistantId: memberAssistantId || undefined,
+          systemPrompt: memberPrompt.trim() || undefined,
           role: (memberRole.trim() || member.role) as OrgAgentMember['role'],
-          model: { modelId: modelId.trim() || 'claude-3-7-sonnet' },
+          model: modelId.trim() ? { modelId: modelId.trim() } : undefined,
           assistant_backend: memberMcp.trim() || undefined,
         });
-      } else if (context.teamId) {
+      } else {
         const newMember: OrgAgentMember = {
           id: `member-${Date.now()}`,
           canonicalAgentId: `canonical-member-${Date.now()}`,
           name: memberName.trim(),
+          reportsToMemberId,
+          linkedAssistantId: memberAssistantId || undefined,
           role: (memberRole.trim() || 'specialist') as OrgAgentMember['role'],
-          title: memberPrompt.trim() || memberRole.trim() || 'Specialist',
-          assignedTeamIds: [context.teamId],
+          title: memberRole.trim() || undefined,
+          systemPrompt: memberPrompt.trim() || undefined,
+          assignedTeamIds: [],
+          departmentId: context.departmentId,
           lastActiveAt: Date.now(),
           status: 'idle',
-          model: { modelId: modelId.trim() || 'claude-3-7-sonnet' },
+          model: modelId.trim() ? { modelId: modelId.trim() } : undefined,
           assistant_backend: memberMcp.trim() || undefined,
         };
-        addTeamMember(context.teamId, newMember);
+        upsertMember(newMember);
       }
       onSave?.();
       onClose();
@@ -377,11 +455,13 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
         : undefined;
 
       const resolvedProjectId = (data as OrgProject | null)?.id ?? draftProjectId;
-      upsertOrgProject({
+      await upsertOrgProject({
         id: resolvedProjectId,
         name: name.trim(),
         departmentId: projectDeptId,
-        teamIds: projectTeamId ? [projectTeamId] : [],
+        teamIds: [],
+        memberIds: projectMemberIds,
+        memberSources: Object.fromEntries(projectMemberIds.map((id) => [id, { direct: true }])),
         path: assignedPaths[0] || undefined,
         workspacePath: assignedPaths[0] || null,
         workspacePaths: assignedPaths,
@@ -421,7 +501,10 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     buildCmd,
     runCmd,
     projectDeptId,
-    projectTeamId,
+    projectMemberIds,
+    reportsToMemberId,
+    memberAssistantId,
+    upsertMember,
     projectStatus,
     projectRepoIds,
     draftProjectId,
@@ -429,7 +512,6 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     updateTeamNode,
     updateTeamMember,
     updateMember,
-    addTeamMember,
     upsertOrgProject,
     updateRootCeo,
     updateAgentModel,
@@ -639,11 +721,12 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
               <div className='flex flex-col gap-4px'>
                 <span className='text-12px text-t-secondary'>Assigned AI Bot Model</span>
                 <Select
-                  value={modelId}
-                  onChange={setModelId}
+                  value={modelId || undefined}
+                  onChange={(val) => setModelId(val ?? '')}
+                  allowClear
                   allowCreate
                   showSearch
-                  placeholder='Select or type AI model'
+                  placeholder={t('team.organization.inheritModel', { defaultValue: 'Inherit from Root CEO / default' })}
                 >
                   {configuredModelOptions.map((option) => (
                     <Select.Option key={option.value} value={option.value}>
@@ -765,7 +848,45 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
           )}
 
           {isMember && (
+            <div className='flex flex-col gap-4px'>
+              <label htmlFor='org-member-supervisor'>{t('team.organization.reportsTo')}</label>
+              <Select
+                id='org-member-supervisor'
+                value={reportsToMemberId || undefined}
+                onChange={(value) => setReportsToMemberId(value || '')}
+                allowClear
+                showSearch
+              >
+                {teammates
+                  .filter((person) => !data || !belongsToProjectRoster(person.id, [data as OrgAgentMember], teammates))
+                  .map((person) => (
+                    <Select.Option key={person.id} value={person.id}>
+                      {person.name}
+                    </Select.Option>
+                  ))}
+              </Select>
+            </div>
+          )}
+          {isMember && (
             <>
+              <div className='flex flex-col gap-4px'>
+                <span className='text-12px text-t-secondary'>Linked Assistant</span>
+                <Select
+                  value={memberAssistantId || undefined}
+                  onChange={(value) => setMemberAssistantId(value || '')}
+                  allowClear
+                  placeholder='Use a generic profile (no linked assistant)'
+                >
+                  {assistantOptions.map((opt) => (
+                    <Select.Option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </Select.Option>
+                  ))}
+                </Select>
+                <span className='text-12px text-t-tertiary'>
+                  Delegated work runs this exact assistant with its own instructions, model, and skills.
+                </span>
+              </div>
               <div className='flex flex-col gap-4px'>
                 <span className='text-12px text-t-secondary'>Member Name</span>
                 <Input value={memberName} onChange={setMemberName} autoFocus />
@@ -833,13 +954,18 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
                 </Select>
               </div>
               <div className='flex flex-col gap-4px'>
-                <span className='text-12px text-t-secondary'>
-                  {t('team.organization.team', { defaultValue: 'Team' })}
-                </span>
-                <Select value={projectTeamId} onChange={setProjectTeamId} allowClear placeholder='No team'>
-                  {teamOptions.map((opt) => (
-                    <Select.Option key={opt.value} value={opt.value}>
-                      {opt.label}
+                <span className='text-12px text-t-secondary'>{t('team.organization.teammates')}</span>
+                <Select
+                  mode='multiple'
+                  value={projectMemberIds}
+                  onChange={setProjectMemberIds}
+                  allowClear
+                  showSearch
+                  placeholder={t('team.organization.selectProjectTeammates')}
+                >
+                  {teammates.map((member) => (
+                    <Select.Option key={member.id} value={member.id}>
+                      {member.name}
                     </Select.Option>
                   ))}
                 </Select>

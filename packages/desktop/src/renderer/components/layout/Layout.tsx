@@ -94,7 +94,7 @@ const useDebug = () => {
 
 const UpdateModal = React.lazy(() => import('@/renderer/components/settings/UpdateModal'));
 
-const DEFAULT_SIDER_WIDTH = 260;
+const DEFAULT_SIDER_WIDTH = 288;
 const DESKTOP_COLLAPSED_WIDTH = 0;
 // 桌面侧栏连续可调：下限 200；低于此值拖拽即吸附收起（消灭旧 130 死区）。
 // 上限 = 窗口宽 50%（动态随窗口）。
@@ -432,8 +432,10 @@ const Layout: React.FC<{
             >
               <ArcoLayout.Header
                 className={classNames(
-                  'flex items-center justify-start pt-8px pb-8px ps-18px pe-16px gap-12px layout-sider-header',
-                  isMobile && 'layout-sider-header--mobile',
+                  'flex items-center justify-start layout-sider-header',
+                  isMobile
+                    ? 'pt-8px pb-8px ps-18px pe-16px gap-12px layout-sider-header--mobile'
+                    : 'pt-6px pb-0 px-8px min-h-0',
                   {
                     'cursor-pointer group ': collapsed,
                   }

@@ -940,4 +940,40 @@ describe('Knowledge Repos Integration & Safety Tests', () => {
     expect(thirdAdded.instructions).toContain('Guidance for SecondRepo');
     expect(thirdAdded.instructions).not.toContain('[Knowledge Reminder]');
   });
+
+  it('attachGitHubRepo downloads, scans root SKILL.md, marks trusted, reuses existing repo, and assigns to memberKeys', async () => {
+    const rootSkillFixture = path.join(tempDir, 'root-skill-fixture');
+    await fs.mkdir(rootSkillFixture, { recursive: true });
+    await fs.writeFile(
+      path.join(rootSkillFixture, 'SKILL.md'),
+      '---\nname: root-skill\ndescription: Single-skill repo at root\n---\n# Root Skill\n'
+    );
+    const rootScan = await knowledgeRepoScanner.scan(rootSkillFixture);
+    expect(rootScan.onDemandSkills.some((s) => s.name === 'root-skill' && s.relativePath === 'SKILL.md')).toBe(true);
+
+    const attached = await service.attachGitHubRepo({
+      name: 'OpenMontage',
+      gitUrl: remoteRepoDir,
+      memberKeys: ['org:m-1'],
+      whenToUseHint: 'video workflows',
+    });
+
+    expect(attached.syncStatus).toBe('ready');
+    expect(attached.trustStatus).toBe('trusted');
+    expect(service.getAssignment('org:m-1')?.repoIds).toEqual([attached.id]);
+
+    // Calling attachGitHubRepo again for a second teammate reuses the same repo and assigns cleanly
+    const reused = await service.attachGitHubRepo({
+      name: 'OpenMontage',
+      gitUrl: remoteRepoDir,
+      memberKeys: ['org:m-2'],
+    });
+    expect(reused.id).toBe(attached.id);
+    expect(service.getAssignment('org:m-2')?.repoIds).toEqual([attached.id]);
+
+    // assignExistingRepo throws when repoId does not exist
+    await expect(service.assignExistingRepo({ repoId: 'missing-repo-id', memberKeys: ['org:m-3'] })).rejects.toThrow(
+      /not found/i
+    );
+  });
 });

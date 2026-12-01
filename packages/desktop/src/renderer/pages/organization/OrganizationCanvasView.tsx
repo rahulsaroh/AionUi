@@ -41,10 +41,13 @@ import SharedMemberHeaderNode from './components/SharedMemberHeaderNode';
 import OrgCanvasTitleBlock from './components/OrgCanvasTitleBlock';
 import OrgCanvasLegend from './components/OrgCanvasLegend';
 import { layoutOrgChart } from './utils/layoutOrgChart';
-import { createDepartmentShell, createTeamShell } from './utils/orgCoherence';
+import { createDepartmentShell } from './utils/orgCoherence';
+import { validateWithinMaster } from './utils/orgPathUtils';
+import { WorkspaceFolderSelect } from '@renderer/components/workspace';
 import './orgGlow.css';
 import { computeOrgStatusPropagation } from './utils/orgStatusPropagation';
 import { computeLifecycleStatus } from './utils/orgTheme';
+import { belongsToProjectRoster, listOrganizationTeammates, listProjectTeamMembers } from './utils/orgRoster';
 import { buildOrgDirectory, computeOrgDirectorySignature, renderOrgDirectoryMarkdown } from './utils/orgDirectory';
 import { useOrgStore } from './store/useOrgStore';
 import { ipcBridge } from '@/common';
@@ -84,15 +87,16 @@ const CanvasInner: React.FC = () => {
     setSelectedProject,
     clearOrgSelection,
     addDepartment,
-    addSubTeam,
     updateDepartment,
     updateTeamNode,
     projects,
     members,
     nodeStatuses,
     activeFilter,
+    orgViewMode,
     setOrgViewMode,
     setSelectedConversationId,
+    openChat,
   } = useOrgStore();
 
   const navigate = useNavigate();
@@ -103,6 +107,8 @@ const CanvasInner: React.FC = () => {
   const [direction, setDirection] = useState<'TB' | 'LR'>('TB');
   const [collapsedBranchIds, setCollapsedBranchIds] = useState<Set<string>>(new Set());
   const [collapsedTeamMemberIds, setCollapsedTeamMemberIds] = useState<Set<string>>(new Set());
+  const [collapsedCardIds, setCollapsedCardIds] = useState<Set<string>>(new Set());
+  const [isRootCollapsed, setIsRootCollapsed] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeType, setSelectedNodeType] = useState<OrgNodeType | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -124,6 +130,8 @@ const CanvasInner: React.FC = () => {
 
   const [createDeptModalVisible, setCreateDeptModalVisible] = useState(false);
   const [newDeptName, setNewDeptName] = useState('');
+  const [newDeptFolder, setNewDeptFolder] = useState('');
+  const [newDeptFolderError, setNewDeptFolderError] = useState<string | null>(null);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -210,10 +218,26 @@ const CanvasInner: React.FC = () => {
     });
   }, []);
 
+  const handleToggleCard = useCallback((id: string) => {
+    setCollapsedCardIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   const handleToggleExpandAll = useCallback(() => {
-    if (collapsedBranchIds.size > 0) {
+    if (
+      isRootCollapsed ||
+      collapsedBranchIds.size > 0 ||
+      collapsedTeamMemberIds.size > 0 ||
+      collapsedCardIds.size > 0
+    ) {
+      setIsRootCollapsed(false);
       setCollapsedBranchIds(new Set());
       setCollapsedTeamMemberIds(new Set());
+      setCollapsedCardIds(new Set());
     } else {
       setCollapsedBranchIds(new Set(hierarchy.departments.map((d) => d.id)));
       setCollapsedTeamMemberIds(
@@ -224,7 +248,13 @@ const CanvasInner: React.FC = () => {
         )
       );
     }
-  }, [collapsedBranchIds.size, hierarchy.departments]);
+  }, [
+    isRootCollapsed,
+    collapsedBranchIds.size,
+    collapsedTeamMemberIds.size,
+    collapsedCardIds.size,
+    hierarchy.departments,
+  ]);
 
   const handleSelectNode = useCallback(
     (nodeId: string, nodeType: OrgNodeType) => {
@@ -258,9 +288,11 @@ const CanvasInner: React.FC = () => {
       setSelectedTeam(null);
       setSelectedProject(null);
       setSelectedConversationId(null);
-      setOrgViewMode('chat');
+      if (orgViewMode !== 'split') {
+        setOrgViewMode('chat');
+      }
     },
-    [setSelectedDepartment, setSelectedTeam, setSelectedProject, setSelectedConversationId, setOrgViewMode]
+    [orgViewMode, setSelectedDepartment, setSelectedTeam, setSelectedProject, setSelectedConversationId, setOrgViewMode]
   );
 
   const openProjectModal = useCallback((departmentId?: string, teamId?: string, project: OrgProject | null = null) => {
@@ -309,6 +341,8 @@ const CanvasInner: React.FC = () => {
       type: 'rootCeo',
       data: {
         rootCeo: hierarchy.rootCeo,
+        isCollapsed: isRootCollapsed,
+        onToggleCollapse: () => setIsRootCollapsed((current) => !current),
         orientation: direction,
         isDescendantWorking: propagation.workingNodeIds.has(hierarchy.rootCeo.id),
         onDispatchToCeo: handleDispatchToCeo,
@@ -325,6 +359,7 @@ const CanvasInner: React.FC = () => {
     });
 
     hierarchy.departments.forEach((dept, deptIdx) => {
+      if (isRootCollapsed) return;
       const isDeptCollapsed = collapsedBranchIds.has(dept.id);
       rawNodes.push({
         id: dept.id,
@@ -333,19 +368,20 @@ const CanvasInner: React.FC = () => {
           department: dept,
           deptIndex: deptIdx,
           isCollapsed: isDeptCollapsed,
-          hasDescendants: dept.teams.length > 0 || projects.some((project) => project.departmentId === dept.id),
+          hasDescendants:
+            dept.teams.length > 0 ||
+            members.some((member) => member.departmentId === dept.id) ||
+            projects.some((project) => project.departmentId === dept.id),
           orientation: direction,
           isDescendantWorking: propagation.workingNodeIds.has(dept.id),
           onToggleCollapse: handleToggleCollapse,
-          onAddSubTeam: (deptId: string) => {
-            addSubTeam(
-              deptId,
-              createTeamShell(deptId, `New Team ${dept.teams.length + 1}`, hierarchy.rootCeo.ceoAgent.model)
-            );
-            Message.success(t('team.organization.teamSaved', { defaultValue: 'Sub-team saved' }));
-          },
+          onAddSubTeam: (deptId: string) =>
+            setEditEntity({ type: 'member', data: null, context: { departmentId: deptId } }),
           onAddProject: (deptId: string) => openProjectModal(deptId),
           onEditDepartment: (deptId: string) => setEditingDepartmentId(deptId),
+          onChatDepartmentHead: (deptId: string) => {
+            openChat({ type: 'department_head', id: deptId });
+          },
           onRunTask: (d: { id: string }) => handleSelectNode(d.id, 'department'),
           onSelectNode: (id: string, type: 'department') => handleSelectNode(id, type),
           onSelectProject: (projId: string) => handleSelectNode(projId, 'project'),
@@ -376,7 +412,6 @@ const CanvasInner: React.FC = () => {
 
       if (!isDeptCollapsed) {
         const deptProjects = projects.filter((p) => p.departmentId === dept.id);
-        const placedTeamIds = new Set<string>();
 
         // Tier 3: Project node(s) under department
         deptProjects.forEach((proj) => {
@@ -386,7 +421,9 @@ const CanvasInner: React.FC = () => {
             data: {
               project: proj,
               department: dept,
-              orientation: direction,
+              orientation: 'LR',
+              isCollapsed: collapsedCardIds.has(`project-${proj.id}`),
+              onToggleCollapse: () => handleToggleCard(`project-${proj.id}`),
               isDescendantWorking: propagation.workingNodeIds.has(`project-${proj.id}`),
               onSelectNode: (id: string, _type: 'project') => {
                 const cleanId = id.replace(/^project-/, '');
@@ -409,153 +446,101 @@ const CanvasInner: React.FC = () => {
             type: 'delegation',
             data: { deptIndex: deptIdx, deptColor: dept.color },
           });
-
-          // Tier 4: Team node(s) under this project
-          const projectTeams = dept.teams.filter((t) => proj.teamIds?.includes(t.id) || t.linkedProjectId === proj.id);
-
-          projectTeams.forEach((team) => {
-            placedTeamIds.add(team.id);
-            rawNodes.push({
-              id: team.id,
-              type: 'team',
-              data: {
-                team,
-                externalMembers: true,
-                departmentName: dept.name,
-                orientation: direction,
-                sharedCountsMap,
-                isDescendantWorking: propagation.workingNodeIds.has(team.id),
-                isCollapsed: collapsedTeamMemberIds.has(team.id),
-                onToggleCollapse: handleToggleTeamMembers,
-                onSelectNode: (id: string, type: 'team') => handleSelectNode(id, type),
-                onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
-                onSetFolder: (nodeId: string) => handleSetFolder(nodeId, 'team'),
-                onEditMember: (memberId: string) => {
-                  const member = team.specialistMembers.find((m) => m.id === memberId);
-                  setEditEntity({
-                    type: 'member',
-                    data: member ?? null,
-                    context: { departmentId: dept.id, teamId: team.id },
-                  });
-                  setIsInspectorOpen(false);
-                },
-              },
-              position: { x: 0, y: 0 },
-              className:
-                focusedNodeId === team.id ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-950' : undefined,
-            });
-
-            rawEdges.push({
-              id: `edge-project-${proj.id}->${team.id}`,
-              source: `project-${proj.id}`,
-              target: team.id,
-              type: 'delegation',
-              data: { deptIndex: deptIdx, deptColor: dept.color },
-            });
-          });
-        });
-
-        // Any remaining teams in this department not linked to a project
-        const remainingTeams = dept.teams.filter((t) => !placedTeamIds.has(t.id));
-        remainingTeams.forEach((team) => {
-          rawNodes.push({
-            id: team.id,
-            type: 'team',
-            data: {
-              team,
-              externalMembers: true,
-              departmentName: dept.name,
-              orientation: direction,
-              sharedCountsMap,
-              isDescendantWorking: propagation.workingNodeIds.has(team.id),
-              isCollapsed: collapsedTeamMemberIds.has(team.id),
-              onToggleCollapse: handleToggleTeamMembers,
-              onSelectNode: (id: string, type: 'team') => handleSelectNode(id, type),
-              onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
-              onSetFolder: (nodeId: string) => handleSetFolder(nodeId, 'team'),
-              onEditMember: (memberId: string) => {
-                const member = team.specialistMembers.find((m) => m.id === memberId);
-                setEditEntity({
-                  type: 'member',
-                  data: member ?? null,
-                  context: { departmentId: dept.id, teamId: team.id },
-                });
-                setIsInspectorOpen(false);
-              },
-            },
-            position: { x: 0, y: 0 },
-            className:
-              focusedNodeId === team.id ? 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-950' : undefined,
-          });
-
-          rawEdges.push({
-            id: `edge-${dept.id}->${team.id}`,
-            source: dept.id,
-            target: team.id,
-            type: 'delegation',
-            data: { deptIndex: deptIdx, deptColor: dept.color },
-          });
         });
       }
     });
 
     // Render each actual teammate once, with a separate connection to each assigned project.
-    const visibleTeamIds = new Set(rawNodes.filter((node) => node.type === 'team').map((node) => node.id));
     const memberNodeIds = new Set<string>();
     const connectionIds = new Set<string>();
-    hierarchy.departments.forEach((department) =>
-      department.teams.forEach((team) => {
-        if (!visibleTeamIds.has(team.id) || collapsedTeamMemberIds.has(team.id)) return;
-        const roster = [
-          team.teamLeadAgent,
-          ...(team.hrCoordinatorAgent ? [team.hrCoordinatorAgent] : []),
-          ...team.specialistMembers,
-        ];
-        const projectParents = rawEdges
-          .filter((edge) => edge.target === team.id && edge.source.startsWith('project-'))
-          .map((edge) => edge.source);
-        const parents = projectParents.length > 0 ? projectParents : [team.id];
-        roster.forEach((member) => {
-          const memberNodeId = `member-${member.backendSlotId || member.id}`;
-          if (!memberNodeIds.has(memberNodeId)) {
-            memberNodeIds.add(memberNodeId);
-            rawNodes.push({
-              id: memberNodeId,
-              type: 'member',
-              position: { x: 0, y: 0 },
-              data: {
-                member,
-                orientation: direction,
-                departmentsServed: [],
-                sharedCount: 1,
-                onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
-                onHoverMember: (canonicalId: string | null) => setHoveredCanonicalAgentId(canonicalId),
-              },
-            });
-          }
-          parents.forEach((parent) => {
-            const edgeId = `edge-${parent}->${memberNodeId}`;
-            if (connectionIds.has(edgeId)) return;
-            connectionIds.add(edgeId);
-            rawEdges.push({
-              id: edgeId,
-              source: parent,
-              target: memberNodeId,
-              type: 'delegation',
-              data: { deptColor: department.color },
-            });
+    hierarchy.departments.forEach((department) => {
+      if (isRootCollapsed || collapsedBranchIds.has(department.id)) return;
+      const departmentProjects = projects.filter((project) => project.departmentId === department.id);
+      const memberNodeIdFor = (member: OrgAgentMember) =>
+        `member-${department.id}-${member.backendSlotId || member.id}`;
+      const allPeople = listOrganizationTeammates(hierarchy.departments, members);
+      const activeRoster = departmentProjects.flatMap((project) =>
+        listProjectTeamMembers(project, department, allPeople)
+      );
+      const roster = allPeople.filter(
+        (person) => person.departmentId === department.id || belongsToProjectRoster(person.id, activeRoster, allPeople)
+      );
+      roster.forEach((member) => {
+        const memberNodeId = memberNodeIdFor(member);
+        if (!memberNodeIds.has(memberNodeId)) {
+          memberNodeIds.add(memberNodeId);
+          rawNodes.push({
+            id: memberNodeId,
+            type: 'member',
+            position: { x: 0, y: 0 },
+            data: {
+              member,
+              orientation: 'LR',
+              isCollapsed: collapsedCardIds.has(memberNodeId),
+              onToggleCollapse: () => handleToggleCard(memberNodeId),
+              departmentsServed: [],
+              sharedCount: 1,
+              onSelectMember: (memberId: string) => handleSelectNode(memberId, 'member'),
+              onHoverMember: (canonicalId: string | null) => setHoveredCanonicalAgentId(canonicalId),
+            },
+          });
+          rawEdges.push({
+            id: `edge-${department.id}->${memberNodeId}`,
+            source: department.id,
+            target: memberNodeId,
+            hidden: true,
+          });
+        }
+        departmentProjects.forEach((project) => {
+          const assigned = listProjectTeamMembers(project, department, allPeople).some(
+            (person) => person.id === member.id
+          );
+          if (!assigned) return;
+          const parent = `project-${project.id}`;
+          const edgeId = `edge-${parent}->${memberNodeId}`;
+          if (connectionIds.has(edgeId)) return;
+          connectionIds.add(edgeId);
+          rawEdges.push({
+            id: edgeId,
+            source: parent,
+            target: memberNodeId,
+            type: 'delegation',
+            data: { deptColor: department.color },
           });
         });
-      })
-    );
+      });
+      const rosterById = new Map(roster.map((member) => [member.id, member]));
+      for (const member of rosterById.values()) {
+        const parent = rosterById.get(member.reportsToMemberId ?? '');
+        if (!parent || parent.id === member.id) continue;
+        const source = memberNodeIdFor(parent);
+        const target = memberNodeIdFor(member);
+        rawEdges.push({
+          id: `reporting-${source}->${target}`,
+          source,
+          target,
+          type: 'delegation',
+          data: { deptColor: department.color, reportingLine: true },
+        });
+      }
+    });
 
-    const layouted = layoutOrgChart(rawNodes, rawEdges, direction);
+    const uniqueNodes = new Map(rawNodes.filter((node) => node.type !== 'team').map((node) => [node.id, node]));
+    const layouted = layoutOrgChart(
+      [...uniqueNodes.values()],
+      rawEdges.filter((edge) => uniqueNodes.has(edge.source) && uniqueNodes.has(edge.target)),
+      direction
+    );
     setNodes(layouted.nodes);
     setEdges(layouted.edges);
   }, [
     hierarchy,
+    members,
     collapsedBranchIds,
     collapsedTeamMemberIds,
+    collapsedCardIds,
+    isRootCollapsed,
+    handleToggleCard,
     direction,
     hoveredCanonicalAgentId,
     setHoveredCanonicalAgentId,
@@ -568,11 +553,12 @@ const CanvasInner: React.FC = () => {
     handleSelectNode,
     handleDispatchToCeo,
     handleSetFolder,
-    addSubTeam,
     openProjectModal,
     projects,
     setNodes,
     setEdges,
+    openChat,
+    setOrgViewMode,
     t,
   ]);
 
@@ -749,13 +735,45 @@ const CanvasInner: React.FC = () => {
     }
   }, [focusedNodeId, getNode, setCenter]);
 
-  const handleConfirmCreateDept = () => {
+  const handleConfirmCreateDept = async () => {
     if (!newDeptName.trim()) return;
-    addDepartment(createDepartmentShell(newDeptName, hierarchy.rootCeo.ceoAgent.model));
+    const trimmedFolder = newDeptFolder.trim();
+    const masterRoot = hierarchy.rootCeo.workspacePath;
+    if (trimmedFolder) {
+      const check = await validateWithinMaster(trimmedFolder, masterRoot);
+      if (!check.valid) {
+        const err = check.error || t('team.organization.pathOutsideRoot');
+        setNewDeptFolderError(err);
+        Message.error(err);
+        return;
+      }
+    }
+    const shell = createDepartmentShell(newDeptName, hierarchy.rootCeo.ceoAgent.model);
+    const deptToCreate = trimmedFolder
+      ? {
+          ...shell,
+          workspacePath: trimmedFolder,
+          departmentCeoAgent: {
+            ...shell.departmentCeoAgent,
+            workspacePath: trimmedFolder,
+          },
+        }
+      : shell;
+    await addDepartment(deptToCreate);
     setNewDeptName('');
+    setNewDeptFolder('');
+    setNewDeptFolderError(null);
     setCreateDeptModalVisible(false);
     Message.success(t('team.organization.departmentSaved', { defaultValue: 'Department saved' }));
   };
+
+  useEffect(() => {
+    if (orgViewMode !== 'split' && orgViewMode !== 'canvas') return;
+    const rafId = requestAnimationFrame(() => {
+      void fitView({ padding: 0.25, duration: 250 });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [orgViewMode, fitView]);
 
   const editingDepartment = editingDepartmentId
     ? (hierarchy.departments.find((department) => department.id === editingDepartmentId) ?? null)
@@ -781,7 +799,12 @@ const CanvasInner: React.FC = () => {
         onToggleDirection={() => setDirection((d) => (d === 'TB' ? 'LR' : 'TB'))}
         onFitView={() => void fitView({ padding: 0.25, duration: 400 })}
         onToggleExpandAll={handleToggleExpandAll}
-        isAllExpanded={collapsedBranchIds.size === 0}
+        isAllExpanded={
+          !isRootCollapsed &&
+          collapsedBranchIds.size === 0 &&
+          collapsedTeamMemberIds.size === 0 &&
+          collapsedCardIds.size === 0
+        }
         onNewRootDepartment={() => setCreateDeptModalVisible(true)}
         onNewProject={() => openProjectModal(hierarchy.departments[0]?.id)}
         onOpenSeedModal={() => setIsSeedModalOpen(true)}
@@ -861,16 +884,57 @@ const CanvasInner: React.FC = () => {
       <Modal
         title={t('team.organization.addDepartment', { defaultValue: 'Add Department' })}
         visible={createDeptModalVisible}
-        onOk={handleConfirmCreateDept}
-        onCancel={() => setCreateDeptModalVisible(false)}
+        onOk={() => void handleConfirmCreateDept()}
+        onCancel={() => {
+          setCreateDeptModalVisible(false);
+          setNewDeptFolder('');
+          setNewDeptFolderError(null);
+        }}
         okText={t('team.organization.save', { defaultValue: 'Save' })}
         okButtonProps={{ disabled: !newDeptName.trim() }}
       >
-        <div className='flex flex-col gap-8px'>
-          <span className='text-12px text-t-secondary'>
-            {t('team.organization.departmentName', { defaultValue: 'Department name' })}
-          </span>
-          <Input value={newDeptName} onChange={setNewDeptName} onPressEnter={handleConfirmCreateDept} autoFocus />
+        <div className='flex flex-col gap-10px'>
+          <div className='flex flex-col gap-4px'>
+            <span className='text-12px text-t-secondary'>
+              {t('team.organization.departmentName', { defaultValue: 'Department name' })}
+            </span>
+            <Input
+              value={newDeptName}
+              onChange={setNewDeptName}
+              onPressEnter={() => void handleConfirmCreateDept()}
+              autoFocus
+            />
+          </div>
+          <div className='flex flex-col gap-4px'>
+            <span className='text-12px text-t-secondary'>
+              {t('team.organization.folder', { defaultValue: 'Folder / codebase path' })}
+            </span>
+            <WorkspaceFolderSelect
+              value={newDeptFolder}
+              onChange={(nextPath) => {
+                setNewDeptFolder(nextPath);
+                setNewDeptFolderError(null);
+              }}
+              onClear={() => {
+                setNewDeptFolder('');
+                setNewDeptFolderError(null);
+              }}
+              placeholder={t('team.organization.assignFolder', { defaultValue: 'Assign folder' })}
+              recentLabel={t('team.create.recentLabel', { defaultValue: 'Recent' })}
+              chooseDifferentLabel={t('team.create.chooseDifferentFolder', {
+                defaultValue: 'Choose a different folder',
+              })}
+            />
+            {newDeptFolderError ? (
+              <span className='text-11px text-red-500'>{newDeptFolderError}</span>
+            ) : (
+              <span className='text-11px text-t-tertiary'>
+                {t('team.organization.folderHint', {
+                  defaultValue: 'Assign a folder so agents can work in this codebase.',
+                })}
+              </span>
+            )}
+          </div>
         </div>
       </Modal>
     </div>

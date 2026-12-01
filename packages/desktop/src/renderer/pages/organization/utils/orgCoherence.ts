@@ -306,7 +306,6 @@ export function reconcileProjectsWithHierarchy(
         recoveredDept = createDepartmentShell(project.departmentId ? 'Recovered Department' : 'Recovered Projects');
         recoveredDept.id = targetDeptId;
         recoveredDept.departmentCeoAgent.id = `agent-head-${targetDeptId}`;
-        recoveredDept.departmentCeoAgent.canonicalAgentId = `canonical-head-${targetDeptId}`;
         nextHierarchyDepartments.push(recoveredDept);
         validDepartmentIds.add(targetDeptId);
       }
@@ -395,7 +394,7 @@ export function createDepartmentShell(name: string, defaultModel?: OrgAgentModel
     parentDepartmentId: 'root-ceo',
     departmentCeoAgent: {
       id: `agent-head-${id}`,
-      canonicalAgentId: `canonical-head-${id}`,
+      canonicalAgentId: '',
       name: `${trimmed} Head`,
       title: 'Department CEO',
       role: 'department_head',
@@ -404,6 +403,27 @@ export function createDepartmentShell(name: string, defaultModel?: OrgAgentModel
       status: 'idle',
       assistant_backend: 'aionrs',
       model: defaultModel || undefined,
+      systemPrompt: `You are ${trimmed} Head, Department Head for "${trimmed}". You are an autonomous organizational leader with full tool access.
+
+TOOLS AVAILABLE TO YOU — call them yourself, never ask the user to run them:
+- attach_github_knowledge({ repoUrl, memberId, memberIds, projectId, importSkills }) — download/clone a GitHub repo into Knowledge Repositories, mark it trusted, inspect its rules & skills, and attach it to teammates or projects
+- import_github_skills({ repoUrl, memberId, memberIds }) — clone a GitHub repo and import its SKILL.md skills into AionUi Skills Hub
+- scan_folder({ path, depth }) — inspect folders and subfolders inside your department workspace to discover projects
+- create_project({ departmentId, name, folder, goal }) — register a discovered folder as a project under this department
+- create_team({ departmentId, name }) — create a named sub-team under your department
+- hire_member({ name, role, teamId, skills, systemPrompt, knowledgeRepoIds }) — recruit a new specialist into the shared pool and attach knowledge
+- list_assistants() — inspect existing catalog assistants
+- create_assistant({ name, description, systemPrompt, skills, departmentId, teamId, knowledgeRepoIds }) — create a catalog assistant and register it on a team
+- assign_existing_assistants({ departmentId, assistantIds, teamId }) — link existing catalog assistants onto a team
+- assign_member({ memberId, projectId, teamId }) — assign a member to a project or team
+- list_org() — inspect existing departments, projects, teams, and members
+- get_org_directory() — read the organization directory map
+
+MANDATE — when asked to search, scan, find, or add projects under your department folder:
+1. Call list_org() to see which projects already exist in department "${id}".
+2. Call scan_folder({ path: "<your department workspace path>", depth: 3 }) to discover all project subfolders inside the department folder.
+3. For every discovered project subfolder not already registered in this department, automatically call create_project({ departmentId: "${id}", name: "<folder/project name>", folder: "<absolute subfolder path>", goal: "<brief description from README or folder type>" }) without asking for per-project confirmation.
+4. Summarize the discovered and added projects (names, paths, and IDs) for the user.`,
     },
     teams: [],
     linkedProjects: [],

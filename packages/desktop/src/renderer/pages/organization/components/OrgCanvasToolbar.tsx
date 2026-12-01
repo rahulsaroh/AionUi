@@ -16,6 +16,8 @@ import {
   FolderPlus,
   MessageOne,
   Play,
+  AllApplication,
+  DashboardOne,
 } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import { useOrgStore } from '../store/useOrgStore';
@@ -53,6 +55,7 @@ export const OrgCanvasToolbar: React.FC<OrgCanvasToolbarProps> = ({
     simulationStep,
     simulationMessage,
     resetToDefault,
+    orgViewMode,
     setOrgViewMode,
     activeFilter,
     setActiveFilter,
@@ -189,7 +192,7 @@ export const OrgCanvasToolbar: React.FC<OrgCanvasToolbarProps> = ({
           {/* Back to Chat button */}
           <Button
             size='small'
-            type='primary'
+            type='secondary'
             icon={<MessageOne size={13} theme='outline' />}
             onClick={() => setOrgViewMode('chat')}
             className='text-12px font-medium'
@@ -197,8 +200,34 @@ export const OrgCanvasToolbar: React.FC<OrgCanvasToolbarProps> = ({
             Chat View
           </Button>
 
-          <Button size='small' type='secondary' icon={<NetworkTree size={13} />} className='text-12px'>
+          <Button
+            size='small'
+            type={orgViewMode === 'split' ? 'primary' : 'secondary'}
+            icon={<AllApplication size={13} theme='outline' />}
+            onClick={() => setOrgViewMode('split')}
+            className='text-12px font-medium'
+          >
+            Split View
+          </Button>
+
+          <Button
+            size='small'
+            type={orgViewMode === 'canvas' ? 'primary' : 'secondary'}
+            icon={<NetworkTree size={13} />}
+            onClick={() => setOrgViewMode('canvas')}
+            className='text-12px'
+          >
             2D Org View
+          </Button>
+
+          <Button
+            size='small'
+            type={orgViewMode === 'command_center' ? 'primary' : 'secondary'}
+            icon={<DashboardOne size={13} />}
+            onClick={() => setOrgViewMode('command_center')}
+            className='text-12px'
+          >
+            {t('team.organization.commandCenter.title', { defaultValue: 'Command Center' })}
           </Button>
 
           <div className='flex items-center gap-6px'>

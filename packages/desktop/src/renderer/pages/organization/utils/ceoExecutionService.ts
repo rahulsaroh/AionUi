@@ -6,7 +6,7 @@
 
 import { OrgDelegationEngine } from './orgDelegationEngine';
 import { ipcBridge } from '@/common';
-import type { ToolMessage } from '@/common/chat/normalizeToolCall';
+import { normalizeToolMessages, type ToolMessage } from '@/common/chat/normalizeToolCall';
 import { createAsyncEventQueue } from '@/common/utils';
 import type {
   OrgHierarchy,
@@ -58,6 +58,7 @@ export interface RunCeoTurnOptions {
   hierarchy: OrgHierarchy;
   projects: OrgProject[];
   userPrompt: string;
+  rawUserText?: string;
   targetDeptId?: string;
   targetTeamId?: string;
   targetProjectId?: string;
@@ -67,6 +68,92 @@ export interface RunCeoTurnOptions {
   signal?: AbortSignal;
   conversationId?: string;
   conversation?: OrgConversation | null;
+}
+
+const RESUME_RETRY_PATTERN =
+  /^\s*(?:retry|try\s+again|resume(?:\s+(?:the\s+)?(?:task|prompt|work))?|continue(?:\s+(?:the\s+)?(?:task|prompt|work))?|go\s+on|proceed)\s*[.!]?\s*$/i;
+
+/** Returns true when the user typed a short retry/resume/continue command instead of repeating the task. */
+export function isResumeOrRetryPrompt(text: string): boolean {
+  return RESUME_RETRY_PATTERN.test(text);
+}
+
+/** Finds the most recent user message containing an actual task/prompt (excluding short retry/resume commands). */
+export function findLastSubstantiveUserMessage(messages: OrgConversationMessage[]): OrgConversationMessage | undefined {
+  return [...messages]
+    .toReversed()
+    .find((m) => m.role === 'user' && Boolean(m.content?.trim()) && !isResumeOrRetryPrompt(m.content));
+}
+
+/** Returns true when a conversation message represents a halted, errored, or empty-reply turn. */
+export function isInterruptedErrorMessage(msg: OrgConversationMessage, haltedPrefix = 'Halted:'): boolean {
+  if (!msg.content) return false;
+  if (msg.role === 'system') {
+    return /^halted:/i.test(msg.content) || msg.content.startsWith(haltedPrefix);
+  }
+  if (msg.role === 'assistant') {
+    return (
+      /\[Error:\s*Agent\s+"[^"]+"\s+failed to respond/i.test(msg.content) ||
+      /^\s*\[Error:\s*Agent\s+/i.test(msg.content) ||
+      msg.content.includes('The agent finished without producing a reply')
+    );
+  }
+  return false;
+}
+
+/**
+ * Reconstructs the interrupted task context when resuming or retrying a failed/halted turn,
+ * so the model remembers the original request, any partial progress, and the error that occurred.
+ */
+export function buildResumePromptWithContext(
+  userText: string,
+  messages: OrgConversationMessage[],
+  rawUserText?: string
+): string {
+  const effectiveCommand = (rawUserText ?? userText).trim();
+  const originalRequest = findLastSubstantiveUserMessage(messages);
+  if (!originalRequest) return userText;
+
+  const originalIdx = messages.lastIndexOf(originalRequest);
+  const trailingMsgs = originalIdx >= 0 ? messages.slice(originalIdx + 1) : [];
+
+  const progressLines = trailingMsgs
+    .filter(
+      (m) =>
+        !isInterruptedErrorMessage(m) &&
+        ((m.role === 'assistant' && Boolean(m.content?.trim())) || (m.role === 'system' && Boolean(m.content?.trim())))
+    )
+    .map((m) => `${m.sender || m.role}: ${m.content.slice(0, 1200)}`)
+    .slice(-4);
+
+  const usedToolNames = Array.from(
+    new Set(
+      normalizeToolMessages(trailingMsgs.flatMap((m) => m.toolMessages ?? []))
+        .map((t) => t.name)
+        .filter((name): name is string => Boolean(name))
+    )
+  );
+  if (usedToolNames.length > 0) {
+    progressLines.push(`Tools already invoked before interruption: ${usedToolNames.join(', ')}`);
+  }
+
+  const lastErrorMsg = [...trailingMsgs].toReversed().find((m) => isInterruptedErrorMessage(m));
+
+  const resumeBlockParts = [
+    '[Resume Interrupted Task]',
+    `Original user task:\n${originalRequest.content}`,
+    ...(progressLines.length > 0 ? [`Progress before interruption:\n${progressLines.join('\n\n')}`] : []),
+    ...(lastErrorMsg ? [`Previous attempt failed with:\n${lastErrorMsg.content}`] : []),
+    `User instruction: ${effectiveCommand || 'Resume and complete the task.'}`,
+    'Please resume and complete the original task from where it stopped without losing context.',
+  ];
+  const resumeBlock = resumeBlockParts.join('\n\n');
+
+  if (rawUserText && userText.endsWith(rawUserText)) {
+    const prefix = userText.slice(0, userText.length - rawUserText.length);
+    return `${prefix}${resumeBlock}`;
+  }
+  return resumeBlock;
 }
 
 export interface RunCeoTurnResult {
@@ -148,11 +235,16 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
       let effectiveUserText = userText;
       if (options.conversation?.messages) {
         const msgs = options.conversation.messages;
+        const commandText = options.rawUserText ?? userText;
+        if (isResumeOrRetryPrompt(commandText)) {
+          effectiveUserText = buildResumePromptWithContext(userText, msgs, options.rawUserText);
+        }
         const lastAssistantIdx = msgs.findLastIndex((m: OrgConversationMessage) => m.role === 'assistant');
         const recentSystemMsgs = msgs
           .slice(lastAssistantIdx >= 0 ? lastAssistantIdx + 1 : 0)
           .filter(
-            (m: OrgConversationMessage) => m.role === 'system' && m.content && !effectiveUserText.includes(m.content)
+            (m: OrgConversationMessage) =>
+              m.role === 'system' && m.content && !/halted:/i.test(m.content) && !effectiveUserText.includes(m.content)
           );
         if (recentSystemMsgs.length > 0) {
           const prefix = recentSystemMsgs.map((m: OrgConversationMessage) => m.content).join('\n\n');
@@ -229,7 +321,10 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
       const errorMessage = err instanceof Error ? err.message : String(err);
       queue.push({
         type: 'error',
-        data: { error: errorMessage },
+        data: {
+          error: errorMessage,
+          backendConversationId: engine.lastBackendConversationId,
+        },
       });
     } finally {
       onNodeStatusUpdate?.('root-ceo', 'recently_finished');

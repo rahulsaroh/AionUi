@@ -74,7 +74,7 @@ export function layoutOrgChart(
 
   dagre.layout(dagreGraph);
 
-  const layoutedCoreNodes: Node[] = coreNodes.map((node) => {
+  let layoutedCoreNodes: Node[] = coreNodes.map((node) => {
     const nodeWithPosition = dagreGraph.node(node.id) || { x: 0, y: 0, width: 280, height: 140 };
     const width = nodeWithPosition.width || widthMap[node.id] || 280;
     const height = nodeWithPosition.height || heightMap[node.id] || 140;
@@ -89,6 +89,116 @@ export function layoutOrgChart(
       },
     };
   });
+
+  // Keep departments across the top while laying out each department's
+  // projects and members as vertical columns beneath it.
+  const root = coreNodes.find((node) => node.type === 'rootCeo');
+  const departments = coreNodes.filter((node) => node.type === 'department');
+  if (direction === 'TB' && root && departments.length > 0) {
+    const byId = new Map(coreNodes.map((node) => [node.id, node]));
+    const children = new Map<string, string[]>();
+    const reports = new Map<string, string[]>();
+    const reportingTargets = new Set<string>();
+    edges.forEach((edge) => {
+      if (edge.type === 'tether' || !byId.has(edge.source) || !byId.has(edge.target)) return;
+      children.set(edge.source, [...(children.get(edge.source) || []), edge.target]);
+      if (edge.data?.reportingLine) {
+        reports.set(edge.source, [...(reports.get(edge.source) || []), edge.target]);
+        reportingTargets.add(edge.target);
+      }
+    });
+    const positions = new Map<string, { x: number; y: number }>();
+    const assigned = new Set<string>([root.id, ...departments.map((department) => department.id)]);
+    const departmentY = NODE_DIMENSIONS.rootCeo.height + 90;
+    const contentY = departmentY + NODE_DIMENSIONS.department.height + 90;
+    let cursorX = 0;
+
+    departments.forEach((department) => {
+      const descendants: string[] = [];
+      const pending = [...(children.get(department.id) || [])];
+      while (pending.length > 0) {
+        const id = pending.shift()!;
+        if (assigned.has(id)) continue;
+        assigned.add(id);
+        descendants.push(id);
+        pending.push(...(children.get(id) || []));
+      }
+
+      const projectIds = descendants.filter((id) => byId.get(id)?.type === 'project');
+      const memberIds = descendants.filter((id) => byId.get(id)?.type === 'member');
+      const teamIds = descendants.filter((id) => byId.get(id)?.type === 'team');
+      const isMemberProjectLayout =
+        descendants.every((id) => ['project', 'member', 'team'].includes(byId.get(id)?.type || '')) &&
+        (teamIds.length === 0 ||
+          edges.some((edge) => edge.hidden && edge.source === department.id && teamIds.includes(edge.target)));
+      if (isMemberProjectLayout) {
+        let branchWidth = 740;
+        projectIds.forEach((id, index) => {
+          positions.set(id, { x: cursorX, y: contentY + index * (NODE_DIMENSIONS.project.height + 50) });
+        });
+        let nextGroupY = contentY;
+        const staffIds = [...teamIds, ...memberIds];
+        const placeBranch = (rootId: string) => {
+          const nextYByDepth = new Map<number, number>();
+          let groupBottom = nextGroupY;
+          const place = (id: string, depth: number, parentY: number) => {
+            if (positions.has(id)) return;
+            const x = 460 + depth * 340;
+            const y = Math.max(parentY, nextYByDepth.get(depth) ?? nextGroupY);
+            positions.set(id, { x: cursorX + x, y });
+            const bottom = y + heightMap[id] + 50;
+            nextYByDepth.set(depth, bottom);
+            groupBottom = Math.max(groupBottom, bottom);
+            branchWidth = Math.max(branchWidth, x + widthMap[id]);
+            for (const child of reports.get(id) || []) place(child, depth + 1, y);
+          };
+          place(rootId, 0, nextGroupY);
+          nextGroupY = groupBottom;
+        };
+        staffIds.filter((id) => !reportingTargets.has(id)).forEach(placeBranch);
+        staffIds.filter((id) => !positions.has(id)).forEach(placeBranch);
+        positions.set(department.id, {
+          x: cursorX + (branchWidth - NODE_DIMENSIONS.department.width) / 2,
+          y: departmentY,
+        });
+        cursorX += branchWidth + 120;
+        return;
+      }
+
+      const graph = new dagre.graphlib.Graph();
+      graph.setDefaultEdgeLabel(() => ({}));
+      graph.setGraph({ rankdir: 'LR', nodesep: 70, ranksep: 80, align: 'UL' });
+      descendants.forEach((id) => graph.setNode(id, { width: widthMap[id], height: heightMap[id] }));
+      edges.forEach((edge) => {
+        if (edge.type !== 'tether' && graph.hasNode(edge.source) && graph.hasNode(edge.target)) {
+          graph.setEdge(edge.source, edge.target);
+        }
+      });
+      if (descendants.length) dagre.layout(graph);
+      const contentWidth = descendants.length ? graph.graph().width : 0;
+      const branchWidth = Math.max(NODE_DIMENSIONS.department.width, contentWidth);
+      positions.set(department.id, {
+        x: cursorX + (branchWidth - NODE_DIMENSIONS.department.width) / 2,
+        y: departmentY,
+      });
+      descendants.forEach((id) => {
+        const placed = graph.node(id);
+        positions.set(id, { x: cursorX + placed.x - placed.width / 2, y: contentY + placed.y - placed.height / 2 });
+      });
+      cursorX += branchWidth + 120;
+    });
+
+    const first = positions.get(departments[0].id)!;
+    const last = positions.get(departments[departments.length - 1].id)!;
+    positions.set(root.id, {
+      x: (first.x + last.x + NODE_DIMENSIONS.department.width - NODE_DIMENSIONS.rootCeo.width) / 2,
+      y: 0,
+    });
+    layoutedCoreNodes = layoutedCoreNodes.map((node) => ({
+      ...node,
+      position: positions.get(node.id) || node.position,
+    }));
+  }
 
   // Tier 5: Place the bottom strip manually below the lowest team rank
   const finalNodes: Node[] = [...layoutedCoreNodes];

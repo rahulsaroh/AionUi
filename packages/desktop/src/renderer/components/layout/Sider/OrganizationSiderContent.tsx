@@ -33,6 +33,7 @@ import {
 } from '@/renderer/pages/organization/utils/orgRoster';
 
 import organizationStyles from '@/renderer/pages/organization/components/teamChat/TeamChat.module.css';
+import styles from './Sider.module.css';
 import SiderCommandCard from './SiderCommandCard';
 import SiderNavRow from './SiderNavRow';
 import SiderSearchInput from './SiderSearchInput';
@@ -46,9 +47,10 @@ import SiderProjectRow from './SiderProjectRow';
 import SiderMemberRow from './SiderMemberRow';
 import SiderChatRow from './SiderChatRow';
 import SiderEmptyState from './SiderEmptyState';
+import OrgCronJobManager from '@/renderer/pages/organization/components/OrgCronJobManager';
 import type { DepartmentRowAction } from './SiderDepartmentHeader';
 
-import { NetworkTree, AlarmClock, SunOne, Finance, Play, Plus } from '@icon-park/react';
+import { NetworkTree, AlarmClock, SunOne, Finance, Checklist, Plus } from '@icon-park/react';
 
 type OrganizationSiderContentProps = {
   collapsed: boolean;
@@ -88,8 +90,14 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     clearOrgSelection,
     orgViewMode,
     setOrgViewMode,
+    commandCenterTab,
+    setCommandCenterTab,
     selectedConversationId,
     setSelectedConversationId,
+    workingConversationIds = [],
+    openConversationSideBySide,
+    deleteOrgConversation,
+    renameOrgConversation,
     openChat,
     openTeamChat,
     reorderDepartments,
@@ -101,7 +109,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const activeFilter = storeActiveFilter || 'all';
   const setActiveFilter = storeSetActiveFilter || (() => {});
 
-  const [deptSubTabs, setDeptSubTabs] = useState<Record<string, 'teams' | 'projects'>>({});
+  const [deptSubTabs, setDeptSubTabs] = useState<Record<string, 'chats' | 'teams' | 'projects'>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [openingTeamId, setOpeningTeamId] = useState<string | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
@@ -113,6 +121,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const [createDeptModalVisible, setCreateDeptModalVisible] = useState(false);
   const [newDeptName, setNewDeptName] = useState('');
   const [allMembersVisible, setAllMembersVisible] = useState(false);
+  const [showOrgCronJobManager, setShowOrgCronJobManager] = useState(false);
   const [projectModal, setProjectModal] = useState<{
     visible: boolean;
     project: OrgProject | null;
@@ -137,7 +146,8 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const isAutomationsActive = location.pathname === '/scheduled';
   const isTodayActive = location.pathname === '/today';
   const isCostsActive = location.pathname === '/costs';
-  const isPipelineActive = location.pathname.startsWith('/pipeline');
+  const isTasksActive =
+    location.pathname === '/organization' && orgViewMode === 'command_center' && commandCenterTab === 'tasks';
   const organizationMembers = useMemo(() => {
     const fromTeams = hierarchy.departments.flatMap((department) =>
       department.teams.flatMap((team) => {
@@ -206,7 +216,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed.deptSubTabs === 'object') {
-          setDeptSubTabs(parsed.deptSubTabs as Record<string, 'teams' | 'projects'>);
+          setDeptSubTabs(parsed.deptSubTabs as Record<string, 'chats' | 'teams' | 'projects'>);
         }
       }
     } catch {}
@@ -220,7 +230,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     } catch {}
   }, [deptSubTabs]);
 
-  const setDeptSubTab = (deptId: string, tab: 'teams' | 'projects') => {
+  const setDeptSubTab = (deptId: string, tab: 'chats' | 'teams' | 'projects') => {
     setDeptSubTabs((prev) => ({ ...prev, [deptId]: tab }));
   };
 
@@ -460,11 +470,13 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     setSelectedProject(null);
   };
 
-  const handleOpenDepartmentChat = (deptId: string) => {
+  const handleOpenDepartmentChat = (deptId: string, createNew?: boolean) => {
     setSelectedDepartment(deptId);
     setSelectedTeam(null);
     setSelectedProject(null);
-    openChat({ type: 'department_head', id: deptId });
+    openChat(
+      createNew ? { type: 'department_head', id: deptId, createNew: true } : { type: 'department_head', id: deptId }
+    );
     onSessionClick?.();
     void navigate('/organization');
   };
@@ -496,6 +508,13 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     onSessionClick?.();
     void navigate('/organization');
   };
+
+  const getChatRowProps = (conv: OrgConversation) => ({
+    isWorking: workingConversationIds.includes(conv.id),
+    onOpenSideBySide: openConversationSideBySide ? () => openConversationSideBySide(conv.id) : undefined,
+    onDelete: deleteOrgConversation ? () => deleteOrgConversation(conv.id) : undefined,
+    onRename: renameOrgConversation ? (title: string) => renameOrgConversation(conv.id, title) : undefined,
+  });
 
   const toggleMemberCollapse = (key: string) => {
     setCollapsedMemberIds((prev) => {
@@ -551,6 +570,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                     badge={projectId ? undefined : projectName}
                     relativeTime={formatChatTime(conv.timestamp)}
                     onSelect={() => handleSelectConversation(conv.id)}
+                    {...getChatRowProps(conv)}
                   />
                 );
               })
@@ -817,23 +837,21 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
             }}
           />
         </Tooltip>
-        {cronJobs.length > 0 && (
-          <Tooltip
-            {...siderTooltipProps}
-            content={t('team.organization.automations', { defaultValue: 'Org Automations' })}
-            position='right'
-          >
-            <SiderNavRow
-              icon={<AlarmClock size={16} theme='outline' fill='currentColor' />}
-              label=''
-              selected={isAutomationsActive}
-              onClick={() => {
-                onSessionClick?.();
-                void navigate('/scheduled');
-              }}
-            />
-          </Tooltip>
-        )}
+        <Tooltip
+          {...siderTooltipProps}
+          content={t('team.organization.automations', { defaultValue: 'Org Automations' })}
+          position='right'
+        >
+          <SiderNavRow
+            icon={<AlarmClock size={16} theme='outline' fill='currentColor' />}
+            label=''
+            selected={isAutomationsActive}
+            onClick={() => {
+              onSessionClick?.();
+              setShowOrgCronJobManager(true);
+            }}
+          />
+        </Tooltip>
         <Tooltip
           {...siderTooltipProps}
           content={t('today.navTitle', { defaultValue: 'Today — Morning Digest' })}
@@ -866,16 +884,19 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
         </Tooltip>
         <Tooltip
           {...siderTooltipProps}
-          content={t('pipeline.navTitle', { defaultValue: 'Active Pipeline Runs' })}
+          content={t('team.organization.tasks', { defaultValue: 'Tasks' })}
           position='right'
         >
           <SiderNavRow
-            icon={<Play size={16} theme='outline' fill='currentColor' />}
+            icon={<Checklist size={16} theme='outline' fill='currentColor' />}
             label=''
-            selected={isPipelineActive}
+            selected={isTasksActive}
             onClick={() => {
+              setCommandCenterTab('tasks');
+              setOrgViewMode('command_center');
+              clearOrgSelection();
               onSessionClick?.();
-              void navigate('/pipeline/active');
+              void navigate('/organization');
             }}
           />
         </Tooltip>
@@ -944,13 +965,17 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                 content={t('team.organization.newMenuLabel', { defaultValue: 'New…' })}
                 position='right'
               >
-                <button
-                  type='button'
+                <Button
+                  type='text'
+                  size='mini'
                   aria-label={t('team.organization.newMenuLabel', { defaultValue: 'New…' })}
-                  className='flex items-center justify-center size-32px rounded-6px border border-[var(--color-border-2)] bg-fill-1 hover:bg-fill-2 text-t-secondary hover:text-t-primary transition-colors shrink-0 cursor-pointer'
+                  className={classNames(
+                    '!flex items-center justify-center !size-36px !p-0 shrink-0 cursor-pointer',
+                    styles.commandAddBtn
+                  )}
                 >
                   <Plus size={14} theme='outline' fill='currentColor' />
-                </button>
+                </Button>
               </Tooltip>
             </Dropdown>
           </div>
@@ -975,6 +1000,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                       onSessionClick?.();
                       void navigate('/organization');
                     }}
+                    {...getChatRowProps(conv)}
                   />
                 );
               })}
@@ -994,6 +1020,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
             label={t('team.organization.canvas', { defaultValue: 'Organization Canvas' })}
             selected={isCanvasActive}
             badge='Live'
+            isLiveBadge
             onClick={() => {
               setOrgViewMode('canvas');
               setSelectedConversationId(null);
@@ -1002,45 +1029,112 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
               void navigate('/organization');
             }}
           />
-          {cronJobs.length > 0 && (
-            <SiderNavRow
-              icon={<AlarmClock size={14} theme='outline' fill='currentColor' />}
-              label={t('team.organization.automations', { defaultValue: 'Org Automations' })}
-              selected={isAutomationsActive}
-              badgeCount={cronJobs.length}
-              onClick={() => {
-                onSessionClick?.();
-                void navigate('/scheduled');
-              }}
-            />
-          )}
-          <SiderNavRow
-            icon={<SunOne size={14} theme='outline' fill='currentColor' />}
-            label={t('today.navTitle', { defaultValue: 'Today — Morning Digest' })}
-            selected={isTodayActive}
-            onClick={() => {
-              onSessionClick?.();
-              void navigate('/today');
-            }}
-          />
-          <SiderNavRow
-            icon={<Finance size={14} theme='outline' fill='currentColor' />}
-            label={t('costs.navTitle', { defaultValue: 'Costs & Budgets' })}
-            selected={isCostsActive}
-            onClick={() => {
-              onSessionClick?.();
-              void navigate('/costs');
-            }}
-          />
-          <SiderNavRow
-            icon={<Play size={14} theme='outline' fill='currentColor' />}
-            label={t('pipeline.navTitle', { defaultValue: 'Active Runs' })}
-            selected={isPipelineActive}
-            onClick={() => {
-              onSessionClick?.();
-              void navigate('/pipeline/active');
-            }}
-          />
+          <div className='grid grid-cols-4 gap-4px pt-2px'>
+            <Tooltip
+              {...siderTooltipProps}
+              content={t('team.organization.automations', { defaultValue: 'Org Automations' })}
+              position='top'
+            >
+              <Button
+                type='text'
+                size='mini'
+                onClick={() => {
+                  onSessionClick?.();
+                  setShowOrgCronJobManager(true);
+                }}
+                className={classNames(
+                  '!w-full !h-auto !px-4px !py-6px flex flex-col items-center justify-center gap-3px relative min-w-0',
+                  styles.quickLinkPill,
+                  isAutomationsActive && styles.quickLinkPillActive
+                )}
+              >
+                <AlarmClock size={14} theme='outline' fill='currentColor' />
+                <span className='text-10px leading-none truncate w-full text-center'>
+                  {t('team.organization.automationsShort', { defaultValue: 'Jobs' })}
+                </span>
+                {cronJobs.length > 0 && (
+                  <span className='absolute top-2px right-4px text-9px font-semibold text-primary leading-none'>
+                    {cronJobs.length}
+                  </span>
+                )}
+              </Button>
+            </Tooltip>
+            <Tooltip
+              {...siderTooltipProps}
+              content={t('today.navTitle', { defaultValue: 'Today — Morning Digest' })}
+              position='top'
+            >
+              <Button
+                type='text'
+                size='mini'
+                onClick={() => {
+                  onSessionClick?.();
+                  void navigate('/today');
+                }}
+                className={classNames(
+                  '!w-full !h-auto !px-4px !py-6px flex flex-col items-center justify-center gap-3px min-w-0',
+                  styles.quickLinkPill,
+                  isTodayActive && styles.quickLinkPillActive
+                )}
+              >
+                <SunOne size={14} theme='outline' fill='currentColor' />
+                <span className='text-10px leading-none truncate w-full text-center'>
+                  {t('today.shortTitle', { defaultValue: 'Digest' })}
+                </span>
+              </Button>
+            </Tooltip>
+            <Tooltip
+              {...siderTooltipProps}
+              content={t('costs.navTitle', { defaultValue: 'Costs & Budgets' })}
+              position='top'
+            >
+              <Button
+                type='text'
+                size='mini'
+                onClick={() => {
+                  onSessionClick?.();
+                  void navigate('/costs');
+                }}
+                className={classNames(
+                  '!w-full !h-auto !px-4px !py-6px flex flex-col items-center justify-center gap-3px min-w-0',
+                  styles.quickLinkPill,
+                  isCostsActive && styles.quickLinkPillActive
+                )}
+              >
+                <Finance size={14} theme='outline' fill='currentColor' />
+                <span className='text-10px leading-none truncate w-full text-center'>
+                  {t('costs.shortTitle', { defaultValue: 'Costs' })}
+                </span>
+              </Button>
+            </Tooltip>
+            <Tooltip
+              {...siderTooltipProps}
+              content={t('team.organization.tasks', { defaultValue: 'Tasks' })}
+              position='top'
+            >
+              <Button
+                type='text'
+                size='mini'
+                onClick={() => {
+                  setCommandCenterTab('tasks');
+                  setOrgViewMode('command_center');
+                  clearOrgSelection();
+                  onSessionClick?.();
+                  void navigate('/organization');
+                }}
+                className={classNames(
+                  '!w-full !h-auto !px-4px !py-6px flex flex-col items-center justify-center gap-3px min-w-0',
+                  styles.quickLinkPill,
+                  isTasksActive && styles.quickLinkPillActive
+                )}
+              >
+                <Checklist size={14} theme='outline' fill='currentColor' />
+                <span className='text-10px leading-none truncate w-full text-center'>
+                  {t('team.organization.tasks', { defaultValue: 'Tasks' })}
+                </span>
+              </Button>
+            </Tooltip>
+          </div>
         </div>
 
         {/* Search and Filters */}
@@ -1078,10 +1172,20 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
           count={filteredDepartments.length}
           collapsed={collapsedSections.has('departments')}
           onToggle={() => toggleSection('departments')}
+          action={
+            <Button
+              size='mini'
+              type='text'
+              className='!px-4px !h-20px text-10px text-t-secondary hover:text-primary'
+              onClick={() => setCreateDeptModalVisible(true)}
+            >
+              <span>{t('team.organization.addDepartment', { defaultValue: 'Add Department' })}</span>
+            </Button>
+          }
         />
 
         {!collapsedSections.has('departments') && (
-          <div className='flex flex-col gap-2px px-6px mt-2px flex-1 min-h-0'>
+          <div className='flex flex-col gap-8px px-8px mt-4px flex-1 min-h-0'>
             {filteredDepartments.length === 0 ? (
               <SiderEmptyState hasSearchQuery={!!searchQuery} />
             ) : (
@@ -1091,8 +1195,19 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                 const isDeptExpanded = !collapsedDepts.has(dept.id);
                 const deptTeams = allTeams.filter((teamItem) => teamItem.departmentId === dept.id);
                 const deptProjects = projects.filter((p) => p.departmentId === dept.id);
-                const subTab =
-                  deptSubTabs[dept.id] ?? (deptProjects.length > 0 && deptTeams.length === 0 ? 'projects' : 'teams');
+                const subTab = deptSubTabs[dept.id] ?? 'chats';
+                const deptChats = conversations
+                  .filter((c) => {
+                    if (c.departmentId !== dept.id) return false;
+                    const hasContent =
+                      c.messages.length > 0 || c.id === selectedConversationId || c.type === 'team_execution';
+                    if (!hasContent) return false;
+                    if (query) {
+                      return c.title.toLowerCase().includes(query) || Boolean(c.summary?.toLowerCase().includes(query));
+                    }
+                    return true;
+                  })
+                  .toSorted((a, b) => b.timestamp - a.timestamp);
 
                 const sharedCanonicalIds = new Set<string>();
                 deptTeams.forEach((teamItem) =>
@@ -1160,6 +1275,8 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                     onDragEnd={handleDeptDragEnd}
                     className={classNames(
                       'flex flex-col transition-all cursor-grab active:cursor-grabbing',
+                      styles.deptCard,
+                      isSelected && styles.deptCardSelected,
                       draggedDeptId === dept.id && 'opacity-40',
                       deptDropIndicator?.id === dept.id &&
                         deptDropIndicator.position === 'top' &&
@@ -1178,6 +1295,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                       projectsCount={deptProjects.length}
                       subTab={subTab}
                       onOpenChat={() => handleOpenDepartmentChat(dept.id)}
+                      onNewChat={() => handleOpenDepartmentChat(dept.id, true)}
                       onToggleExpand={() => toggleDept(dept.id)}
                       onToggleSubTab={(tab) => setDeptSubTab(dept.id, tab)}
                       onAction={(action: DepartmentRowAction) => {
@@ -1195,8 +1313,49 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                     />
 
                     {isDeptExpanded && (
-                      <div className='flex flex-col gap-1px pl-16px pr-4px py-2px border-l border-[var(--color-border-2)]/40 ml-10px animate-expand'>
-                        {subTab === 'teams' ? (
+                      <div
+                        className={classNames(
+                          'flex flex-col gap-2px px-8px py-6px animate-expand',
+                          styles.deptCardScroll,
+                          styles.customScrollbar
+                        )}
+                      >
+                        {subTab === 'chats' ? (
+                          <>
+                            <SiderSubSectionLabel
+                              label={t('team.organization.chatsTab', { defaultValue: 'Chats' })}
+                              count={deptChats.length}
+                            />
+                            <div className='flex flex-col gap-1px'>
+                              {deptChats.length === 0 ? (
+                                <div className='px-6px py-4px text-10px text-t-tertiary'>
+                                  {t('team.organization.noChatsYet', { defaultValue: 'No chats yet' })}
+                                </div>
+                              ) : (
+                                deptChats.map((conv) => {
+                                  const projName = conv.projectId
+                                    ? projects.find((p) => p.id === conv.projectId)?.name
+                                    : undefined;
+                                  const teamName =
+                                    !projName && conv.teamId
+                                      ? deptTeams.find((tm) => tm.id === conv.teamId)?.name
+                                      : undefined;
+                                  return (
+                                    <SiderChatRow
+                                      key={conv.id}
+                                      conversation={conv}
+                                      isSelected={selectedConversationId === conv.id}
+                                      badge={projName || teamName}
+                                      relativeTime={formatChatTime(conv.timestamp)}
+                                      onSelect={() => handleSelectConversation(conv.id)}
+                                      {...getChatRowProps(conv)}
+                                    />
+                                  );
+                                })
+                              )}
+                            </div>
+                          </>
+                        ) : subTab === 'teams' ? (
                           <>
                             <SiderSubSectionLabel
                               label={t('team.organization.teams', { defaultValue: 'Teams' })}
@@ -1251,6 +1410,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                               isSelected={selectedConversationId === chat.id}
                                               relativeTime={formatChatTime(chat.timestamp)}
                                               onSelect={() => handleSelectConversation(chat.id)}
+                                              {...getChatRowProps(chat)}
                                             />
                                           ))}
                                       </div>
@@ -1380,6 +1540,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                                     setSelectedProject(proj.id);
                                                     handleSelectConversation(conv.id);
                                                   }}
+                                                  {...getChatRowProps(conv)}
                                                 />
                                               );
                                             })}
@@ -1505,6 +1666,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
           ))}
         </div>
       </Modal>
+      <OrgCronJobManager open={showOrgCronJobManager} onClose={() => setShowOrgCronJobManager(false)} />
     </div>
   );
 };
