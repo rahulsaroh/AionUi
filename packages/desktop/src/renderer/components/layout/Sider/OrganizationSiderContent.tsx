@@ -113,6 +113,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const [searchQuery, setSearchQuery] = useState('');
   const [openingTeamId, setOpeningTeamId] = useState<string | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
+  const [collapsedTeamIds, setCollapsedTeamIds] = useState<Set<string>>(new Set());
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(new Set());
   const [collapsedMemberIds, setCollapsedMemberIds] = useState<Set<string>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
@@ -194,6 +195,15 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
       const next = new Set(prev);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
+      return next;
+    });
+  };
+
+  const toggleTeam = (teamId: string) => {
+    setCollapsedTeamIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(teamId)) next.delete(teamId);
+      else next.add(teamId);
       return next;
     });
   };
@@ -1374,6 +1384,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                 filteredTeams.map((team) => {
                                   const tStatus = teamStatus(team);
                                   const isTeamSelected = selectedTeamId === team.id;
+                                  const isTeamExpanded = !collapsedTeamIds.has(team.id);
                                   const teamMembers = teamRoster(team).filter(memberVisible);
                                   return (
                                     <div key={team.id} className='flex flex-col'>
@@ -1382,6 +1393,8 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                         loading={openingTeamId === team.id}
                                         status={tStatus}
                                         isSelected={isTeamSelected}
+                                        isExpanded={isTeamExpanded}
+                                        onToggleExpand={() => toggleTeam(team.id)}
                                         onSelect={() => handleSelectTeam(team.id)}
                                         onEdit={(e) => {
                                           e?.stopPropagation();
@@ -1396,7 +1409,9 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                         }}
                                         siderTooltipProps={siderTooltipProps}
                                       />
-                                      <div className='flex flex-col gap-1px pl-16px'>
+                                      {isTeamExpanded && (
+                                        <>
+                                          <div className='flex flex-col gap-1px pl-16px'>
                                         {conversations
                                           .filter(
                                             (chat) =>
@@ -1435,6 +1450,8 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                             )
                                           )}
                                         </div>
+                                          )}
+                                        </>
                                       )}
                                     </div>
                                   );

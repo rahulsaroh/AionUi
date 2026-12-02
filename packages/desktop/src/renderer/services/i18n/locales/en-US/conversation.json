@@ -524,7 +524,7 @@
     "toolsRequired": "/btw can only answer questions based on what's already in this conversation. It doesn't have access to search, browse, or fetch new information.",
     "error": "Failed to answer the side question."
   },
-  "commandQueue": {
+"commandQueue": {
     "title": "Draft box",
     "clear": "Clear draft box",
     "edit": "Edit",
@@ -558,11 +558,16 @@
     },
     "addToQueue": "Save to Draft box",
     "addToQueueShortcut": "⌘ + Enter / Ctrl + Enter",
-    "midturnBlocked": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
+    "midturnBlocked": "This agent is still working, so the message can't be sent directly. Save it to Draft box and send it later.",
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
-    "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "midturnBlockedSendHint": "This agent is still working, so the message can't be sent directly. Save it to Draft box and send it later.",
+    "addToQueueBusyHint": "Save to Draft box and send it later.",
+    "interruptAndSend": "Interrupt and Send",
+    "saveToQueue": "Save to Queue",
+    "busyTitle": "Agent is Busy",
+    "busyMessage": "The agent is currently working. What would you like to do?",
+"busyOptions": "Choose \"Interrupt and Send\" to stop the current response and send your message immediately, or \"Save to Queue\" to send it after the current response finishes."
   },
   "contextUsage": {
     "usageDetails": "Usage details",

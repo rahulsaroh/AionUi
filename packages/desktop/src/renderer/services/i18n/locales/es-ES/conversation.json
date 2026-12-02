@@ -563,7 +563,12 @@
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
     "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "addToQueueBusyHint": "Guárdalo en la bandeja de borradores y envíalo más tarde.",
+    "interruptAndSend": "Interrumpir y enviar",
+    "saveToQueue": "Guardar en cola",
+    "busyTitle": "Agente ocupado",
+    "busyMessage": "El agente está trabajando actualmente. ¿Qué te gustaría hacer?",
+    "busyOptions": "Elige \"Interrumpir y enviar\" para detener la respuesta actual y enviar tu mensaje inmediatamente, o \"Guardar en cola\" para enviarlo después de que termine la respuesta actual."
   },
   "contextUsage": {
     "usageDetails": "Detalles de uso",

@@ -570,7 +570,12 @@
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
     "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "addToQueueBusyHint": "Сохраните в черновики и отправьте позже.",
+    "interruptAndSend": "Прервать и отправить",
+    "saveToQueue": "Сохранить в очередь",
+    "busyTitle": "Агент занят",
+    "busyMessage": "Агент в данный момент работает. Что вы хотите сделать?",
+    "busyOptions": "Выберите \"Прервать и отправить\", чтобы остановить текущий ответ и отправить сообщение немедленно, или \"Сохранить в очередь\", чтобы отправить его после завершения текущего ответа."
   },
   "contextUsage": {
     "usageDetails": "Подробности использования",

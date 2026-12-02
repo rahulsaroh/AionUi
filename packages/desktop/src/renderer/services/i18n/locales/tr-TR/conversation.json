@@ -547,7 +547,12 @@
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
     "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "addToQueueBusyHint": "Taslak kutusuna kaydedin ve daha sonra gönderin.",
+    "interruptAndSend": "Kesintiye uğrat ve gönder",
+    "saveToQueue": "Kuyruğa kaydet",
+    "busyTitle": "Ajan Meşgul",
+    "busyMessage": "Ajan şu anda çalışıyor. Ne yapmak istersiniz?",
+    "busyOptions": "\"Kesintiye uğrat ve gönder\" seçerseniz mevcut yanıt durdurulur ve mesajınız hemen gönderilir, \"Kuyruğa kaydet\" seçerseniz mevcut yanıt tamamlandıktan sonra mesajınız gönderilir."
   },
   "contextUsage": {
     "usageDetails": "Kullanım ayrıntıları",

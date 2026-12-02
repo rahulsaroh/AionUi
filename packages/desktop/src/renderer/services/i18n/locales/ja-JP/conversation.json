@@ -561,8 +561,13 @@
     "midturnBlocked": "このエージェントが応答中は割り込みができません。「下書きボックスに追加」をご利用ください。",
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
-    "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "midturnBlockedSendHint": "このエージェントが応答中は割り込みができません。「下書きボックスに追加」をご利用ください。",
+    "addToQueueBusyHint": "下書きボックスに保存して後で送信します。",
+    "interruptAndSend": "割り込んで送信",
+    "saveToQueue": "キューに保存",
+    "busyTitle": "エージェントが作業中",
+    "busyMessage": "エージェントが現在作業中です。どうしますか？",
+    "busyOptions": "「割り込んで送信」を選ぶと現在の応答を中断して即座にメッセージを送信し、「キューに保存」を選ぶと現在の応答が完了後に送信されます。"
   },
   "contextUsage": {
     "usageDetails": "使用量の詳細",

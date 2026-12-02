@@ -562,7 +562,12 @@
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
     "midturnBlockedSendHint": "当前 Agent 正在处理，暂时不能直接发送。可以先存到草稿箱，稍后发送。",
-    "addToQueueBusyHint": "先存到草稿箱，稍后发送。"
+    "addToQueueBusyHint": "先存到草稿箱，稍后发送。",
+    "interruptAndSend": "打断并发送",
+    "saveToQueue": "存入队列",
+    "busyTitle": "Agent 正忙",
+    "busyMessage": "Agent 正在处理中。您想怎么做？",
+    "busyOptions": "选择\"打断并发送\"可停止当前回复并立即发送消息，或选择\"存入队列\"在当前回复完成后发送。"
   },
   "contextUsage": {
     "usageDetails": "用量详情",

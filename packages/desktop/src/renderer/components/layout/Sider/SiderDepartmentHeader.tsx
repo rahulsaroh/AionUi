@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { Button, Dropdown, Menu, Tooltip } from '@arco-design/web-react';
-import { Down, MessageOne, MoreOne, Right } from '@icon-park/react';
+import { Down, Folder, MessageOne, MoreOne, Peoples, Right } from '@icon-park/react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { SiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
@@ -80,6 +80,28 @@ export const SiderDepartmentHeader: React.FC<SiderDepartmentHeaderProps> = ({
     </Menu>
   );
 
+  const subTabs: Array<{
+    key: 'chats' | 'teams' | 'projects';
+    label: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      key: 'chats',
+      label: t('team.organization.chatsTab'),
+      icon: <MessageOne size={12} theme='outline' />,
+    },
+    {
+      key: 'teams',
+      label: t('team.organization.teammates'),
+      icon: <Peoples size={12} theme='outline' />,
+    },
+    {
+      key: 'projects',
+      label: t('team.organization.projectsTab', { defaultValue: 'Projects' }),
+      icon: <Folder size={12} theme='outline' />,
+    },
+  ];
+
   return (
     <div
       onClick={(e) => {
@@ -139,70 +161,33 @@ export const SiderDepartmentHeader: React.FC<SiderDepartmentHeaderProps> = ({
       </div>
       <div className='flex items-center gap-4px shrink-0'>
         <div className='flex items-center bg-[var(--bg-2)] border border-[var(--color-border-2)] rounded-6px p-1px shrink-0'>
-          <Button
-            type='text'
-            size='mini'
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSubTab('chats');
-            }}
-            className={classNames(
-              '!px-6px !py-0 !h-18px text-10px rounded-4px',
-              subTab === 'chats'
-                ? '!bg-[var(--color-fill-3)] !text-t-primary !font-semibold'
-                : '!bg-transparent !text-t-tertiary'
-            )}
-            aria-pressed={subTab === 'chats'}
-          >
-            {t('team.organization.chatsTab')}
-          </Button>
-          <Button
-            type='text'
-            size='mini'
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSubTab('teams');
-            }}
-            className={classNames(
-              '!px-6px !py-0 !h-18px text-10px transition-colors shrink-0 rounded-4px leading-none border-none',
-              subTab === 'teams'
-                ? '!bg-[var(--color-fill-3)] !text-t-primary !font-semibold'
-                : '!bg-transparent !text-t-tertiary hover:!text-t-primary'
-            )}
-            aria-pressed={subTab === 'teams'}
-          >
-            {t('team.organization.teammates')}
-          </Button>
-          <Button
-            type='text'
-            size='mini'
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSubTab('projects');
-            }}
-            className={classNames(
-              '!px-6px !py-0 !h-18px text-10px transition-colors shrink-0 rounded-4px leading-none border-none',
-              subTab === 'projects'
-                ? '!bg-[var(--color-fill-3)] !text-t-primary !font-semibold'
-                : '!bg-transparent !text-t-tertiary hover:!text-t-primary'
-            )}
-            aria-pressed={subTab === 'projects'}
-          >
-            {t('team.organization.projectsTab', { defaultValue: 'Projects' })}
-          </Button>
+          {subTabs.map((tab) => {
+            const isActive = subTab === tab.key;
+            return (
+              <Tooltip key={tab.key} {...siderTooltipProps} content={tab.label} position='top'>
+                <Button
+                  type='text'
+                  size='mini'
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSubTab(tab.key);
+                  }}
+                  className={classNames(
+                    '!px-5px !py-0 !h-18px !min-w-20px flex items-center justify-center transition-colors shrink-0 rounded-4px leading-none border-none',
+                    isActive
+                      ? '!bg-[var(--color-fill-3)] !text-t-primary'
+                      : '!bg-transparent !text-t-tertiary hover:!text-t-primary'
+                  )}
+                  aria-label={tab.label}
+                  aria-pressed={isActive}
+                >
+                  {tab.icon}
+                </Button>
+              </Tooltip>
+            );
+          })}
         </div>
-        <div className='flex items-center gap-2px shrink-0' onClick={(e) => e.stopPropagation()}>
-          <Tooltip {...siderTooltipProps} content={talkToHeadLabel} position='top'>
-            <Button
-              type='text'
-              size='mini'
-              onClick={() => onOpenChat()}
-              className='!p-0 !h-20px !w-18px flex items-center justify-center text-t-tertiary hover:text-primary transition-colors shrink-0 border-none opacity-75 group-hover:opacity-100'
-              aria-label={`${talkToHeadLabel}: ${department.name}`}
-            >
-              <MessageOne size={13} theme='outline' />
-            </Button>
-          </Tooltip>
+        <div className='flex items-center shrink-0' onClick={(e) => e.stopPropagation()}>
           <Dropdown trigger='click' position='br' droplist={menu}>
             <Button
               type='text'

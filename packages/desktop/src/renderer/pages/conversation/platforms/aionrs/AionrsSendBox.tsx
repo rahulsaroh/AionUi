@@ -49,7 +49,7 @@ import { type ChatFileRef, isChatFileRef, uploadFileRef } from '@/common/types/c
 import { localSelectionItems, mergeFileSelectionItems } from '@/renderer/utils/file/fileSelection';
 import { collectChatFileRefs, splitChatFileRefs } from '@/renderer/utils/file/messageFiles';
 import type { AgentModeOption } from '@/renderer/utils/model/agentTypes';
-import { Button, Message, Tag, Tooltip } from '@arco-design/web-react';
+import { Button, Message, Modal, Tag, Tooltip } from '@arco-design/web-react';
 import { Brain, Lightning, MagicHat, Shield } from '@icon-park/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -417,18 +417,23 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
   const [selectedSessions, setSelectedSessions] = useState<SessionRef[]>([]);
   const { enabled: crossSessionEnabled } = useCrossSessionMessageEnabled();
 
-  // aionrs backends never support mid-turn delivery: while the agent is
+// aionrs backends never support mid-turn delivery: while the agent is
   // replying, sending is hard-blocked with a toast instead of implicitly
   // enqueuing. The only way to queue a message while busy is the explicit
   // "add to queue" entry (handleAddToQueue below).
+  const [showBusyConfirm, setShowBusyConfirm] = useState(false);
+  const [pendingMessage, setPendingMessage] = useState<string>('');
+  const [pendingFiles, setPendingFiles] = useState<ChatFileRef[]>([]);
+  const [pendingSessions, setPendingSessions] = useState<SessionRef[]>([]);
+
   const onSendHandler = async (message: string): Promise<void | false> => {
     if (isBusy) {
-      Message.warning(
-        t('conversation.commandQueue.midturnBlocked', {
-          defaultValue:
-            'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
-        })
-      );
+      const filesToSend = collectChatFileRefs(uploadFile, atPath);
+      const sessions = selectedSessions.length > 0 ? selectedSessions : undefined;
+      setPendingMessage(message);
+      setPendingFiles(filesToSend);
+      setPendingSessions(sessions);
+      setShowBusyConfirm(true);
       return false;
     }
 
@@ -439,6 +444,36 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
     emitter.emit('aionrs.selected.file.clear');
     await executeCommand({ input: message, files: filesToSend, sessions });
   };
+
+  const handleBusyConfirmQueue = useCallback(async () => {
+    if (!pendingMessage) return;
+    enqueue({
+      input: pendingMessage,
+      files: pendingFiles,
+      sessions: pendingSessions.length > 0 ? pendingSessions : undefined,
+    });
+    clearFiles();
+    setSelectedSessions([]);
+    emitter.emit('aionrs.selected.file.clear');
+    setShowBusyConfirm(false);
+    setPendingMessage('');
+    setPendingFiles([]);
+    setPendingSessions([]);
+  }, [pendingMessage, pendingFiles, pendingSessions, enqueue, clearFiles]);
+
+  const handleBusyConfirmInterrupt = useCallback(async () => {
+    if (!pendingMessage || !teamRuntime?.onInterruptSend) return;
+    const input = pendingMessage;
+    const files = pendingFiles;
+    clearFiles();
+    setSelectedSessions([]);
+    emitter.emit('aionrs.selected.file.clear');
+    setShowBusyConfirm(false);
+    setPendingMessage('');
+    setPendingFiles([]);
+    setPendingSessions([]);
+    await teamRuntime.onInterruptSend({ input, files });
+  }, [pendingMessage, pendingFiles, teamRuntime, clearFiles]);
 
   const [interrupting, setInterrupting] = useState(false);
   const handleInterruptSend = async () => {
@@ -929,7 +964,7 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
               })
             : t('conversation.commandQueue.addToQueue', { defaultValue: 'Save to Draft box' })
         }
-        allowSendWhileLoading
+        allowSendWhileLoading={true}
         sendButtonPrefix={
           <>
             {teamRuntime?.onInterruptSend && content.trim() && (
@@ -956,6 +991,26 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
           />
           {attachHiddenInput}
         </>
+      )}
+      {showBusyConfirm && (
+        <Modal
+          visible={showBusyConfirm}
+          onOk={() => handleBusyConfirmInterrupt()}
+          onCancel={() => handleBusyConfirmQueue()}
+          okText={t('conversation.commandQueue.interruptAndSend', { defaultValue: 'Interrupt and Send' })}
+          cancelText={t('conversation.commandQueue.saveToQueue', { defaultValue: 'Save to Queue' })}
+          title={t('conversation.commandQueue.busyTitle', { defaultValue: 'Agent is Busy' })}
+          content={
+            <>
+              <p>{t('conversation.commandQueue.busyMessage', { defaultValue: 'The agent is currently working. What would you like to do?' })}</p>
+              <p style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-3)' }}>
+                {t('conversation.commandQueue.busyOptions', { defaultValue: 'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.' })}
+              </p>
+            </>
+          }
+          width={480}
+          destroyOnClose
+        />
       )}
     </div>
   );

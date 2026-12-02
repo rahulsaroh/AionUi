@@ -176,6 +176,23 @@ const isStaleCompletedRuntimeSummary = (
   metadata.lastCompletedTurnId === runtime.turn_id &&
   runtime.is_processing === true;
 
+// Update isProcessing from stream events (thought, start, tool_group, content, finish)
+// This keeps the store in sync with real-time processing state for conversation switches
+export const updateStreamProcessingConversationRuntimeView = (
+  conversation_id: string,
+  isProcessing: boolean
+): ConversationRuntimeViewLogEntry[] => {
+  const previous = runtimeViews.get(conversation_id);
+  if (!previous) {
+    return [];
+  }
+  const view = {
+    ...previous,
+    isProcessing,
+  };
+  return setConversationRuntimeSnapshot(conversation_id, withLogs(view));
+};
+
 const withLogs = (
   view: ConversationRuntimeView,
   logs: ConversationRuntimeViewLogEntry[] = []

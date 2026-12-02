@@ -562,7 +562,12 @@
     "enterShortcut": "Enter",
     "actionMode": "Choose send action",
     "midturnBlockedSendHint": "This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.",
-    "addToQueueBusyHint": "Save to Draft box and send it later."
+    "addToQueueBusyHint": "در جعبه پیش‌نویس ذخیره کرده و بعداً بفرستید.",
+    "interruptAndSend": "متوقف و بفرست",
+    "saveToQueue": "در صف ذخیره کن",
+    "busyTitle": "عامل مشغول است",
+    "busyMessage": "عامل در حال حاضر در حال کار است. شما چه کار می‌خواهید انجام دهید؟",
+    "busyOptions": "اگر \"متوقف و بفرست\" را انتخاب کنید، پاسخ فعلی متوقف شده و پیام شما بلافاصله ارسال می‌شود، یا اگر \"در صف ذخیره کن\" را انتخاب کنید، پس از اتمام پاسخ فعلی ارسال خواهد شد."
   },
   "contextUsage": {
     "usageDetails": "جزئیات مصرف",
