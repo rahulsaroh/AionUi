@@ -83,7 +83,11 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
       const response = await fetch(`http://127.0.0.1:${port}/api/org-tool`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: 'move_department', args: { departmentId: 'dept', folder: masterRoot }, role: 'ceo' }),
+        body: JSON.stringify({
+          tool: 'move_department',
+          args: { departmentId: 'dept', folder: masterRoot },
+          role: 'ceo',
+        }),
         signal: AbortSignal.timeout(2000),
       });
       expect(response.ok).toBe(true);

@@ -12,6 +12,7 @@ import { initWindowControlsBridge } from './windowControlsBridge';
 import { initNotificationBridge } from './notificationBridge';
 import { initWebuiBridge } from './webuiBridge';
 import { initThemeBridge } from './themeBridge';
+import { initTailscaleBridge } from './tailscaleBridge';
 import { registerBrowserService } from '../services/browserService';
 import { registerBrowserBridge } from './browserBridge';
 import { registerDesktopControlBridge } from './desktopControlBridge';
@@ -34,6 +35,7 @@ export function initAllBridges(_deps: BridgeDependencies = {}): void {
   initSystemSettingsBridge();
   initNotificationBridge();
   initWebuiBridge();
+  initTailscaleBridge();
   initThemeBridge();
   registerBrowserService();
   registerBrowserBridge();
@@ -58,9 +60,10 @@ export {
   initNotificationBridge,
   initSystemSettingsBridge,
   initThemeBridge,
+  initTailscaleBridge,
   initUpdateBridge,
-  initWindowControlsBridge,
   initWebuiBridge,
+  initWindowControlsBridge,
 };
 export { registerWindowMaximizeListeners } from './windowControlsBridge';
 export const disposeAllTeamSessions = (): Promise<void> => Promise.resolve();

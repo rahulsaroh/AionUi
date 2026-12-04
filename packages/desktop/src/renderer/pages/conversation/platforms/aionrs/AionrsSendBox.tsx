@@ -417,7 +417,7 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
   const [selectedSessions, setSelectedSessions] = useState<SessionRef[]>([]);
   const { enabled: crossSessionEnabled } = useCrossSessionMessageEnabled();
 
-// aionrs backends never support mid-turn delivery: while the agent is
+  // aionrs backends never support mid-turn delivery: while the agent is
   // replying, sending is hard-blocked with a toast instead of implicitly
   // enqueuing. The only way to queue a message while busy is the explicit
   // "add to queue" entry (handleAddToQueue below).
@@ -431,9 +431,12 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
       const filesToSend = collectChatFileRefs(uploadFile, atPath);
       const sessions = selectedSessions.length > 0 ? selectedSessions : undefined;
       if (!teamRuntime?.onInterruptSend) {
-        Message.warning(t('conversation.commandQueue.midturnBlocked', {
-          defaultValue: 'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
-        }));
+        Message.warning(
+          t('conversation.commandQueue.midturnBlocked', {
+            defaultValue:
+              'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
+          })
+        );
         return false;
       }
       setPendingMessage(message);
@@ -1008,9 +1011,16 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
           title={t('conversation.commandQueue.busyTitle', { defaultValue: 'Agent is Busy' })}
           style={{ width: 480 }}
         >
-          <p>{t('conversation.commandQueue.busyMessage', { defaultValue: 'The agent is currently working. What would you like to do?' })}</p>
+          <p>
+            {t('conversation.commandQueue.busyMessage', {
+              defaultValue: 'The agent is currently working. What would you like to do?',
+            })}
+          </p>
           <p style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-3)' }}>
-            {t('conversation.commandQueue.busyOptions', { defaultValue: 'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.' })}
+            {t('conversation.commandQueue.busyOptions', {
+              defaultValue:
+                'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.',
+            })}
           </p>
         </Modal>
       )}

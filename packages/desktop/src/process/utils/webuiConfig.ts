@@ -215,13 +215,18 @@ const toDesktopHandle = (handle: WebHostHandle, allowRemote: boolean): DesktopWe
  * Shared by the boot-time auto-restore path and the interactive
  * Settings → "Enable WebUI" IPC handler.
  */
-export async function startDesktopWebUI(opts: { port?: number; allowRemote?: boolean }): Promise<DesktopWebUIHandle> {
+export async function startDesktopWebUI(opts: {
+  port?: number;
+  allowRemote?: boolean;
+  bindAddress?: string;
+}): Promise<DesktopWebUIHandle> {
   // If already running, tear down first so we honour the new port / allowRemote.
   if (currentHandle) {
     await stopDesktopWebUI();
   }
 
   const allowRemote = opts.allowRemote === true;
+  const bindAddress = opts.bindAddress || (allowRemote ? '0.0.0.0' : '127.0.0.1');
   const preferredPort = parsePortValue(opts.port) ?? DEFAULT_WEBUI_PORT;
   const sysDir = getSystemDir();
 
@@ -247,6 +252,7 @@ export async function startDesktopWebUI(opts: { port?: number; allowRemote?: boo
     staticDir: path.join(__dirname, '../renderer'),
     port: preferredPort,
     allowRemote,
+    bindAddress,
     // Must align with the desktop IPC path's backend dataDir (src/index.ts), otherwise
     // users see divergent SQLite state between desktop app and bundled WebUI.
     dataDir: getDataPath(),

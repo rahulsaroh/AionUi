@@ -127,7 +127,8 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
       const targetResolved = path.resolve(targetPath);
       const rootResolved = path.resolve(root);
       const relative = path.relative(tempMasterRoot, rootResolved);
-      const allowed = !relative.startsWith('..') && !path.isAbsolute(relative) && targetResolved.startsWith(rootResolved);
+      const allowed =
+        !relative.startsWith('..') && !path.isAbsolute(relative) && targetResolved.startsWith(rootResolved);
       return {
         allowed,
         reason: allowed ? undefined : `Target "${targetResolved}" is outside "${rootResolved}".`,
@@ -374,10 +375,12 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
       return true;
     });
     vi.spyOn(org, 'loadData').mockImplementation(async (key) => persisted.get(key) ?? null);
-    const change = vi.spyOn(org, 'departmentFolder')
+    const change = vi
+      .spyOn(org, 'departmentFolder')
       .mockResolvedValueOnce({ success: false, error: 'Temporary copy error' })
       .mockResolvedValue({ success: true, folder: destination, moved: true });
-    const updateTeam = vi.spyOn(ipcBridge.team.updateTeam, 'invoke')
+    const updateTeam = vi
+      .spyOn(ipcBridge.team.updateTeam, 'invoke')
       .mockRejectedValueOnce(new Error('Temporary backend error'))
       .mockResolvedValue(undefined);
 

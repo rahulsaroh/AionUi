@@ -3234,10 +3234,15 @@ function departmentBranch(departmentId: string): Set<string> {
 export function relocateDepartmentInStore(departmentId: string, folder: string, resume = false) {
   return enqueueOrgMutation(async () => {
     const previous = await readDepartmentMove();
-    const department = globalState.hierarchy.departments.find((item) => item.id === (resume ? previous?.departmentId : departmentId));
+    const department = globalState.hierarchy.departments.find(
+      (item) => item.id === (resume ? previous?.departmentId : departmentId)
+    );
     const requested = resume ? previous?.folder : folder.trim();
     if (!department || !requested || (resume && departmentId && departmentId !== department.id)) {
-      return { success: false, error: resume ? 'No matching department move to resume.' : 'A department and destination are required.' };
+      return {
+        success: false,
+        error: resume ? 'No matching department move to resume.' : 'A department and destination are required.',
+      };
     }
     if (previous && (previous.departmentId !== department.id || previous.folder !== requested)) {
       return { success: false, error: 'Another department move is pending. Resume that move first.' };
@@ -3273,12 +3278,10 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
       return { ...result, resumable: !result.cancelled };
     }
     const { folder: destination, moved } = result;
-    const orgProjects = globalState.activeScope === 'organization'
-      ? globalState.projects
-      : projectsByScope.organization || [];
-    const orgChats = globalState.activeScope === 'organization'
-      ? globalState.conversations
-      : conversationsByScope.organization || [];
+    const orgProjects =
+      globalState.activeScope === 'organization' ? globalState.projects : projectsByScope.organization || [];
+    const orgChats =
+      globalState.activeScope === 'organization' ? globalState.conversations : conversationsByScope.organization || [];
 
     function relocate<T extends string | null | undefined>(value: T): T | string {
       return value && moved ? rebaseDepartmentPath(value, source!, destination) : value;
@@ -3329,7 +3332,9 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
     const branchTeams = departments.filter((item) => branch.has(item.id)).flatMap((item) => item.teams);
     const branchProjects = projects.filter((project) => branch.has(project.departmentId));
     const assignedMemberIds = new Set([
-      ...branchTeams.flatMap((team) => [...team.specialistMembers, ...(team.members || []), team.teamLeadAgent].map((member) => member.id)),
+      ...branchTeams.flatMap((team) =>
+        [...team.specialistMembers, ...(team.members || []), team.teamLeadAgent].map((member) => member.id)
+      ),
       ...branchProjects.flatMap((project) => project.memberIds || []),
     ]);
     const members = moved
@@ -3353,7 +3358,13 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
       moved && members.length ? ipcBridge.org.saveMembers(members) : true,
     ]);
     if (saved.includes(false)) {
-      return { success: false, folder: destination, moved, resumable: true, error: 'Could not save all workspace bindings. Say resume to retry.' };
+      return {
+        success: false,
+        folder: destination,
+        moved,
+        resumable: true,
+        error: 'Could not save all workspace bindings. Say resume to retry.',
+      };
     }
 
     const runtimeUpdates = new Map<string, string>();
@@ -3361,13 +3372,15 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
     if (moved) {
       const bindings = [...branchTeams, ...branchProjects];
       const departmentFolders = new Map(departments.map((item) => [item.id, item.workspacePath]));
-      const destinations = new Map(bindings.map((binding) => [
-        binding.id,
-        binding.workspacePath ||
-          binding.workspacePaths?.[0] ||
-          ('path' in binding ? binding.path : undefined) ||
-          departmentFolders.get(binding.departmentId),
-      ]));
+      const destinations = new Map(
+        bindings.map((binding) => [
+          binding.id,
+          binding.workspacePath ||
+            binding.workspacePaths?.[0] ||
+            ('path' in binding ? binding.path : undefined) ||
+            departmentFolders.get(binding.departmentId),
+        ])
+      );
       for (const binding of bindings) {
         const workspace = destinations.get(binding.id);
         if (binding.backendTeamId && workspace) runtimeUpdates.set(binding.backendTeamId, workspace);
@@ -3379,7 +3392,8 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
             ? destinations.get(chat.teamId)
             : departments.find((item) => item.id === chat.departmentId && branch.has(item.id))?.workspacePath;
         if (chat.backendTeamId && workspace) runtimeUpdates.set(chat.backendTeamId, workspace);
-        else if (chat.backendConversationId && workspace) conversationUpdates.set(chat.backendConversationId, workspace);
+        else if (chat.backendConversationId && workspace)
+          conversationUpdates.set(chat.backendConversationId, workspace);
       }
     }
     const complete = new Set(move.completedRuntimeUpdates);
@@ -3393,11 +3407,13 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
         run: () => ipcBridge.conversation.update.invoke({ id, updates: { extra: { workspace } }, merge_extra: true }),
       })),
     ].filter((update) => !complete.has(update.key));
-    const results = await Promise.allSettled(updates.map(async (update) => {
-      const saved = await update.run();
-      if (saved === false) throw new Error('The runtime did not save the new workspace.');
-      complete.add(update.key);
-    }));
+    const results = await Promise.allSettled(
+      updates.map(async (update) => {
+        const saved = await update.run();
+        if (saved === false) throw new Error('The runtime did not save the new workspace.');
+        complete.add(update.key);
+      })
+    );
     const runtimeUpdateFailures = results.filter((update) => update.status === 'rejected').length;
     await saveStoredWithRetry(
       STORAGE_KEYS.DEPARTMENT_MOVE,
@@ -3409,7 +3425,9 @@ export function relocateDepartmentInStore(departmentId: string, folder: string, 
       moved,
       recoveryFolder: result.recoveryFolder,
       runtimeUpdateFailures,
-      ...(runtimeUpdateFailures ? { resumable: true, error: 'Files moved. Say resume to retry the remaining runtime workspace updates.' } : {}),
+      ...(runtimeUpdateFailures
+        ? { resumable: true, error: 'Files moved. Say resume to retry the remaining runtime workspace updates.' }
+        : {}),
     };
   });
 }

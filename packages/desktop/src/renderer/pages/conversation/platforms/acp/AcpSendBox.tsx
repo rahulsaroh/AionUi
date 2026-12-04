@@ -442,7 +442,7 @@ Please check your local CLI tool authentication status`,
   const [selectedSessions, setSelectedSessions] = useState<SessionRef[]>([]);
   const { enabled: crossSessionEnabled } = useCrossSessionMessageEnabled();
 
-// Supporting agents (mid-turn delivery) send immediately, busy or not.
+  // Supporting agents (mid-turn delivery) send immediately, busy or not.
   // Non-supporting agents can no longer send while the agent is replying —
   // that path is hard-blocked with a toast; the only way to queue a message
   // while busy is the explicit "add to queue" entry (handleAddToQueue below).
@@ -456,9 +456,12 @@ Please check your local CLI tool authentication status`,
       const allFiles = collectChatFileRefs(uploadFile, atPath);
       const sessions = selectedSessions.length > 0 ? selectedSessions : undefined;
       if (!teamRuntime?.onInterruptSend) {
-        Message.warning(t('conversation.commandQueue.midturnBlocked', {
-          defaultValue: 'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
-        }));
+        Message.warning(
+          t('conversation.commandQueue.midturnBlocked', {
+            defaultValue:
+              'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
+          })
+        );
         return false;
       }
       setPendingMessage(message);
@@ -1025,9 +1028,16 @@ Please check your local CLI tool authentication status`,
           title={t('conversation.commandQueue.busyTitle', { defaultValue: 'Agent is Busy' })}
           style={{ width: 480 }}
         >
-          <p>{t('conversation.commandQueue.busyMessage', { defaultValue: 'The agent is currently working. What would you like to do?' })}</p>
+          <p>
+            {t('conversation.commandQueue.busyMessage', {
+              defaultValue: 'The agent is currently working. What would you like to do?',
+            })}
+          </p>
           <p style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-3)' }}>
-            {t('conversation.commandQueue.busyOptions', { defaultValue: 'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.' })}
+            {t('conversation.commandQueue.busyOptions', {
+              defaultValue:
+                'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.',
+            })}
           </p>
         </Modal>
       )}

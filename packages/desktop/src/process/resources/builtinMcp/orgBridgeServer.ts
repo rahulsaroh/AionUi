@@ -777,7 +777,6 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       return { success: false, error: 'create_department requires "name" and "folder".' };
     }
     broadcastOrgLiveStep({ step: `Creating department: ${args.name}`, tool, args });
-
   }
 
   if (tool === 'move_department' && role !== 'ceo') {

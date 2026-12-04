@@ -88,6 +88,7 @@ export function initWebuiBridge(): void {
     const handle = await startDesktopWebUI({
       port: params?.port,
       allowRemote: params?.allowRemote,
+      bindAddress: params?.bindAddress,
     });
     ipcBridge.webui.statusChanged.emit({
       running: true,

@@ -14,7 +14,10 @@ import { sumTokenUsages } from '@/common/chat/tokenUsage';
 import type { TChatConversation, TokenUsageBreakdown, TokenUsageData } from '@/common/config/storage';
 import { useMergeLiveMessage } from '@/renderer/pages/conversation/Messages/hooks';
 import { logStreamTerminalObserved } from '@/renderer/pages/conversation/runtime/useConversationRuntimeView';
-import { updateStreamProcessingConversationRuntimeView, getConversationRuntimeViewSnapshot } from "@/renderer/pages/conversation/runtime/conversationRuntimeViewStore";
+import {
+  updateStreamProcessingConversationRuntimeView,
+  getConversationRuntimeViewSnapshot,
+} from '@/renderer/pages/conversation/runtime/conversationRuntimeViewStore';
 import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
 import { isConversationProcessing } from '@/renderer/pages/conversation/utils/conversationRuntime';
 import { beginConversationTurn, endConversationTurn } from '@/renderer/pages/conversation/utils/conversationTurnClock';

@@ -63,6 +63,7 @@ const QRCodeSVGLazy = React.lazy(async () => {
   const mod = await import('qrcode.react');
   return { default: mod.QRCodeSVG };
 });
+const TailscaleSection = React.lazy(() => import('./TailscaleSection'));
 
 const DESKTOP_WEBUI_ENABLED_KEY = 'webui.desktop.enabled';
 const DESKTOP_WEBUI_ALLOW_REMOTE_KEY = 'webui.desktop.allowRemote';
@@ -796,6 +797,13 @@ const WebuiModalContent: React.FC = () => {
             </>
           )}
         </div>
+
+        {/* Tailscale VPN Section */}
+        <Suspense
+          fallback={<div className='px-[12px] md:px-[28px] text-13px text-t-secondary'>{t('common.loading')}</div>}
+        >
+          <TailscaleSection />
+        </Suspense>
       </div>
     </AionScrollArea>
   );

@@ -6,7 +6,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { getOrgStoreSnapshot, resetOrgStoreForTesting, useOrgStore, touchNodeActivity } from '@/renderer/pages/organization/store/useOrgStore';
+import {
+  getOrgStoreSnapshot,
+  resetOrgStoreForTesting,
+  useOrgStore,
+  touchNodeActivity,
+} from '@/renderer/pages/organization/store/useOrgStore';
 import { OrgDelegationEngine } from '@/renderer/pages/organization/utils/orgDelegationEngine';
 import { ipcBridge } from '@/common';
 

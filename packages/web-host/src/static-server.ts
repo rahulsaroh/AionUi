@@ -20,6 +20,7 @@ export type StaticServerOptions = {
   backendPort: number;
   port?: number;
   allowRemote?: boolean;
+  bindAddress?: string;
 };
 
 export type StaticServerHandle = {
@@ -176,7 +177,7 @@ function peekWsRoute(buf: Buffer): boolean | null {
 export async function startStaticServer(opts: StaticServerOptions): Promise<StaticServerHandle> {
   const port = opts.port ?? DEFAULT_PORT;
   const allowRemote = opts.allowRemote === true;
-  const host = allowRemote ? '0.0.0.0' : '127.0.0.1';
+  const host = opts.bindAddress ?? (allowRemote ? '0.0.0.0' : '127.0.0.1');
 
   // The HTTP server listens only on loopback — user traffic hits the outer
   // net.Server first. We route to this server for everything except WS

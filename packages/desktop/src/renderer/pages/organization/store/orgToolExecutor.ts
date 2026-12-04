@@ -592,7 +592,11 @@ export async function executeOrgToolInStore(
 
       case 'move_department': {
         if (meta?.role !== 'ceo') throw new Error('Only the Root CEO can move a department.');
-        return await relocateDepartmentInStore(String(args.departmentId || ''), String(args.folder || ''), args.resume === true);
+        return await relocateDepartmentInStore(
+          String(args.departmentId || ''),
+          String(args.folder || ''),
+          args.resume === true
+        );
       }
 
       case 'create_department': {
@@ -738,7 +742,12 @@ export async function executeOrgToolInStore(
           const activeScope = liveStore.activeScope || 'organization';
           const backendTeamId =
             activeScope === 'workplace'
-              ? await createProjectBackendTeam({ name, workspacePath: resolvedFolder, description: goal, masterRoot: parentRoot })
+              ? await createProjectBackendTeam({
+                  name,
+                  workspacePath: resolvedFolder,
+                  description: goal,
+                  masterRoot: parentRoot,
+                })
               : undefined;
           const now = Date.now();
           const newProj: OrgProject = {

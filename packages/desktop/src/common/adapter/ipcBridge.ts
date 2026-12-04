@@ -1638,7 +1638,9 @@ export interface IWebUIStartResult {
 
 export const webui = {
   getStatus: bridge.buildProvider<IWebUIStatus, void>('webui.get-status'),
-  start: bridge.buildProvider<IWebUIStartResult, { port?: number; allowRemote?: boolean }>('webui.start'),
+  start: bridge.buildProvider<IWebUIStartResult, { port?: number; allowRemote?: boolean; bindAddress?: string }>(
+    'webui.start'
+  ),
   stop: bridge.buildProvider<void, void>('webui.stop'),
   statusChanged: bridge.buildEmitter<{
     running: boolean;
@@ -1656,6 +1658,37 @@ export const webui = {
   })),
   resetPassword: httpPost<{ new_password: string }, void>('/api/webui/reset-password'),
   generateQRToken: httpPost<{ token: string; expires_at_ms: number }, void>('/api/webui/generate-qr-token'),
+};
+
+// ---------------------------------------------------------------------------
+// Tailscale — Electron-only lifecycle for VPN integration
+// ---------------------------------------------------------------------------
+
+export interface ITailscaleStatus {
+  installed: boolean;
+  running: boolean;
+  authenticated: boolean;
+  tailscaleIP?: string;
+  machineName?: string;
+  exitNode?: string;
+  error?: string;
+}
+
+export interface ITailscalePeer {
+  ip: string;
+  name: string;
+  online: boolean;
+}
+
+export const tailscale = {
+  getStatus: bridge.buildProvider<ITailscaleStatus, void>('tailscale.get-status'),
+  start: bridge.buildProvider<boolean, void>('tailscale.start'),
+  stop: bridge.buildProvider<boolean, void>('tailscale.stop'),
+  openAuth: bridge.buildProvider<void, void>('tailscale.open-auth'),
+  downloadInstaller: bridge.buildProvider<string | null, void>('tailscale.download-installer'),
+  runInstaller: bridge.buildProvider<boolean, { path: string }>('tailscale.run-installer', (p) => ({ path: p.path })),
+  checkInstalled: bridge.buildProvider<boolean, void>('tailscale.check-installed'),
+  getPeers: bridge.buildProvider<ITailscalePeer[], void>('tailscale.get-peers'),
 };
 
 // ---------------------------------------------------------------------------

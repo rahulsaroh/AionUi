@@ -71,7 +71,9 @@ async function shouldCopyDepartmentEntry(source: string, destination: string, ro
   ) {
     return false;
   }
-  throw new Error(`The destination already has a different entry at "${path.relative(root, destination)}". No source files were removed.`);
+  throw new Error(
+    `The destination already has a different entry at "${path.relative(root, destination)}". No source files were removed.`
+  );
 }
 
 async function checkDepartmentFolderConflicts(source: string, destination: string, root = destination): Promise<void> {
@@ -100,9 +102,8 @@ async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promi
   try {
     const requested = params.folder.trim();
     if (!path.isAbsolute(requested)) throw new Error('An absolute department folder path is required.');
-    const moveKey = params.moveId && /^[a-zA-Z0-9-]{1,100}$/.test(params.moveId)
-      ? `department_move:${params.moveId}`
-      : undefined;
+    const moveKey =
+      params.moveId && /^[a-zA-Z0-9-]{1,100}$/.test(params.moveId) ? `department_move:${params.moveId}` : undefined;
     const savedMove = moveKey ? await orgStorageService.loadData(moveKey, true) : null;
     let receipt: DepartmentMoveReceipt | undefined = savedMove ? JSON.parse(savedMove) : undefined;
     if (receipt && (receipt.requested !== requested || receipt.source !== params.source)) {
@@ -118,12 +119,18 @@ async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promi
       const check = validateCandidateMasterRoot(receipt.destination);
       if (check.canonical !== receipt.destination) throw new Error('The saved move destination is unavailable.');
       if (receipt.phase === 'finished' || !(await statIfPresent(receipt.source))) {
-        return { success: true, folder: receipt.destination, moved: !receipt.assignmentOnly, recoveryFolder: receipt.recoveryFolder };
+        return {
+          success: true,
+          folder: receipt.destination,
+          moved: !receipt.assignmentOnly,
+          recoveryFolder: receipt.recoveryFolder,
+        };
       }
     }
     const existing = validateCandidateMasterRoot(requested);
     if (!params.source && !existing.canonical) throw new Error(existing.reason);
-    const destination = existing.canonical || path.join(await realpath(path.dirname(requested)), path.basename(requested));
+    const destination =
+      existing.canonical || path.join(await realpath(path.dirname(requested)), path.basename(requested));
     if (isForbiddenSystemOrRootPath(destination).forbidden) throw new Error('Choose a dedicated department folder.');
     const source = params.source ? validateCandidateMasterRoot(params.source).canonical : undefined;
     if (params.source && !source) throw new Error('The current department folder is unavailable.');
@@ -180,7 +187,10 @@ async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promi
     if (target && (!target.isDirectory() || existing.canonical !== destination)) {
       throw new Error('The move destination must be a regular directory.');
     }
-    if ((await assertWithinScope(masterRoot, source)).allowed || (await assertWithinScope(destination, source)).allowed) {
+    if (
+      (await assertWithinScope(masterRoot, source)).allowed ||
+      (await assertWithinScope(destination, source)).allowed
+    ) {
       throw new Error('The source cannot contain the organization master folder or the destination.');
     }
     for (const otherFolder of params.sharedFolders || []) {
@@ -189,7 +199,7 @@ async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promi
       }
     }
     if (validateCandidateMasterRoot(params.source!).canonical !== source) throw new Error('The source folder changed.');
-    if (await realpath(path.dirname(destination)) !== path.dirname(destination)) {
+    if ((await realpath(path.dirname(destination))) !== path.dirname(destination)) {
       throw new Error('The destination parent changed.');
     }
     const move = { source: params.source!, requested, destination };
@@ -251,7 +261,9 @@ async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promi
 }
 
 export function registerOrgBridge(): void {
-  ipcMain.handle('org:departmentFolder', (_event, params: OrgDepartmentFolderRequest) => changeDepartmentFolder(params));
+  ipcMain.handle('org:departmentFolder', (_event, params: OrgDepartmentFolderRequest) =>
+    changeDepartmentFolder(params)
+  );
   registerOrgTaskBridge();
   ipcMain.handle(
     'org:assertWithinScope',

@@ -40,7 +40,12 @@ export function isValidOrgStorageKey(key: unknown, allowInternal = false): boole
   if (typeof key !== 'string' || !key || key.length > 256) {
     return false;
   }
-  if (key === 'master_root' || key === 'master_root_configured' || key === 'department_folder_grants' || key.startsWith('department_move:')) {
+  if (
+    key === 'master_root' ||
+    key === 'master_root_configured' ||
+    key === 'department_folder_grants' ||
+    key.startsWith('department_move:')
+  ) {
     return allowInternal === true;
   }
   if (key === 'aionui:active-scope' || key.startsWith('aionui:org-')) {
