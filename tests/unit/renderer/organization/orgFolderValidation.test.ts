@@ -8,11 +8,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { validateOrgFolder } from '@/renderer/pages/organization/utils/orgPathUtils';
+import { rebaseDepartmentPath, validateOrgFolder } from '@/renderer/pages/organization/utils/orgPathUtils';
 import { RootCeoAgent } from '@/renderer/pages/organization/utils/rootCeoAgent';
 import { DepartmentHeadAgent } from '@/renderer/pages/organization/utils/headAgents';
 import { revalidateStoredPaths } from '@/renderer/pages/organization/store/useOrgStore';
-import { setMasterRootForTesting, resetMasterRoot } from '@/process/services/org/orgScope';
+import { setMasterRootForTesting, resetMasterRoot, resolveEffectiveScope } from '@/process/services/org/orgScope';
 import { assertWithinScope } from '@/process/services/org/pathGuard';
 import { ipcBridge } from '@/common';
 import type { OrgHierarchy, OrgDepartmentNode, OrgProject } from '@/types/organization';
@@ -44,7 +44,11 @@ describe('Phase 2: Validate Every Folder CEO/UI Creates', () => {
         if (!allowedRoot) {
           return { allowed: false, reason: 'No allowed root configured (fail closed)', resolved: targetPath };
         }
-        return assertWithinScope(targetPath, allowedRoot);
+        try {
+          return await assertWithinScope(targetPath, await resolveEffectiveScope(allowedRoot));
+        } catch {
+          return { allowed: false, reason: 'Unauthorized workspace', resolved: targetPath };
+        }
       }
     );
   });
@@ -314,5 +318,17 @@ describe('Phase 2: Validate Every Folder CEO/UI Creates', () => {
       expect(res.hierarchy.departments[0].status).toBe('error');
       expect(res.hierarchy.departments[0].departmentCeoAgent.status).toBe('error');
     });
+  });
+});
+
+describe('department relocation paths', () => {
+  it('rebases a Windows project across drives using its relative path', () => {
+    expect(rebaseDepartmentPath('g:/Org/Finance/Reporting', 'G:/org/finance', 'C:/Work/Finance')).toBe(
+      'C:/Work/Finance\\Reporting'
+    );
+  });
+
+  it('preserves neighboring directories with a shared name prefix', () => {
+    expect(rebaseDepartmentPath('/org/finance-archive', '/org/finance', '/work/finance')).toBe('/org/finance-archive');
   });
 });

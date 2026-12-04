@@ -7,6 +7,7 @@
 import React, { useState, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import classNames from 'classnames';
+import { useTranslation } from 'react-i18next';
 import { removeStack } from '@/renderer/utils/common';
 
 const addWindowEventListener = <K extends keyof WindowEventMap>(
@@ -31,6 +32,8 @@ interface UseResizableSplitOptions {
   maxWidth?: number;
   /** LocalStorage 存储键名（用于记录偏好） */
   storageKey?: string;
+  /** Read the current width from the pane when flex layout can change its starting size. */
+  measureStartWidth?: boolean;
   /** 单位：百分比或像素。默认 'ratio'（向后兼容） */
   unit?: 'ratio' | 'px';
   /**
@@ -55,7 +58,14 @@ interface UseResizableSplitOptions {
  * @returns 分割比例、拖动句柄和设置函数 / Split ratio, drag handle, and setter function
  */
 export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
-  const { defaultWidth = 50, minWidth = 20, maxWidth = 80, storageKey, unit = 'ratio' } = options;
+  const {
+    defaultWidth = 50,
+    minWidth = 20,
+    maxWidth = 80,
+    storageKey,
+    unit = 'ratio',
+    measureStartWidth = false,
+  } = options;
   const { collapseThreshold, collapsedWidth = 0, collapsed = false, onCollapsedChange } = options;
   const isPx = unit === 'px';
   // Collapse 语义仅在 px 模式且显式给出阈值时启用；否则完全退化为原 clamp 行为。
@@ -123,13 +133,19 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
         const startX = event.clientX;
         // 收起态从收起宽度起拖（复刻旧 beginSiderResizeDrag 的 startWidth 语义），
         // 否则从当前面板宽度起拖。
-        const startRatio = collapseEnabled && collapsed ? collapsedWidth : splitRatio;
+        const startRatio =
+          isPx && measureStartWidth && parent
+            ? parent.getBoundingClientRect().width
+            : collapseEnabled && collapsed
+              ? collapsedWidth
+              : splitRatio;
+        const reverseDirection = reverse !== (measureStartWidth && getComputedStyle(dragHandle).direction === 'rtl');
         const pointerId = event.pointerId;
         // px 模式下拖动直接换算为像素差，不再除以容器宽度。
         // 原始追踪值：上侧始终 clamp 到 maxWidth；下侧在启用 collapse 时可下探到
         // collapsedWidth（用于探测收起意图），否则沿用旧行为 clamp 到 minWidth。
         const computeRaw = (clientX: number): number => {
-          const deltaX = reverse ? startX - clientX : clientX - startX;
+          const deltaX = reverseDirection ? startX - clientX : clientX - startX;
           const base = isPx ? startRatio + deltaX : startRatio + (deltaX / containerWidth) * 100;
           const floor = collapseEnabled ? collapsedWidth : minWidth;
           return Math.max(floor, Math.min(maxWidth, base));
@@ -278,6 +294,7 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
       setSplitRatio,
       dispatchSplitResizeEvent,
       isPx,
+      measureStartWidth,
       collapseEnabled,
       collapseThreshold,
       collapsedWidth,
@@ -293,6 +310,7 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
     linePlacement,
     lineClassName,
     lineStyle,
+    label,
   }: {
     className?: string;
     style?: CSSProperties;
@@ -300,6 +318,7 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
     linePlacement?: 'start' | 'end';
     lineClassName?: string;
     lineStyle?: CSSProperties;
+    label?: string;
   } = {}) => (
     <div
       className={classNames(
@@ -313,9 +332,35 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
             : 'justify-end',
         className
       )}
-      style={{ width: '12px', ...style }}
+      style={{ width: '12px', touchAction: 'none', ...style }}
+      role={label ? 'separator' : undefined}
+      aria-label={label}
+      aria-orientation={label ? 'vertical' : undefined}
+      tabIndex={label ? 0 : undefined}
+      onClick={label ? (event) => event.stopPropagation() : undefined}
+      onKeyDown={
+        label
+          ? (event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
+              const measured = measureStartWidth
+                ? event.currentTarget.parentElement?.getBoundingClientRect().width
+                : undefined;
+              const direction = event.key === 'ArrowLeft' ? -1 : 1;
+              const rtl = measureStartWidth && getComputedStyle(event.currentTarget).direction === 'rtl';
+              const delta = direction * (Boolean(reverse) !== rtl ? -1 : 1) * (isPx ? 24 : 2);
+              event.preventDefault();
+              event.stopPropagation();
+              setSplitRatio(
+                event.key === 'Home'
+                  ? defaultWidth
+                  : Math.min(maxWidth, Math.max(minWidth, (measured ?? splitRatio) + delta))
+              );
+            }
+          : undefined
+      }
       onPointerDown={handleDragStart(reverse)}
-      onDoubleClick={() => {
+      onDoubleClick={(event) => {
+        if (label) event.stopPropagation();
         setSplitRatio(defaultWidth);
         onCollapsedChange?.(false);
       }}
@@ -336,4 +381,52 @@ export const useResizableSplit = (options: UseResizableSplitOptions = {}) => {
     setSplitRatio,
     createDragHandle: renderHandle,
   };
+};
+
+type ResizableChatPaneProps = React.HTMLAttributes<HTMLDivElement> & {
+  initialWidth: number;
+  minWidth: number;
+  resizable: boolean;
+  paneRef?: React.Ref<HTMLDivElement>;
+};
+
+/** A chat column fills available space until the user assigns it a width. */
+export const ResizableChatPane: React.FC<ResizableChatPaneProps> = ({
+  initialWidth,
+  minWidth,
+  resizable,
+  paneRef,
+  className,
+  style,
+  children,
+  ...props
+}) => {
+  const { t } = useTranslation();
+  const { splitRatio, createDragHandle } = useResizableSplit({
+    unit: 'px',
+    defaultWidth: initialWidth,
+    minWidth,
+    maxWidth: 1600,
+    measureStartWidth: true,
+  });
+  return (
+    <div
+      {...props}
+      ref={paneRef}
+      className={classNames('relative', className)}
+      style={{
+        minWidth,
+        flex: resizable && splitRatio !== initialWidth ? `0 0 ${splitRatio}px` : `1 1 ${initialWidth}px`,
+        ...style,
+      }}
+    >
+      {children}
+      {resizable &&
+        createDragHandle({
+          className: 'end-0 justify-center',
+          lineClassName: 'opacity-40',
+          label: t('conversation.resizeChatPane', { defaultValue: 'Resize chat pane' }),
+        })}
+    </div>
+  );
 };

@@ -25,12 +25,7 @@ import type {
 import OrgProjectModal from '@/renderer/pages/organization/components/OrgProjectModal';
 import OrgDepartmentModal from '@/renderer/pages/organization/components/OrgDepartmentModal';
 import OrgEntityEditModal from '@/renderer/pages/organization/components/OrgEntityEditModal';
-import {
-  chatsWithMember,
-  listDepartmentTeamMembers,
-  listProjectTeamMembers,
-  teamRoster,
-} from '@/renderer/pages/organization/utils/orgRoster';
+import { chatsWithMember, listDepartmentTeamMembers, teamRoster } from '@/renderer/pages/organization/utils/orgRoster';
 
 import organizationStyles from '@/renderer/pages/organization/components/teamChat/TeamChat.module.css';
 import styles from './Sider.module.css';
@@ -113,9 +108,10 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const [searchQuery, setSearchQuery] = useState('');
   const [openingTeamId, setOpeningTeamId] = useState<string | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
-  const [collapsedTeamIds, setCollapsedTeamIds] = useState<Set<string>>(new Set());
-  const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(new Set());
-  const [collapsedMemberIds, setCollapsedMemberIds] = useState<Set<string>>(new Set());
+  const [expandedTeamIds, setExpandedTeamIds] = useState<Set<string>>(new Set());
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(new Set());
+  const [expandedMemberIds, setExpandedMemberIds] = useState<Set<string>>(new Set());
+  const [expandedDeptChats, setExpandedDeptChats] = useState<Set<string>>(new Set());
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const [targetDeptIdForTeam, setTargetDeptIdForTeam] = useState<string | null>(null);
   const [newSubTeamName, setNewSubTeamName] = useState('');
@@ -182,6 +178,17 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   }, [hierarchy.departments, storeMembers]);
 
   const toggleDept = (deptId: string) => {
+    const teamIds = new Set(
+      hierarchy.departments.find((department) => department.id === deptId)?.teams.map(({ id }) => id)
+    );
+    const projectIds = new Set(projects.filter((project) => project.departmentId === deptId).map(({ id }) => id));
+    const memberScopes = [deptId, ...teamIds];
+    setExpandedTeamIds((previous) => new Set([...previous].filter((id) => !teamIds.has(id))));
+    setExpandedProjectIds((previous) => new Set([...previous].filter((id) => !projectIds.has(id))));
+    setExpandedMemberIds(
+      (previous) => new Set([...previous].filter((key) => !memberScopes.some((id) => key.startsWith(`${id}:`))))
+    );
+    setExpandedDeptChats((previous) => new Set([...previous].filter((id) => id !== deptId)));
     setCollapsedDepts((prev) => {
       const next = new Set(prev);
       if (next.has(deptId)) next.delete(deptId);
@@ -191,7 +198,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   };
 
   const toggleProject = (projectId: string) => {
-    setCollapsedProjectIds((prev) => {
+    setExpandedProjectIds((prev) => {
       const next = new Set(prev);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
@@ -200,7 +207,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   };
 
   const toggleTeam = (teamId: string) => {
-    setCollapsedTeamIds((prev) => {
+    setExpandedTeamIds((prev) => {
       const next = new Set(prev);
       if (next.has(teamId)) next.delete(teamId);
       else next.add(teamId);
@@ -498,10 +505,8 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
     void navigate('/organization');
   };
 
-  const handleOpenMemberChat = (memberId: string, projectId?: string, createNew?: boolean) => {
-    openChat(
-      projectId ? { type: 'member', id: memberId, projectId, createNew } : { type: 'member', id: memberId, createNew }
-    );
+  const handleOpenMemberChat = (memberId: string) => {
+    openChat({ type: 'member', id: memberId, createNew: true });
     onSessionClick?.();
     void navigate('/organization');
   };
@@ -521,13 +526,19 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
 
   const getChatRowProps = (conv: OrgConversation) => ({
     isWorking: workingConversationIds.includes(conv.id),
-    onOpenSideBySide: openConversationSideBySide ? () => openConversationSideBySide(conv.id) : undefined,
+    onOpenSideBySide: openConversationSideBySide
+      ? () => {
+          openConversationSideBySide(conv.id);
+          onSessionClick?.();
+          void navigate('/organization');
+        }
+      : undefined,
     onDelete: deleteOrgConversation ? () => deleteOrgConversation(conv.id) : undefined,
     onRename: renameOrgConversation ? (title: string) => renameOrgConversation(conv.id, title) : undefined,
   });
 
   const toggleMemberCollapse = (key: string) => {
-    setCollapsedMemberIds((prev) => {
+    setExpandedMemberIds((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -538,12 +549,10 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
   const renderMemberThread = (
     member: OrgAgentMember,
     memberChats: OrgConversation[],
-    projectId?: string,
-    scopeId = projectId ?? member.departmentId ?? 'org'
+    scopeId = member.departmentId ?? 'org'
   ) => {
     const memberKey = `${scopeId}:${member.id}`;
-    const isCollapsed =
-      memberChats.length === 0 ? !collapsedMemberIds.has(memberKey) : collapsedMemberIds.has(memberKey);
+    const isCollapsed = !expandedMemberIds.has(memberKey);
     return (
       <div key={memberKey} className='flex flex-col'>
         <SiderMemberRow
@@ -556,14 +565,10 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
             setEditEntity({
               type: 'member',
               data: member,
-              context: { departmentId: selectedDepartmentId || undefined, projectId },
+              context: { departmentId: selectedDepartmentId || undefined },
             })
           }
-          onNewChat={
-            scopeId !== projectId && scopeId !== (member.departmentId ?? 'org')
-              ? undefined
-              : () => handleOpenMemberChat(member.id, projectId, true)
-          }
+          onNewChat={scopeId === (member.departmentId ?? 'org') ? () => handleOpenMemberChat(member.id) : undefined}
         />
         {!isCollapsed && (
           <div className='flex flex-col gap-0.5px pl-16px pr-4px py-1px border-l border-[var(--color-border-2)]/20 ml-10px'>
@@ -577,7 +582,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                     key={conv.id}
                     conversation={conv}
                     isSelected={selectedConversationId === conv.id}
-                    badge={projectId ? undefined : projectName}
+                    badge={projectName}
                     relativeTime={formatChatTime(conv.timestamp)}
                     onSelect={() => handleSelectConversation(conv.id)}
                     {...getChatRowProps(conv)}
@@ -1335,35 +1340,46 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                             <SiderSubSectionLabel
                               label={t('team.organization.chatsTab', { defaultValue: 'Chats' })}
                               count={deptChats.length}
-                            />
-                            <div className='flex flex-col gap-1px'>
-                              {deptChats.length === 0 ? (
-                                <div className='px-6px py-4px text-10px text-t-tertiary'>
-                                  {t('team.organization.noChatsYet', { defaultValue: 'No chats yet' })}
-                                </div>
-                              ) : (
-                                deptChats.map((conv) => {
-                                  const projName = conv.projectId
-                                    ? projects.find((p) => p.id === conv.projectId)?.name
-                                    : undefined;
-                                  const teamName =
-                                    !projName && conv.teamId
-                                      ? deptTeams.find((tm) => tm.id === conv.teamId)?.name
-                                      : undefined;
-                                  return (
-                                    <SiderChatRow
-                                      key={conv.id}
-                                      conversation={conv}
-                                      isSelected={selectedConversationId === conv.id}
-                                      badge={projName || teamName}
-                                      relativeTime={formatChatTime(conv.timestamp)}
-                                      onSelect={() => handleSelectConversation(conv.id)}
-                                      {...getChatRowProps(conv)}
-                                    />
-                                  );
+                              collapsed={!expandedDeptChats.has(dept.id)}
+                              onToggle={() =>
+                                setExpandedDeptChats((previous) => {
+                                  const next = new Set(previous);
+                                  if (next.has(dept.id)) next.delete(dept.id);
+                                  else next.add(dept.id);
+                                  return next;
                                 })
-                              )}
-                            </div>
+                              }
+                            />
+                            {expandedDeptChats.has(dept.id) && (
+                              <div className='flex flex-col gap-1px'>
+                                {deptChats.length === 0 ? (
+                                  <div className='px-6px py-4px text-10px text-t-tertiary'>
+                                    {t('team.organization.noChatsYet', { defaultValue: 'No chats yet' })}
+                                  </div>
+                                ) : (
+                                  deptChats.map((conv) => {
+                                    const projName = conv.projectId
+                                      ? projects.find((p) => p.id === conv.projectId)?.name
+                                      : undefined;
+                                    const teamName =
+                                      !projName && conv.teamId
+                                        ? deptTeams.find((tm) => tm.id === conv.teamId)?.name
+                                        : undefined;
+                                    return (
+                                      <SiderChatRow
+                                        key={conv.id}
+                                        conversation={conv}
+                                        isSelected={selectedConversationId === conv.id}
+                                        badge={projName || teamName}
+                                        relativeTime={formatChatTime(conv.timestamp)}
+                                        onSelect={() => handleSelectConversation(conv.id)}
+                                        {...getChatRowProps(conv)}
+                                      />
+                                    );
+                                  })
+                                )}
+                              </div>
+                            )}
                           </>
                         ) : subTab === 'teams' ? (
                           <>
@@ -1384,7 +1400,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                 filteredTeams.map((team) => {
                                   const tStatus = teamStatus(team);
                                   const isTeamSelected = selectedTeamId === team.id;
-                                  const isTeamExpanded = !collapsedTeamIds.has(team.id);
+                                  const isTeamExpanded = expandedTeamIds.has(team.id);
                                   const teamMembers = teamRoster(team).filter(memberVisible);
                                   return (
                                     <div key={team.id} className='flex flex-col'>
@@ -1412,44 +1428,45 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                       {isTeamExpanded && (
                                         <>
                                           <div className='flex flex-col gap-1px pl-16px'>
-                                        {conversations
-                                          .filter(
-                                            (chat) =>
-                                              chat.teamId === team.id && !chat.projectId && chat.type !== 'agent_direct'
-                                          )
-                                          .toSorted((a, b) => b.timestamp - a.timestamp)
-                                          .map((chat) => (
-                                            <SiderChatRow
-                                              key={chat.id}
-                                              conversation={chat}
-                                              isSelected={selectedConversationId === chat.id}
-                                              relativeTime={formatChatTime(chat.timestamp)}
-                                              onSelect={() => handleSelectConversation(chat.id)}
-                                              {...getChatRowProps(chat)}
-                                            />
-                                          ))}
-                                      </div>
-                                      {teamMembers.length === 0 ? (
-                                        <div className='h-24px px-6px flex items-center text-11px text-t-tertiary pl-16px pr-4px border-l border-[var(--color-border-2)]/20 ml-10px'>
-                                          {t('team.organization.noProjectMembers', {
-                                            defaultValue: 'No team members on this team.',
-                                          })}
-                                        </div>
-                                      ) : (
-                                        <div className='flex flex-col gap-0.5px pl-16px pr-4px py-1px border-l border-[var(--color-border-2)]/20 ml-10px'>
-                                          {teamMembers.map((member) =>
-                                            renderMemberThread(
-                                              member,
-                                              chatsWithMember(conversations, member, allAgentMembers, {
-                                                departments: hierarchy.departments,
-                                              }).filter(
-                                                (c) => c.messages.length > 0 || c.id === selectedConversationId
-                                              ),
-                                              undefined,
-                                              team.id
-                                            )
-                                          )}
-                                        </div>
+                                            {conversations
+                                              .filter(
+                                                (chat) =>
+                                                  chat.teamId === team.id &&
+                                                  !chat.projectId &&
+                                                  chat.type !== 'agent_direct'
+                                              )
+                                              .toSorted((a, b) => b.timestamp - a.timestamp)
+                                              .map((chat) => (
+                                                <SiderChatRow
+                                                  key={chat.id}
+                                                  conversation={chat}
+                                                  isSelected={selectedConversationId === chat.id}
+                                                  relativeTime={formatChatTime(chat.timestamp)}
+                                                  onSelect={() => handleSelectConversation(chat.id)}
+                                                  {...getChatRowProps(chat)}
+                                                />
+                                              ))}
+                                          </div>
+                                          {teamMembers.length === 0 ? (
+                                            <div className='h-24px px-6px flex items-center text-11px text-t-tertiary pl-16px pr-4px border-l border-[var(--color-border-2)]/20 ml-10px'>
+                                              {t('team.organization.noProjectMembers', {
+                                                defaultValue: 'No team members on this team.',
+                                              })}
+                                            </div>
+                                          ) : (
+                                            <div className='flex flex-col gap-0.5px pl-16px pr-4px py-1px border-l border-[var(--color-border-2)]/20 ml-10px'>
+                                              {teamMembers.map((member) =>
+                                                renderMemberThread(
+                                                  member,
+                                                  chatsWithMember(conversations, member, allAgentMembers, {
+                                                    departments: hierarchy.departments,
+                                                  }).filter(
+                                                    (c) => c.messages.length > 0 || c.id === selectedConversationId
+                                                  ),
+                                                  team.id
+                                                )
+                                              )}
+                                            </div>
                                           )}
                                         </>
                                       )}
@@ -1495,9 +1512,7 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                               ) : (
                                 filteredProjects.map((proj) => {
                                   const isProjectSelected = selectedProjectId === proj.id;
-                                  const isProjectExpanded = !collapsedProjectIds.has(proj.id);
-                                  const projectMembers = listProjectTeamMembers(proj, dept, allAgentMembers);
-                                  const visibleProjectMembers = projectMembers.filter(memberVisible);
+                                  const isProjectExpanded = expandedProjectIds.has(proj.id);
                                   const projectConversations = conversations
                                     .filter((c) => c.projectId === proj.id)
                                     .filter((c) => c.messages.length > 0 || c.id === selectedConversationId)
@@ -1561,28 +1576,11 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                                 />
                                               );
                                             })}
-                                          {visibleProjectMembers.length > 0 ? (
-                                            visibleProjectMembers.map((member) =>
-                                              renderMemberThread(
-                                                member,
-                                                chatsWithMember(conversations, member, allAgentMembers, {
-                                                  projectId: proj.id,
-                                                  departments: hierarchy.departments,
-                                                }).filter(
-                                                  (c) => c.messages.length > 0 || c.id === selectedConversationId
-                                                ),
-                                                proj.id
-                                              )
-                                            )
-                                          ) : projectConversations.length === 0 ? (
+                                          {projectConversations.length === 0 && (
                                             <div className='h-24px px-6px flex items-center text-11px text-t-tertiary'>
-                                              {projectMembers.length === 0
-                                                ? t('team.organization.noProjectMembers', {
-                                                    defaultValue: 'No team members on this project.',
-                                                  })
-                                                : t('team.noMatchingMembers')}
+                                              {t('team.organization.noChats', { defaultValue: 'No chats yet.' })}
                                             </div>
-                                          ) : null}
+                                          )}
                                         </div>
                                       )}
                                     </div>

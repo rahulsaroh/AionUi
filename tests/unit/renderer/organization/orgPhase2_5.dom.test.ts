@@ -23,7 +23,9 @@ describe('Phase 2.5: Renderer Store Validation, Agent Status Guard & Concurrency
     // Mock ipcBridge.org methods
     vi.spyOn(ipcBridge.org, 'getMasterRoot').mockResolvedValue(masterRoot);
     vi.spyOn(ipcBridge.org, 'assertWithinScope').mockImplementation(async (target, root) => {
-      const allowed = target.startsWith(root || masterRoot);
+      const boundary = root || masterRoot;
+      const inMaster = boundary === masterRoot || boundary.startsWith(masterRoot + '/');
+      const allowed = inMaster && (target === boundary || target.startsWith(boundary + '/'));
       return {
         allowed,
         reason: allowed ? undefined : `Target "${target}" outside scope "${root || masterRoot}"`,

@@ -55,7 +55,7 @@ import { expandAntigravitySlashCommand, getAntigravitySlashCommands } from '@/co
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import useSWR from 'swr';
-import { useCompositionInput } from '@renderer/hooks/chat/useCompositionInput';
+import { continueNumberedList, useCompositionInput } from '@renderer/hooks/chat/useCompositionInput';
 import { useConversationExport } from '@renderer/hooks/file/useConversationExport';
 import { useDragUpload } from '@renderer/hooks/file/useDragUpload';
 import { useLatestRef } from '@renderer/hooks/ui/useLatestRef';
@@ -2140,7 +2140,7 @@ const SendBox: React.FC<{
               minWidth: 0,
               maxWidth: '100%',
               marginBottom: isSingleLine ? 0 : '8px',
-              minHeight: isSingleLine ? '20px' : '40px',
+              minHeight: isSingleLine ? '20px' : undefined,
             }}
           >
             <div
@@ -2164,7 +2164,7 @@ const SendBox: React.FC<{
                     ? `${placeholder}  ${bottomHint ?? sendboxHint}`
                     : ((bottomHint as string | undefined) ?? sendboxHint)
               }
-              className={`${shouldUseHighlightOverlay ? 'sendbox-highlight-textarea ' : ''}ps-0 pe-0 !b-none focus:shadow-none m-0 !bg-transparent !focus:bg-transparent !hover:bg-transparent lh-[20px] !resize-none text-14px ${isMobile ? 'sendbox-input--mobile' : ''}`}
+              className={`${shouldUseHighlightOverlay ? 'sendbox-highlight-textarea ' : ''}ps-0 pe-0 !b-none focus:shadow-none m-0 !bg-transparent !focus:bg-transparent !hover:bg-transparent lh-[20px] text-14px ${isMobile ? 'sendbox-input--mobile' : ''} ${!isMobile && !isSingleLine ? 'sendbox-input--desktop' : '!resize-none'}`}
               data-testid='sendbox-input'
               style={{
                 width: '100%',
@@ -2174,8 +2174,8 @@ const SendBox: React.FC<{
                 marginLeft: 0,
                 marginRight: 0,
                 marginBottom: 0,
-                height: isSingleLine ? (isMobile ? '22px' : '20px') : 'auto',
-                minHeight: isSingleLine ? (isMobile ? '22px' : '20px') : '40px',
+                height: isSingleLine ? (isMobile ? '22px' : '20px') : undefined,
+                minHeight: isSingleLine ? (isMobile ? '22px' : '20px') : isMobile ? '40px' : undefined,
                 overflowY: isSingleLine ? 'hidden' : 'auto',
                 overflowX: 'hidden',
                 whiteSpace: isSingleLine ? 'nowrap' : 'pre-wrap',
@@ -2200,14 +2200,16 @@ const SendBox: React.FC<{
                 syncHighlightScroll(event.currentTarget);
               }}
               {...compositionHandlers}
-              autoSize={isSingleLine ? false : { minRows: 1, maxRows: 10 }}
+              rows={isSingleLine || isMobile ? 1 : 2}
+              autoSize={!isSingleLine && isMobile ? { minRows: 1, maxRows: 10 } : false}
               onKeyDown={createKeyDownHandler(handlePrimaryAction, (event) => {
                 return (
                   handleAddToDraftShortcut(event) ||
                   handleAtSessionMenuKeyDown(event) ||
                   handleAtFileMenuKeyDown(event) ||
                   handleOverlayKeyDown(event) ||
-                  handleHistoryKeyDown(event)
+                  handleHistoryKeyDown(event) ||
+                  continueNumberedList(event, handleTextAreaChange)
                 );
               })}
             ></Input.TextArea>

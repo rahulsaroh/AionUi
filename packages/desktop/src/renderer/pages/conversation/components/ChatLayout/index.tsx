@@ -79,7 +79,7 @@ const ChatLayout: React.FC<{
   // all. Forcing `previewHosted` to false on mobile makes every conversation —
   // including project conversations — fall back to ChatLayout's own mobile
   // overlay path, exactly how non-project conversations still render today.
-  const previewHosted = Boolean(props.previewHosted) && !isMobile;
+  const previewHosted = layout?.organizationPreviewHosted || (Boolean(props.previewHosted) && !isMobile);
   // For project conversations the preview lives at the Layout host, so this
   // ChatLayout must behave as if there is no preview: chat fills, no split, no
   // preview panel. Everywhere below uses `isPreviewOpen` for that local decision.
@@ -279,7 +279,7 @@ const ChatLayout: React.FC<{
                 if (window.innerWidth < 768 && !rightSiderCollapsed) setRightSiderCollapsed(true);
               }}
             >
-              <ArcoLayout.Content className='flex flex-col flex-1 bg-1 overflow-hidden'>
+              <ArcoLayout.Content className='chat-layout-surface flex flex-col flex-1 overflow-hidden'>
                 {props.children}
               </ArcoLayout.Content>
             </div>

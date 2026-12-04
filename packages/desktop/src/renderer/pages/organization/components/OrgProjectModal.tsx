@@ -43,7 +43,10 @@ export const OrgProjectModal: React.FC<OrgProjectModalProps> = ({ visible, proje
   const [pathScopeError, setPathScopeError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const masterRoot = hierarchy.rootCeo.workspacePath || null;
+  const masterRoot =
+    hierarchy.departments.find((department) => department.id === departmentId)?.workspacePath ||
+    hierarchy.rootCeo.workspacePath ||
+    null;
 
   useEffect(() => {
     const paths = folderPaths.filter((folderPath) => folderPath.trim());

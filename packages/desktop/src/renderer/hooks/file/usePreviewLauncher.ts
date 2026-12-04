@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { joinPath } from '@/common/chat/chatLib';
-import { localFileRef } from '@/common/types/chatFile';
+import { chatFileRefPath, localFileRef, type ChatFileRef } from '@/common/types/chatFile';
+import { resolveMessageFilePath } from '@/renderer/pages/conversation/Messages/components/fileMarker';
 import type { PreviewContentType } from '@/common/types/office/preview';
 import { useConversationContextSafe } from '@/renderer/hooks/context/ConversationContext';
 import { useOptionalPreviewContext } from '@/renderer/pages/conversation/Preview';
@@ -20,6 +20,7 @@ import { useCallback, useState } from 'react';
 interface PreviewLaunchOptions {
   /** 相对工作区路径 / Workspace-relative path */
   relativePath?: string;
+  fileRef?: ChatFileRef;
   /** 备用路径（如绝对路径）/ Fallback path (absolute or provided path) */
   originalPath?: string;
   /** 文件名 / File name */
@@ -49,9 +50,9 @@ interface PreviewLaunchOptions {
  *
  * @returns {{ launchPreview: Function, loading: boolean }}
  */
-export const usePreviewLauncher = () => {
+export const usePreviewLauncher = (workspacePath?: string | null) => {
   const conversationContext = useConversationContextSafe();
-  const workspace = conversationContext?.workspace;
+  const workspace = workspacePath ?? conversationContext?.workspace;
   const previewContext = useOptionalPreviewContext();
   const openPreview = previewContext?.openPreview;
   const [loading, setLoading] = useState(false);
@@ -64,6 +65,7 @@ export const usePreviewLauncher = () => {
     async ({
       relativePath,
       originalPath,
+      fileRef: suppliedFileRef,
       file_name,
       title,
       language,
@@ -81,8 +83,10 @@ export const usePreviewLauncher = () => {
 
       // 路径解析 / Path resolution
       // 优先使用工作区 + 相对路径拼接绝对路径 / Prefer workspace + relative path to build absolute path
-      const absolutePath = workspace && relativePath ? joinPath(workspace, relativePath) : undefined;
-      const resolvedPath = absolutePath || originalPath || relativePath || undefined;
+      const absolutePath = workspace && relativePath ? resolveMessageFilePath(relativePath, workspace) : undefined;
+      const resolvedPath = suppliedFileRef
+        ? chatFileRefPath(suppliedFileRef)
+        : absolutePath || originalPath || relativePath;
       // Backend-host absolute path (agent workspace file, no pe identity) → a Local
       // ChatFileRef for content I/O over /api/fs/content. Only when we have an
       // absolute-ish path to read (a bare relativePath can't resolve on the backend).
@@ -90,7 +94,8 @@ export const usePreviewLauncher = () => {
       // Upgraded to a project identity where possible, so a file opened from a tool
       // card and the same file opened from the explorer are one tab, and this one can
       // receive change signals too.
-      const fileRef = readPath ? await upgradeFileRef(localFileRef(readPath), getCurrentProject()) : undefined;
+      const sourceRef = suppliedFileRef ?? (readPath ? localFileRef(readPath) : undefined);
+      const fileRef = sourceRef ? await upgradeFileRef(sourceRef, getCurrentProject()) : undefined;
 
       // 文件名和标题计算 / Compute file name and title
       const computedFileName =
@@ -143,9 +148,6 @@ export const usePreviewLauncher = () => {
             // 读取失败，如果已经显示了乐观预览，则只记录警告
             // Read failed, log warning if optimistic preview is already shown
             setErrorKind(classifyPreviewError(error));
-            if (!hasOpened) {
-              return;
-            }
           }
         }
 
@@ -158,6 +160,9 @@ export const usePreviewLauncher = () => {
               editable: false,
             });
             return;
+          }
+          if (resolvedPath) {
+            openPreview('', contentType, { ...metadata, editable: false, missingFile: true });
           }
         }
       } catch (error) {

@@ -58,6 +58,9 @@ vi.mock('@/renderer/pages/conversation/Preview/context/PreviewContext', () => ({
   usePreviewContext: () => ({
     openPreview: previewMocks.openPreview,
   }),
+  useOptionalPreviewContext: () => ({
+    openPreview: previewMocks.openPreview,
+  }),
 }));
 
 vi.mock('@/renderer/utils/chat/latexDelimiters', () => ({

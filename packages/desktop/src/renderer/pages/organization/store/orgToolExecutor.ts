@@ -8,13 +8,14 @@ import { ipcBridge } from '@/common';
 import {
   getOrgStoreSnapshot,
   setOrgStoreSnapshot,
+  relocateDepartmentInStore,
   updateApprovedLineupInStore,
   recordApprovedLineupInStore,
   type ApprovedLineupRecord,
 } from './useOrgStore';
 import { updateNodeStatus, updateActivityTicker } from './useOrgTelemetryStore';
 import { refreshOrgGoals, refreshOrgReport, refreshOrgTasks } from './useOrgTasksStore';
-import { validateOrgFolder } from '../utils/orgPathUtils';
+import { requestDepartmentFolder, validateOrgFolder } from '../utils/orgPathUtils';
 import { buildOrgDirectory, findOrgOwners } from '../utils/orgDirectory';
 import { belongsToProjectRoster, listOrganizationTeammates, listProjectTeamMembers } from '../utils/orgRoster';
 import { resolveProjectHead } from '../utils/openOrgChat';
@@ -589,6 +590,11 @@ export async function executeOrgToolInStore(
         };
       }
 
+      case 'move_department': {
+        if (meta?.role !== 'ceo') throw new Error('Only the Root CEO can move a department.');
+        return await relocateDepartmentInStore(String(args.departmentId || ''), String(args.folder || ''), args.resume === true);
+      }
+
       case 'create_department': {
         const name = String(args.name || '').trim();
         const folder = String(args.folder || '').trim();
@@ -609,13 +615,17 @@ export async function executeOrgToolInStore(
           throw new Error('Cannot create department: No master root configured (fail closed).');
         }
 
-        const check = await validateOrgFolder(folder, masterRoot, 'department');
-        if (!check.valid) {
+        const internal = await validateOrgFolder(folder, masterRoot, 'department');
+        const check = internal.valid
+          ? { success: true as const, folder: internal.resolvedPath || folder }
+          : await requestDepartmentFolder(folder);
+        if (check.success === false) {
+          if (check.cancelled) return { success: false, cancelled: true };
           throw new Error(`Invalid department folder "${folder}": ${check.error || 'outside root'}`);
         }
 
         const deptId = `dept-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-        const resolvedFolder = check.resolvedPath || folder;
+        const resolvedFolder = check.folder;
 
         const newDept: OrgDepartmentNode = {
           id: deptId,
@@ -728,7 +738,7 @@ export async function executeOrgToolInStore(
           const activeScope = liveStore.activeScope || 'organization';
           const backendTeamId =
             activeScope === 'workplace'
-              ? await createProjectBackendTeam({ name, workspacePath: resolvedFolder, description: goal, masterRoot })
+              ? await createProjectBackendTeam({ name, workspacePath: resolvedFolder, description: goal, masterRoot: parentRoot })
               : undefined;
           const now = Date.now();
           const newProj: OrgProject = {

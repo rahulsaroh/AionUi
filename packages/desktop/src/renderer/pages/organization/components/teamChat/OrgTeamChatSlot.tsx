@@ -7,11 +7,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Input, Button, Tag, Tooltip, Popover } from '@arco-design/web-react';
 import { Send, Square, AllApplication, Robot, Peoples, User, Edit, BookOne, Copy, More, Crown } from '@icon-park/react';
+import { continueNumberedList, useCompositionInput } from '@/renderer/hooks/chat/useCompositionInput';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { stripTaskBreakdownPrompt } from '@/common/chat/slash/antigravityCommands';
 import type { ToolMessage } from '@/common/chat/normalizeToolCall';
-import { OrgMessageContent } from './OrgMessageContent';
+import type { ChatFileRef } from '@/common/types/chatFile';
+import { OrgChatAttachments, OrgMessageContent, useOrgChatAttachments } from './OrgMessageContent';
 import { OrgModelSelector } from '../OrgModelSelector';
 import styles from './TeamChat.module.css';
 import { isRoleDuplicate } from './OrgTeamChatHeader';
@@ -27,16 +29,18 @@ export interface OrgTeamChatSlotProps {
   member: OrgAgentMember;
   team: OrgTeamNode;
   departmentName?: string;
+  workspacePath?: string | null;
   conversation?: OrgConversation;
   isLeader: boolean;
   isHr: boolean;
   isFullscreen: boolean;
   isExecuting: boolean;
+  isChangingModel?: boolean;
   liveStepText?: string | null;
   liveToolMessages?: ToolMessage[];
   streamingContent?: string;
   onToggleFullscreen: () => void;
-  onSendMessage: (text: string) => Promise<void>;
+  onSendMessage: (text: string, files?: ChatFileRef[]) => Promise<void>;
   onSelectModel: (model: OrgAgentModelConfig) => void;
   onSelectCreatedEntity?: (ref: OrgCreatedEntityRef) => void;
   onEditTeammate?: (member: OrgAgentMember) => void;
@@ -45,12 +49,14 @@ export interface OrgTeamChatSlotProps {
 
 export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
   member,
-  team: _team,
+  team,
+  workspacePath = team.workspacePath,
   conversation,
   isLeader,
   isHr,
   isFullscreen,
   isExecuting,
+  isChangingModel = false,
   liveStepText,
   liveToolMessages,
   streamingContent,
@@ -62,12 +68,14 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
   onOpenKnowledge,
 }) => {
   const { t } = useTranslation();
+  const { compositionHandlers, createKeyDownHandler } = useCompositionInput();
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const messages = conversation?.messages || [];
+  const attachments = useOrgChatAttachments(conversation?.id ?? member.id, conversation?.backendConversationId);
 
   const copyToClipboard = async (text: string, id: string) => {
     try {
@@ -98,17 +106,17 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
 
   const handleSend = async () => {
     const text = inputText.trim();
-    if (!text || isExecuting) return;
+    if ((!text && !attachments.files.length) || attachments.isPasting || isExecuting || isChangingModel) return;
     setInputText('');
-    await onSendMessage(text);
+    attachments.clear();
+    if (attachments.files.length) await onSendMessage(text, attachments.files);
+    else await onSendMessage(text);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void handleSend();
-    }
-  };
+  const handleKeyDown = createKeyDownHandler(
+    () => void handleSend(),
+    (event) => continueNumberedList(event, setInputText)
+  );
 
   const roleLabel = isLeader ? 'LEAD' : isHr ? 'HR' : member.title || member.role || 'SPEC';
   const memberDisplayName = /^aion\s*cli$/i.test(member.name) ? 'Shiraj CLI' : member.name;
@@ -190,8 +198,6 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
             position='bottom'
             content={
               <div className={styles.slotOptions}>
-                <OrgModelSelector currentModel={member.model} onSelectModel={onSelectModel} disabled={isExecuting} />
-
                 {onOpenKnowledge && (
                   <Tooltip content={t('team.knowledgeRepos.chipLabel', { defaultValue: 'Knowledge & Documents' })}>
                     <Button
@@ -397,9 +403,13 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
                     )}
                   >
                     {isUser ? (
-                      displayContent
+                      <>
+                        {displayContent}
+                        <OrgChatAttachments files={msg.files} workspacePath={workspacePath} />
+                      </>
                     ) : (
                       <OrgMessageContent
+                        workspacePath={workspacePath}
                         content={displayContent}
                         toolMessages={msg.toolMessages}
                         durationMs={msg.durationMs}
@@ -451,6 +461,7 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
               {(streamingContent || liveToolMessages?.length || liveStepText) && (
                 <div className='p-10px rounded-12px text-12px leading-relaxed border shadow-xs select-text whitespace-pre-wrap break-words bg-[var(--color-bg-2)] border-[var(--color-border-2)] text-t-primary rounded-tl-2px relative group'>
                   <OrgMessageContent
+                    workspacePath={workspacePath}
                     content={streamingContent || ''}
                     toolMessages={liveToolMessages}
                     activityText={liveStepText}
@@ -473,8 +484,16 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
 
       {/* Input area */}
       <div className={styles.composer}>
+        <OrgChatAttachments
+          workspacePath={workspacePath}
+          files={attachments.files}
+          onRemove={attachments.remove}
+          isPasting={attachments.isPasting}
+        />
         <div className={styles.inputRow}>
           <Input.TextArea
+            {...attachments.paste}
+            {...compositionHandlers}
             value={inputText}
             onChange={setInputText}
             onKeyDown={handleKeyDown}
@@ -482,29 +501,40 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
               defaultValue: 'Message {{name}}...',
               name: memberDisplayName,
             })}
-            autoSize={{ minRows: 1, maxRows: 4 }}
-            className='!bg-[var(--color-bg-1)] !border-[var(--color-border-2)] focus:!border-primary !rounded-8px text-12px'
-            disabled={isExecuting}
+            rows={2}
+            className={styles.composerInput}
           />
-          <div className={styles.inputActions}>
-            <Button
-              type='primary'
-              size='small'
-              icon={<Send size={14} theme='outline' />}
-              disabled={!inputText.trim() || isExecuting}
-              onClick={() => void handleSend()}
-              className='!rounded-8px !h-32px !w-32px flex items-center justify-center shrink-0'
-              aria-label={t('team.organization.send', { defaultValue: 'Send' })}
+          <div className={styles.composerToolbar}>
+            <OrgModelSelector
+              currentModel={member.model}
+              onSelectModel={onSelectModel}
+              disabled={isExecuting || isChangingModel}
             />
-            <Button
-              type='text'
-              size='mini'
-              icon={<Copy size={13} theme='outline' />}
-              disabled={!inputText.trim()}
-              onClick={() => void copyToClipboard(inputText, 'input')}
-              aria-label='Copy input'
-              className='!rounded-8px !h-26px !w-32px flex items-center justify-center shrink-0 text-t-secondary hover:text-primary disabled:opacity-50'
-            />
+            <div className={styles.inputActions}>
+              <Button
+                type='primary'
+                size='small'
+                icon={<Send size={14} theme='outline' />}
+                disabled={
+                  (!inputText.trim() && !attachments.files.length) ||
+                  attachments.isPasting ||
+                  isExecuting ||
+                  isChangingModel
+                }
+                onClick={() => void handleSend()}
+                className='!rounded-8px !h-32px !w-32px flex items-center justify-center shrink-0'
+                aria-label={t('team.organization.send', { defaultValue: 'Send' })}
+              />
+              <Button
+                type='text'
+                size='mini'
+                icon={<Copy size={13} theme='outline' />}
+                disabled={!inputText.trim()}
+                onClick={() => void copyToClipboard(inputText, 'input')}
+                aria-label={t('common.copy')}
+                className='!rounded-8px !h-26px !w-32px flex items-center justify-center shrink-0 text-t-secondary hover:text-primary disabled:opacity-50'
+              />
+            </div>
           </div>
         </div>
       </div>

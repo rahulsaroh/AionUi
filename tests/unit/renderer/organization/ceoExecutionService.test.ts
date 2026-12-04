@@ -32,6 +32,32 @@ describe('runCeoTurn Service', () => {
 
   const dummyProjects: OrgProject[] = [];
 
+  it('reports a directive step before the Root CEO has a final reply', async () => {
+    vi.useFakeTimers();
+    try {
+      const { events, cancel } = runCeoTurn('test-thread', 'Draft a quarterly roadmap', {
+        hierarchy: { ...dummyHierarchy, rootCeo: { ...dummyHierarchy.rootCeo, workspacePath: '/workspace' } },
+        projects: dummyProjects,
+        userPrompt: 'Draft a quarterly roadmap',
+        useRealExecution: false,
+      });
+      const observed: CeoEvent[] = [];
+      const readEvents = (async () => {
+        for await (const event of events) observed.push(event);
+      })();
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(observed[0]?.type).toBe('step');
+      expect(observed.some((event) => event.type === 'done')).toBe(false);
+
+      await cancel();
+      await vi.runAllTimersAsync();
+      await readEvents;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('yields step and text-delta and done events', async () => {
     const events: CeoEvent[] = [];
     const { events: iterator } = runCeoTurn('test-thread', 'Draft a high level quarterly roadmap', {

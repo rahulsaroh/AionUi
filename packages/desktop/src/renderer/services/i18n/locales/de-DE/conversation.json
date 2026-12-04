@@ -1,4 +1,5 @@
 {
+  "resizeChatPane": "Größe des Chatbereichs ändern",
   "welcome": {
     "title": "Hallo, was hast du heute vor?",
     "placeholder": "Nachricht senden, Dateien hochladen, Ordner öffnen, eine geplante Aufgabe erstellen oder / für Befehle eingeben...",

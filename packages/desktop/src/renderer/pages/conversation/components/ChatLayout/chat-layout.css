@@ -91,3 +91,9 @@
     margin-inline-end: 4px;
   }
 }
+
+.chat-layout-surface {
+  background:
+    radial-gradient(ellipse at bottom right, color-mix(in srgb, var(--primary) 7%, transparent), transparent 65%),
+    var(--bg-1, var(--color-bg-1));
+}

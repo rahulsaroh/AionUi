@@ -42,7 +42,7 @@ import OrgCanvasTitleBlock from './components/OrgCanvasTitleBlock';
 import OrgCanvasLegend from './components/OrgCanvasLegend';
 import { layoutOrgChart } from './utils/layoutOrgChart';
 import { createDepartmentShell } from './utils/orgCoherence';
-import { validateWithinMaster } from './utils/orgPathUtils';
+import { requestDepartmentFolder } from './utils/orgPathUtils';
 import { WorkspaceFolderSelect } from '@renderer/components/workspace';
 import './orgGlow.css';
 import { computeOrgStatusPropagation } from './utils/orgStatusPropagation';
@@ -737,16 +737,17 @@ const CanvasInner: React.FC = () => {
 
   const handleConfirmCreateDept = async () => {
     if (!newDeptName.trim()) return;
-    const trimmedFolder = newDeptFolder.trim();
-    const masterRoot = hierarchy.rootCeo.workspacePath;
+    let trimmedFolder = newDeptFolder.trim();
     if (trimmedFolder) {
-      const check = await validateWithinMaster(trimmedFolder, masterRoot);
-      if (!check.valid) {
+      const check = await requestDepartmentFolder(trimmedFolder);
+      if (check.success === false) {
+        if (check.cancelled) return;
         const err = check.error || t('team.organization.pathOutsideRoot');
         setNewDeptFolderError(err);
         Message.error(err);
         return;
       }
+      trimmedFolder = check.folder;
     }
     const shell = createDepartmentShell(newDeptName, hierarchy.rootCeo.ceoAgent.model);
     const deptToCreate = trimmedFolder

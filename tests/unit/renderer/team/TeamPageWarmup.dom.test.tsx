@@ -226,11 +226,11 @@ describe('TeamPage teammate warmup wiring', () => {
       );
       act(() => viewModeControl.set?.('parallel'));
       const viewport = await screen.findByTestId('team-columns-scroll');
-      await waitFor(() => expect(viewport.parentElement?.querySelector('.end-0')).not.toBeNull());
+      await waitFor(() => expect(screen.queryByTestId('team-columns-next')).not.toBeNull());
       viewport.scrollLeft = 700;
       fireEvent.scroll(viewport);
-      await waitFor(() => expect(viewport.parentElement?.querySelector('.start-0')).not.toBeNull());
-      expect(viewport.parentElement?.querySelector('.end-0')).toBeNull();
+      await waitFor(() => expect(screen.queryByTestId('team-columns-previous')).not.toBeNull());
+      expect(screen.queryByTestId('team-columns-next')).toBeNull();
     } finally {
       width.mockRestore();
       scrollWidth.mockRestore();
@@ -249,8 +249,8 @@ describe('TeamPage teammate warmup wiring', () => {
           <TeamPage team={roster} />
         </MemoryRouter>
       );
-      const viewport = await screen.findByTestId('team-columns-scroll');
-      expect(viewport.parentElement?.querySelector('.end-0')).toBeNull();
+      await screen.findByTestId('team-columns-scroll');
+      expect(screen.queryByTestId('team-columns-next')).toBeNull();
       contentWidth = 1200;
       rerender(
         <MemoryRouter>
@@ -270,7 +270,7 @@ describe('TeamPage teammate warmup wiring', () => {
           />
         </MemoryRouter>
       );
-      await waitFor(() => expect(viewport.parentElement?.querySelector('.end-0')).not.toBeNull());
+      await waitFor(() => expect(screen.queryByTestId('team-columns-next')).not.toBeNull());
     } finally {
       width.mockRestore();
       scrollWidth.mockRestore();

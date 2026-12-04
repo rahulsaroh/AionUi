@@ -6,10 +6,25 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  resolveChatFileLink,
   resolveLocalFileLinkPath,
   resolveLocalFileLinkReference,
   toLocalFileHref,
 } from '@/renderer/components/Markdown/markdownUtils';
+
+describe('resolveChatFileLink', () => {
+  it('resolves a relative report and its line within a Windows chat workspace', () => {
+    expect(resolveChatFileLink('audits/My%20Report.md#L5', 'G:\\My Drive\\Gym Mentor')).toMatchObject({
+      filePath: 'G:/My Drive/Gym Mentor/audits/My Report.md',
+      line: 5,
+    });
+  });
+
+  it('leaves web links and references without a workspace unresolved', () => {
+    expect(resolveChatFileLink('https://example.com/report.md', 'G:/Workspace')).toBeNull();
+    expect(resolveChatFileLink('report.md')).toBeNull();
+  });
+});
 
 describe('resolveLocalFileLinkPath', () => {
   it('recognizes Windows absolute paths emitted as root-relative markdown links', () => {

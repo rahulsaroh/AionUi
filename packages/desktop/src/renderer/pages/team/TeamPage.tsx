@@ -25,7 +25,7 @@ import {
 import ChatLayout from '@/renderer/pages/conversation/components/ChatLayout';
 import ChatSlider from '@renderer/pages/conversation/components/ChatSlider.tsx';
 import BrowserPanel from '@/renderer/pages/conversation/components/BrowserPanel';
-import { useResizableSplit } from '@/renderer/hooks/ui/useResizableSplit';
+import { ResizableChatPane, useResizableSplit } from '@/renderer/hooks/ui/useResizableSplit';
 import { Browser } from '@icon-park/react';
 import { useTeamPendingPermissions } from './hooks/useTeamPendingPermissions';
 import { buildTeamRetryStartHandler } from './components/teamSendRuntime';
@@ -36,6 +36,7 @@ import AcpRuntimeRestartButton, { useAcpRuntimeRestart } from '@/renderer/compon
 import { CronJobManager } from '@/renderer/pages/cron';
 import { resolveCronJobId } from '@/renderer/pages/cron/cronUtils';
 import TeamTabs, { TeamActiveMembers } from './components/TeamTabs';
+import orgChatStyles from '@/renderer/pages/organization/components/teamChat/TeamChat.module.css';
 import TeamChatView from './components/TeamChatView';
 import TeamAgentIdentity from './components/TeamAgentIdentity';
 import AgentStatusBadge from './components/AgentStatusBadge';
@@ -573,11 +574,16 @@ const AssistantChatSlot: React.FC<{
 
     return (
       <div
-        className='flex flex-col h-full w-full min-w-0'
-        style={{ background: `color-mix(in srgb, ${color} 4%, var(--bg-base))` }}
+        className={classNames('flex flex-col h-full w-full min-w-0', organizationTeam && orgChatStyles.slot)}
+        style={organizationTeam ? undefined : { background: `color-mix(in srgb, ${color} 4%, var(--bg-base))` }}
       >
         {showHeader && (
-          <div className='flex items-center justify-between gap-8px px-12px h-36px shrink-0 border-b border-solid border-[color:var(--border-base)] relative z-10 bg-1'>
+          <div
+            className={classNames(
+              'flex items-center justify-between gap-8px px-12px shrink-0 border-b border-solid border-[color:var(--border-base)] relative z-10',
+              organizationTeam ? orgChatStyles.slotHeader : 'h-36px bg-1'
+            )}
+          >
             <TeamAgentIdentity
               assistant_name={assistant.assistant_name}
               assistant_backend={assistant.assistant_backend}
@@ -644,6 +650,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
   onRetryWarmup,
 }) => {
   const { t } = useTranslation();
+  const organizationPreviewHosted = useLayoutContext()?.organizationPreviewHosted;
   const navigate = useNavigate();
   const { mutate: globalMutate } = useSWRConfig();
   const { teams: allTeams, mutate: mutateTeams } = useTeamList();
@@ -780,8 +787,9 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
   // project_id is populated).
   const { closePreviewIfScopeChanged } = usePreviewContext();
   useEffect(() => {
-    closePreviewIfScopeChanged(previewScopeKey(teamProjectId, effectiveWorkspace ?? null));
-  }, [teamProjectId, effectiveWorkspace, closePreviewIfScopeChanged]);
+    if (!organizationPreviewHosted)
+      closePreviewIfScopeChanged(previewScopeKey(teamProjectId, effectiveWorkspace ?? null));
+  }, [teamProjectId, effectiveWorkspace, closePreviewIfScopeChanged, organizationPreviewHosted]);
 
   const siderTitle = useMemo(
     () => (
@@ -1117,30 +1125,29 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   </Button>
                 </Tooltip>
               )}
-              {isWorkplaceTeam &&
-                (onNewChat ? (
-                  <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
-                    {t('team.organization.newChat')}
-                  </Button>
-                ) : (
-                  <TeamNewTaskButton
-                    team={team}
-                    isWorkplaceTeam={isWorkplaceTeam}
-                    teamRunView={teamRun.state}
-                    onTaskReset={(result) => {
-                      if (result?.recreatedTeam) {
-                        void globalMutate(`team/${result.recreatedTeam.id}`, result.recreatedTeam, {
-                          revalidate: false,
-                        });
-                        void mutateTeams();
-                        navigate(`/team/${result.recreatedTeam.id}`, { replace: true });
-                        return;
-                      }
-                      setTaskEpoch((prev) => prev + 1);
-                      void mutateDispatchConversation();
-                    }}
-                  />
-                ))}
+              {onNewChat ? (
+                <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
+                  {t('team.organization.newChat')}
+                </Button>
+              ) : isWorkplaceTeam ? (
+                <TeamNewTaskButton
+                  team={team}
+                  isWorkplaceTeam={isWorkplaceTeam}
+                  teamRunView={teamRun.state}
+                  onTaskReset={(result) => {
+                    if (result?.recreatedTeam) {
+                      void globalMutate(`team/${result.recreatedTeam.id}`, result.recreatedTeam, {
+                        revalidate: false,
+                      });
+                      void mutateTeams();
+                      navigate(`/team/${result.recreatedTeam.id}`, { replace: true });
+                      return;
+                    }
+                    setTaskEpoch((prev) => prev + 1);
+                    void mutateDispatchConversation();
+                  }}
+                />
+              ) : null}
             </div>
           }
           headerLeading={
@@ -1272,6 +1279,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   {showLeftArrow && (
                     <Tooltip content={`${t('team.prevMember')} (Alt+←)`} position='right'>
                       <div
+                        data-testid='team-columns-previous'
                         className='absolute start-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
                         style={{ background: 'linear-gradient(90deg, var(--color-bg-1) 40%, transparent)' }}
                         onClick={scrollToPrev}
@@ -1300,9 +1308,12 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                       const isLeaderSlot = assistant.slot_id === leadAssistant?.slot_id;
                       const isLastColumn = index === assistants.length - 1;
                       return (
-                        <div
+                        <ResizableChatPane
                           key={`${assistant.slot_id}-${taskEpoch}`}
-                          ref={(el) => {
+                          initialWidth={400}
+                          minWidth={isSingleCol ? 240 : 400}
+                          resizable={!isLastColumn}
+                          paneRef={(el) => {
                             assistantRefs.current[assistant.slot_id] = el;
                           }}
                           data-slot-id={assistant.slot_id}
@@ -1315,8 +1326,6 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                             // instead of leaving empty gaps to the right. When the team is wider
                             // than the viewport we preserve the 400px floor (prevents shrinking
                             // into unreadable cards) so horizontal scroll kicks in naturally.
-                            flex: '1 1 400px',
-                            minWidth: isSingleCol ? '240px' : '400px',
                             scrollSnapAlign: 'start',
                           }}
                         >
@@ -1347,13 +1356,14 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                               onChatPromptSent?.(payload.input);
                             }}
                           />
-                        </div>
+                        </ResizableChatPane>
                       );
                     })}
                   </div>
                   {showRightArrow && (
                     <Tooltip content={`${t('team.nextMember')} (Alt+→)`} position='left'>
                       <div
+                        data-testid='team-columns-next'
                         className='absolute end-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
                         style={{ background: 'linear-gradient(270deg, var(--color-bg-1) 40%, transparent)' }}
                         onClick={scrollToNext}

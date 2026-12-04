@@ -7,6 +7,7 @@
 import { Button, Tag, Tooltip } from '@arco-design/web-react';
 import { BookOne, Edit, ExpandRight } from '@icon-park/react';
 import React from 'react';
+import { useResizableSplit } from '@/renderer/hooks/ui/useResizableSplit';
 import { useTranslation } from 'react-i18next';
 import { OrgWorkspaceTree } from './OrgWorkspaceTree';
 
@@ -45,6 +46,14 @@ export const OrgChatRightSidebar: React.FC<OrgChatRightSidebarProps> = ({
   onEditTeammate,
 }) => {
   const { t } = useTranslation();
+  const { splitRatio: width, createDragHandle } = useResizableSplit({
+    unit: 'px',
+    defaultWidth: 300,
+    minWidth: 220,
+    maxWidth: 600,
+    measureStartWidth: true,
+    storageKey: 'org:chat-workspace-width',
+  });
 
   if (collapsed) {
     return null;
@@ -54,8 +63,14 @@ export const OrgChatRightSidebar: React.FC<OrgChatRightSidebarProps> = ({
     <aside
       data-testid='org-chat-right-sidebar'
       aria-label={t('conversation.workspace.title', { defaultValue: 'Workspace' })}
-      className='w-300px shrink-0 h-full flex flex-col border-l border-[var(--color-border-2)] bg-[var(--color-bg-1)] overflow-hidden'
+      className='relative shrink-0 h-full flex flex-col border-s border-[var(--color-border-2)] bg-[var(--color-bg-1)] overflow-hidden'
+      style={{ width, maxWidth: '45%' }}
     >
+      {createDragHandle({
+        className: 'start-0',
+        reverse: true,
+        label: t('conversation.resizeChatPane', { defaultValue: 'Resize chat pane' }),
+      })}
       <div className='h-54px px-14px border-b border-[var(--color-border-2)] bg-[var(--color-bg-2)] flex items-center justify-between shrink-0 select-none'>
         <span className='text-14px font-semibold text-t-primary truncate'>
           {t('conversation.workspace.title', { defaultValue: 'Workspace' })}

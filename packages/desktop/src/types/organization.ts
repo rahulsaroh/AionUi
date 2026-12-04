@@ -127,6 +127,8 @@ export interface OrgDepartmentNode {
   description?: string;
   /** Persistent local disk directory bound to this department. */
   workspacePath?: string | null;
+  /** Former department folders kept for existing projects after an assignment-only change. */
+  retainedWorkspacePaths?: string[];
   createdAt?: number;
   updatedAt?: number;
 }
@@ -211,6 +213,7 @@ export interface OrgCreatedEntityRef {
 }
 
 export interface OrgConversationMessage {
+  files?: import('@/common/types/chatFile').ChatFileRef[];
   id: string;
   sender: string;
   role: string;

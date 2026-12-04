@@ -368,14 +368,9 @@ export function resetMasterRoot(): void {
 /**
  * Resolves the effective boundary for an organization file/shell operation.
  *
- * Security Model:
- * 1. The main process master root is the single source of truth.
- * 2. If no master root is set, all file and shell tools fail closed (refuse execution).
- * 3. Renderer-supplied allowedWorkspace/allowedRoot cannot widen this boundary under
- *    any circumstances (e.g. passing "/" or "C:\" is completely ignored).
- * 4. A renderer-supplied value MAY only be used if it is a strict sub-path of the
- *    master root, acting as an additional narrowing constraint.
- * 5. If a renderer-supplied boundary is NOT within the master root, throw (fail closed).
+ * The master root is the default scope. Explicit workspace paths can narrow scope
+ * to directories inside the master root or an individually authorized department
+ * folder. No workspace access is granted until a master root is configured.
  */
 export async function resolveEffectiveScope(clientWorkspace?: string): Promise<string> {
   const masterRoot = await getMasterRoot();
@@ -389,10 +384,37 @@ export async function resolveEffectiveScope(clientWorkspace?: string): Promise<s
       // Stricter narrowing requested by caller and verified to be within masterRoot
       return narrowingCheck.resolved;
     }
+    const candidate = path.resolve(clientWorkspace.trim());
+    const grants = isForbiddenSystemOrRootPath(candidate).forbidden
+      ? []
+      : await loadDepartmentFolderGrants().catch((): string[] => []);
+    for (const root of grants) {
+      const check = validateCandidateMasterRoot(root);
+      if (check.canonical !== root) continue;
+      const scoped = await assertWithinScope(clientWorkspace.trim(), root);
+      if (scoped.allowed) return scoped.resolved;
+    }
     throw new Error(
       `Access denied: client workspace "${clientWorkspace}" is not within organization master root "${masterRoot}" (fail closed).`
     );
   }
 
   return masterRoot;
+}
+
+/** Load roots explicitly authorized through the desktop dialog. */
+async function loadDepartmentFolderGrants(): Promise<string[]> {
+  if (!isStorageAvailable()) return [];
+  const stored = await getStorage().loadData('department_folder_grants', true);
+  const roots: unknown = stored ? JSON.parse(stored) : [];
+  return Array.isArray(roots) ? roots.filter((root): root is string => typeof root === 'string') : [];
+}
+
+/** Persist an individually authorized department directory. */
+export async function grantDepartmentFolder(root: string): Promise<void> {
+  const roots = new Set(await loadDepartmentFolderGrants());
+  roots.add(root);
+  if (!(await getStorage().saveData('department_folder_grants', JSON.stringify([...roots]), true))) {
+    throw new Error('Could not save the department folder authorization.');
+  }
 }

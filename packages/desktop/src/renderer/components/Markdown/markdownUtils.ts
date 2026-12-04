@@ -212,6 +212,21 @@ export const resolveLocalFileLinkReference = (
   };
 };
 
+/**
+ * Resolve explicit file links and filename-shaped inline code against the chat's workspace.
+ */
+export const resolveChatFileLink = (value: string, workspace?: string | null): LocalFileLinkReference | null => {
+  const absolute = resolveLocalFileLinkReference(value);
+  if (absolute || !workspace) return absolute;
+
+  const path = safeDecodeURIComponent(value.trim()).replace(/\\/g, '/');
+  if (!/^(?:\.{1,2}\/)?[^/#:<>|?*\n]+(?:\/[^/#:<>|?*\n]+)*\.[a-z0-9][a-z0-9_-]*(?:#L\d+(?:-L\d+)?)?$/i.test(path)) {
+    return null;
+  }
+  const root = workspace.replace(/\\/g, '/').replace(/\/+$/, '');
+  return resolveLocalFileLinkReference(`${root}/${path}`);
+};
+
 export const resolveLocalFileLinkPath = (rawHref: string, resolvedHref?: string): string | null => {
   return resolveLocalFileLinkReference(rawHref, resolvedHref)?.filePath ?? null;
 };

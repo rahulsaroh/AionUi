@@ -312,13 +312,19 @@ export const conversation = {
   // 'auto' = frontend-derived default title (stays agent-overwritable).
   update: httpPatch<
     boolean,
-    { id: string; updates: Partial<TChatConversation> & { name_source?: 'user' | 'auto' }; merge_extra?: boolean }
+    {
+      id: string;
+      updates: Omit<Partial<TChatConversation>, 'model'> & {
+        model?: Pick<TProviderWithModel, 'id' | 'use_model'>;
+        name_source?: 'user' | 'auto';
+      };
+      merge_extra?: boolean;
+    }
   >(
     (p) => `/api/conversations/${p.id}`,
     (p) => {
-      const updates = p.updates as Record<string, unknown>;
-      const { model: rawModel, ...rest } = updates;
-      const model = toApiModelOptional(rawModel as TProviderWithModel | undefined);
+      const { model: rawModel, ...rest } = p.updates;
+      const model = toApiModelOptional(rawModel);
       return {
         ...rest,
         ...(model ? { model } : {}),
@@ -2869,6 +2875,13 @@ export const knowledgeRepo = {
 };
 
 export const org = {
+  departmentFolder: async (
+    params: import('../types/platform/electron').OrgDepartmentFolderRequest
+  ): Promise<import('../types/platform/electron').OrgDepartmentFolderResult> => {
+    if (typeof window === 'undefined') return { success: false };
+    return (await window.electronAPI?.orgDepartmentFolder?.(params)) ?? { success: false };
+  },
+
   pickMasterRoot: async (
     defaultPath?: string
   ): Promise<{ success: boolean; masterRoot?: string; error?: string; cancelled?: boolean }> => {

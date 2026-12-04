@@ -165,9 +165,9 @@ export const OrgChatHistoryPopover: React.FC<OrgChatHistoryPopoverProps> = ({
         icon={<History size={13} theme='outline' />}
         className='!rounded-8px !text-12px'
         data-testid='org-chat-history-btn'
-      >
-        {historyLabel}
-      </Button>
+        title={historyLabel}
+        aria-label={historyLabel}
+      />
     </Popover>
   );
 };

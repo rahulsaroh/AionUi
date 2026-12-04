@@ -202,6 +202,37 @@ describe('OrganizationSiderContent openChat wiring', () => {
     expect(openChatMock).toHaveBeenCalledWith({ type: 'department_head', id: 'dept-1' });
   });
 
+  it('starts with department chats and team details collapsed after reopening the department', () => {
+    renderSider();
+    expect(screen.getByLabelText('Expand: Chats')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('Expand: Core Team'));
+    expect(screen.getByLabelText('Collapse: Core Team')).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText('Collapse', { selector: 'span[aria-expanded]' }));
+    fireEvent.click(screen.getByLabelText('Expand', { selector: 'span[aria-expanded]' }));
+    expect(screen.getByLabelText('Expand: Core Team')).toBeTruthy();
+  });
+
+  it('expands a project to show its chats only', () => {
+    storeState.conversations = [
+      {
+        id: 'project-chat',
+        title: 'Project planning chat',
+        projectId: 'proj-1',
+        type: 'team_execution',
+        timestamp: 1,
+        messages: [{ role: 'user', content: 'Plan the project.' }],
+      },
+    ];
+    renderSider();
+    fireEvent.click(screen.getByLabelText('Projects'));
+    expect(screen.queryByText('Project planning chat')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Expand: Project One'));
+    expect(screen.getByText('Project planning chat')).toBeTruthy();
+    expect(screen.queryByText('Member')).toBeNull();
+  });
+
   it('opens or starts a new department head chat from the explicit header button and menu', () => {
     renderSider();
     fireEvent.click(screen.getByLabelText('Talk to Department Head: Engineering'));

@@ -263,6 +263,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   // Org Mode APIs
+  orgDepartmentFolder: (params: import('@/common/types/platform/electron').OrgDepartmentFolderRequest) =>
+    ipcRenderer.invoke('org:departmentFolder', params),
   orgPickMasterRoot: (params?: { defaultPath?: string }) => ipcRenderer.invoke('org:pickMasterRoot', params),
   orgSetMasterRoot: (params: { masterRoot: string }) => ipcRenderer.invoke('org:setMasterRoot', params),
   orgGetMasterRoot: () => ipcRenderer.invoke('org:getMasterRoot'),

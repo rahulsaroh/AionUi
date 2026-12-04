@@ -1,4 +1,5 @@
 {
+  "resizeChatPane": "調整聊天窗格大小",
   "welcome": {
     "title": "Hi，今天有什麼安排？",
     "placeholder": "發送訊息、上傳檔案、開啟資料夾、建立定時任務，或輸入 / 喚起命令...",

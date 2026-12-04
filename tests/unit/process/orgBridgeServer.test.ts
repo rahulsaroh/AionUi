@@ -68,6 +68,32 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
     expect(data.result.children?.some((c: any) => c.name === 'app1')).toBe(true);
   });
 
+  it('opens the HTTP response while the department move is still awaiting the desktop', async () => {
+    let finish: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    setOrgToolExecutor(async () => {
+      await waiting;
+      return { success: true, moved: true };
+    });
+    const { port, token } = await startOrgBridgeServer();
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/org-tool`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tool: 'move_department', args: { departmentId: 'dept', folder: masterRoot }, role: 'ceo' }),
+        signal: AbortSignal.timeout(2000),
+      });
+      expect(response.ok).toBe(true);
+      finish();
+      await expect(response.json()).resolves.toMatchObject({ success: true, result: { moved: true } });
+    } finally {
+      finish();
+    }
+  });
+
   it('rejects requests with invalid or missing authorization token', async () => {
     const { port } = await startOrgBridgeServer();
 
@@ -214,7 +240,7 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
     expect(res.result.name).toBe('Marketing');
   });
 
-  it('blocks create_department when target folder is outside master root', async () => {
+  it('requires a desktop window for external department authorization', async () => {
     const outsideFolder = path.join(tempBase, 'outside_marketing');
     fs.mkdirSync(outsideFolder, { recursive: true });
 
@@ -225,7 +251,7 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
     });
 
     expect(res.success).toBe(false);
-    expect(res.error).toMatch(/Access denied.*outside organization master root/);
+    expect(res.error).toMatch(/No active application window/);
   });
 
   it('Root CEO cannot run shell or write files (planning-only)', async () => {

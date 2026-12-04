@@ -640,6 +640,8 @@ export interface OrgPermissionOption {
   option_id?: string;
   kind?: string;
   name?: string;
+  value?: string;
+  label?: string;
 }
 
 export interface OrgPermissionRequest {
@@ -673,11 +675,12 @@ export function emitOrgPermissionRequest(request: OrgPermissionRequest | null): 
 }
 
 export interface AgentExecutionOptions {
+  files?: import('@/common/types/chatFile').ChatFileRef[];
   agent: OrgAgentMember;
   systemPrompt: string;
   userDirective: string;
   workspacePath: string;
-  onStreamUpdate: (text: string) => void;
+  onStreamUpdate?: (text: string) => void;
   onToolUpdate?: (messages: ToolMessage[]) => void;
   conversationId?: string;
   /** True when the workspace path was explicitly requested for this step (not inherited/fallback). */
@@ -687,6 +690,7 @@ export interface AgentExecutionOptions {
 }
 
 type UpdateNodeStatus = (nodeId: string, status: OrgNodeStatus) => void;
+type AgentStreamListener = (text: string, kind: 'reply' | 'notice', agentId: string) => void;
 
 export { MAX_DELEGATION_DEPTH };
 
@@ -695,7 +699,7 @@ const DEBUG_ORG_STREAM = true;
 export class OrgDelegationEngine {
   private hierarchy: OrgHierarchy;
   private onStepCallback?: (log: DelegationStepLog) => void;
-  private onAgentStream?: (text: string) => void;
+  private onAgentStream?: AgentStreamListener;
   private onToolActivity?: (messages: ToolMessage[]) => void;
   private updateNodeStatus?: UpdateNodeStatus;
   private simulationMode: boolean;
@@ -707,7 +711,7 @@ export class OrgDelegationEngine {
   constructor(
     hierarchy: OrgHierarchy,
     onStepCallback?: (log: DelegationStepLog) => void,
-    onAgentStream?: (text: string) => void,
+    onAgentStream?: AgentStreamListener,
     updateNodeStatus?: UpdateNodeStatus,
     options?: {
       simulationMode?: boolean;
@@ -883,6 +887,8 @@ export class OrgDelegationEngine {
     let stepToolMessages: ToolMessage[] = [];
     let finished = false;
     let contentCount = 0;
+    let lastReplyMessageId: string | undefined;
+    let lastReplyFinished = false;
     let lastNoticeChunk = '';
     let startedAt = Date.now();
     let lastActivity = startedAt;
@@ -894,6 +900,7 @@ export class OrgDelegationEngine {
     let unsubLiveStep: (() => void) | undefined;
     let runError: string | null = null;
     let waitingForPermission = false;
+    let hasToolActivity = false;
     let activeKnowledgeRepoIds: string[] = [];
 
     const pushToolFrame = (frame: IResponseMessage) => {
@@ -911,8 +918,8 @@ export class OrgDelegationEngine {
       );
       const snapshot = [...stepToolMessages];
       this.lastToolMessages = snapshot;
-      opts.onToolUpdate?.(snapshot);
-      this.onToolActivity?.(snapshot);
+      if (opts.onToolUpdate) opts.onToolUpdate(snapshot);
+      else this.onToolActivity?.(snapshot);
     };
 
     const pushNotice = (notice: string) => {
@@ -920,7 +927,7 @@ export class OrgDelegationEngine {
       lastNoticeChunk = notice;
       collectedText.push(notice);
       opts.onStreamUpdate?.(notice);
-      this.onAgentStream?.(notice);
+      this.onAgentStream?.(notice, 'notice', opts.agent.id);
     };
 
     // Variables needed in finally block
@@ -972,14 +979,16 @@ export class OrgDelegationEngine {
           linkedSystemPrompt = linkedAssistant.rules?.content || '';
           pushNotice(`[Using linked assistant: ${linkedAssistant.name} (${linkedAssistant.id})]\n`);
         } else if (
-          opts.agent.canonicalAgentId &&
-          !(
-            opts.agent.role === 'department_head' &&
-            opts.agent.canonicalAgentId === `canonical-head-${this.resolveDepartmentForAgent(opts.agent)}`
-          )
+          linkedId &&
+          (opts.agent.linkedAssistantId ||
+            !(
+              (opts.agent.role === 'department_head' &&
+                opts.agent.canonicalAgentId === `canonical-head-${this.resolveDepartmentForAgent(opts.agent)}`) ||
+              (opts.agent.id === this.hierarchy.rootCeo.ceoAgent.id && linkedId === 'canonical-root-ceo')
+            ))
         ) {
           pushNotice(
-            `[Warning: Linked assistant "${opts.agent.canonicalAgentId}" not found or disabled. Falling back to default selection.]\n`
+            `[Warning: Linked assistant "${linkedId}" not found or disabled. Falling back to default selection.]\n`
           );
         }
 
@@ -1171,7 +1180,12 @@ export class OrgDelegationEngine {
         );
 
         // Create a git checkpoint before running the member's task (project heads only)
-        if (orgRole === 'project_head' && boundProjectId && opts.workspacePath) {
+        if (
+          orgRole === 'project_head' &&
+          boundProjectId &&
+          opts.workspacePath &&
+          !OrgDelegationEngine.isSlowDrive(opts.workspacePath)
+        ) {
           try {
             const cp = await ipcBridge.org.createCheckpoint({
               projectId: boundProjectId,
@@ -1183,6 +1197,8 @@ export class OrgDelegationEngine {
           } catch (cpErr) {
             console.warn('[OrgDelegationEngine] Checkpoint creation failed (non-fatal):', cpErr);
           }
+        } else if (orgRole === 'project_head' && boundProjectId && opts.workspacePath) {
+          pushNotice(`[Warning: ${i18n.t('team.orgCheckpointSkipped')}]\n`);
         }
 
         const createPayload: Record<string, unknown> = {
@@ -1331,9 +1347,6 @@ export class OrgDelegationEngine {
             rawData?.question ||
             (typeof m.data === 'string' ? m.data : JSON.stringify(m.data ?? ''));
 
-          const permNotice = `\nAgent is waiting for permission/answer: ${desc || 'permission requested'}\n`;
-          pushNotice(permNotice);
-
           const callId =
             (toolCall?.tool_call_id as string) ||
             (rawData?.call_id as string) ||
@@ -1426,16 +1439,16 @@ export class OrgDelegationEngine {
               }
             }
 
+            const acpOptions = rawOptions.filter((option) => option.option_id);
+            const acpAllowOption = acpOptions.find(
+              (option) => option.kind === 'allow_once' || option.kind === 'allow_always'
+            );
+            if (acpOptions.length > 0 && !acpAllowOption) shouldAutoApprove = false;
+
             if (shouldAutoApprove) {
               let confirmData: unknown = { value: 'proceed_once' };
-              if (m.type === 'acp_permission' && rawOptions.length > 0) {
-                const allowOpt =
-                  rawOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ||
-                  rawOptions.find((o) => o.option_id?.includes('allow') || o.name?.toLowerCase().includes('allow')) ||
-                  rawOptions[0];
-                if (allowOpt?.option_id) {
-                  confirmData = { option_id: allowOpt.option_id };
-                }
+              if (acpAllowOption?.option_id) {
+                confirmData = { option_id: acpAllowOption.option_id };
               }
               ipcBridge.conversation.confirmation.confirm
                 .invoke({
@@ -1453,6 +1466,7 @@ export class OrgDelegationEngine {
                   checkFinish();
                 });
             } else {
+              pushNotice(`\nAgent is waiting for permission/answer: ${desc || 'permission requested'}\n`);
               // Surface the permission request as a visible card and wait for user's click
               waitingForPermission = true;
               const permReqId = `perm-${Date.now()}-${callId}`;
@@ -1471,7 +1485,10 @@ export class OrgDelegationEngine {
                   emitOrgPermissionRequest(null);
                   let confirmData: unknown = { value: 'proceed_once' };
                   if (chosenOptionId) {
-                    confirmData = { option_id: chosenOptionId };
+                    const selected = rawOptions.find(
+                      (option) => option.option_id === chosenOptionId || option.value === chosenOptionId
+                    );
+                    confirmData = selected?.option_id ? { option_id: chosenOptionId } : { value: chosenOptionId };
                   } else if (rawOptions.length > 0) {
                     const allowOpt =
                       rawOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ||
@@ -1508,6 +1525,7 @@ export class OrgDelegationEngine {
 
         // Capture structured tool activity frames for the Antigravity/Claude activity view.
         if (m.type === 'tool_group' || m.type === 'acp_tool_call' || m.type === 'tool_call') {
+          hasToolActivity = true;
           pushToolFrame({
             type: m.type,
             conversation_id: convId,
@@ -1518,7 +1536,7 @@ export class OrgDelegationEngine {
           return;
         }
 
-        // 1. Only collect reply text when m.type is 'content' or 'text' (NOT 'user_content'). Ignore every other type for collectedText/onStreamUpdate.
+        // Keep deltas within a message contiguous and give distinct messages their own Markdown blocks.
         if (m.type === 'content' || m.type === 'text') {
           const text =
             typeof m.data === 'string'
@@ -1527,10 +1545,18 @@ export class OrgDelegationEngine {
                 (m.data as { content?: string; text?: string })?.text ??
                 '');
           if (text) {
-            collectedText.push(text);
-            opts.onStreamUpdate?.(text);
-            this.onAgentStream?.(text);
+            const startsNewMessage =
+              lastReplyMessageId && m.msg_id ? lastReplyMessageId !== m.msg_id : lastReplyFinished;
+            const chunk = contentCount > 0 && startsNewMessage ? `\n\n${text}` : text;
+            collectedText.push(chunk);
+            opts.onStreamUpdate?.(chunk);
+            this.onAgentStream?.(chunk, 'reply', opts.agent.id);
             contentCount++;
+            lastReplyMessageId = m.msg_id;
+            lastReplyFinished = false;
+          }
+          if (m.status === 'finish' && (!m.msg_id || m.msg_id === lastReplyMessageId)) {
+            lastReplyFinished = true;
           }
         }
 
@@ -1621,6 +1647,7 @@ export class OrgDelegationEngine {
         await ipcBridge.conversation.sendMessage.invoke({
           conversation_id: convId,
           input: promptToSend,
+          ...(opts.files?.length ? { files: opts.files } : {}),
         });
       } catch (sendErr) {
         if (opts.conversationId) {
@@ -1669,6 +1696,7 @@ export class OrgDelegationEngine {
             await ipcBridge.conversation.sendMessage.invoke({
               conversation_id: convId,
               input: fullPrompt,
+              ...(opts.files?.length ? { files: opts.files } : {}),
             });
           } else {
             throw sendErr;
@@ -1700,39 +1728,16 @@ export class OrgDelegationEngine {
             return;
           }
           if (waitingForPermission) return;
-          const timeoutMs = firstActivityAt === null ? firstTurnTimeoutMs : inactivityTimeoutMs;
+          const timeoutMs =
+            firstActivityAt === null
+              ? firstTurnTimeoutMs
+              : hasToolActivity && inactivityTimeoutMs > 0
+                ? Math.max(inactivityTimeoutMs, 600000)
+                : inactivityTimeoutMs;
           const timeoutLabel = firstActivityAt === null ? 'first-turn' : 'inactivity';
           if (timeoutMs === 0) return;
           if (Date.now() - lastActivity > timeoutMs) {
             clearInterval(inactivityCheck);
-            // Check if backend recorded assistant messages before declaring timeout
-            try {
-              if (convId) {
-                const page = await ipcBridge.database.getConversationMessages.invoke({
-                  conversation_id: convId,
-                  limit: 5,
-                });
-                const assistantMsg = page?.items?.find(
-                  (item) =>
-                    item.position === 'left' &&
-                    item.type === 'text' &&
-                    item.content &&
-                    typeof item.content === 'object' &&
-                    'content' in item.content
-                );
-                const msgText =
-                  (assistantMsg?.content as { content?: string; text?: string })?.content ??
-                  (assistantMsg?.content as { content?: string; text?: string })?.text;
-                if (msgText) {
-                  collectedText.push(msgText);
-                  opts.onStreamUpdate?.(msgText);
-                  this.onAgentStream?.(msgText);
-                  contentCount++;
-                  resolve();
-                  return;
-                }
-              }
-            } catch {}
             const timeoutSec = (timeoutMs / 1000).toFixed(0);
             reject(
               new Error(`Org agent step timed out: no stream activity for ${timeoutSec}s (${timeoutLabel} timeout)`)
@@ -1833,7 +1838,8 @@ export class OrgDelegationEngine {
     useRealExecution = true,
     systemPromptOverride?: string,
     conversationId?: string,
-    projectId?: string
+    projectId?: string,
+    files?: AgentExecutionOptions['files']
   ): Promise<string> {
     if (agent.status === 'error' || agent.status === 'dormant') {
       throw new Error(`Cannot send direct message to agent "${agent.name}": agent has ${agent.status} status.`);
@@ -1867,8 +1873,8 @@ export class OrgDelegationEngine {
           agent.systemPrompt ||
           `You are ${agent.name}, role "${agent.role}" (${agent.title || 'Team Member'}). Assigned AI Model: ${agent.model?.modelId || 'default'}. You are talking directly with the user. Answer accurately and perform tasks aligned with your expertise.`,
         userDirective: userPrompt,
+        files,
         workspacePath: resolvedPath,
-        onStreamUpdate: (text) => this.onAgentStream?.(text),
         onToolUpdate: (msgs) => {
           this.lastToolMessages = msgs;
           this.onToolActivity?.(msgs);
@@ -1899,7 +1905,8 @@ export class OrgDelegationEngine {
     projectId?: string,
     useRealExecution = false,
     fallbackPath?: string,
-    conversationId?: string
+    conversationId?: string,
+    files?: AgentExecutionOptions['files']
   ): Promise<DelegationExecutionResult> {
     this.simulationMode = !useRealExecution;
     this.lastToolMessages = [];
@@ -2032,7 +2039,9 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check 0: Folder / Workspace Access Inquiry
     // -------------------------------------------------------------
-    const folderInquiryMatch = userPrompt.match(
+    // Let the Root CEO inspect attached files before applying any text-only shortcuts.
+    const routingPrompt = files?.length ? '' : userPrompt;
+    const folderInquiryMatch = routingPrompt.match(
       /(?:how\s+(?:can|do)\s+i\s+.*(?:folder|directory|files|workspace)|(?:give|set|attach|bind|provide|load)\s+(?:you\s+)?(?:a\s+)?(?:folder|directory|workspace))/i
     );
     if (folderInquiryMatch) {
@@ -2066,7 +2075,7 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check 0B: Department Decommission / Removal Request
     // -------------------------------------------------------------
-    const deleteDeptIntent = extractDepartmentDeletionIntent(userPrompt, this.hierarchy.departments);
+    const deleteDeptIntent = extractDepartmentDeletionIntent(routingPrompt, this.hierarchy.departments);
     if (deleteDeptIntent && deleteDeptIntent.department) {
       const targetDept = deleteDeptIntent.department;
       this.hierarchy.departments = this.hierarchy.departments.filter((d) => d.id !== targetDept.id);
@@ -2099,7 +2108,7 @@ export class OrgDelegationEngine {
     // Intent check 0C: Project Discovery & Batch Creation Request
     // -------------------------------------------------------------
     const batchOrDiscovery = extractProjectDiscoveryOrBatchIntent(
-      userPrompt,
+      routingPrompt,
       this.hierarchy.departments,
       targetDeptId,
       rootCeo.workspacePath,
@@ -2359,7 +2368,7 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check A: Direct Department Creation Request
     // -------------------------------------------------------------
-    const deptIntent = extractDepartmentCreationIntent(userPrompt);
+    const deptIntent = extractDepartmentCreationIntent(routingPrompt);
     if (deptIntent && deptIntent.name) {
       const deptName = deptIntent.name;
       const newDept = createDepartmentShell(deptName);
@@ -2425,7 +2434,7 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check B: Direct Team Creation Request
     // -------------------------------------------------------------
-    const teamIntent = extractTeamCreationIntent(userPrompt, this.hierarchy.departments, targetDeptId);
+    const teamIntent = extractTeamCreationIntent(routingPrompt, this.hierarchy.departments, targetDeptId);
     if (teamIntent && teamIntent.name && teamIntent.department) {
       const explicitTeamName = teamIntent.name;
       const explicitDeptTarget = teamIntent.department;
@@ -2476,7 +2485,7 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check C: Project Creation Request
     // -------------------------------------------------------------
-    const projectIntent = extractProjectCreationIntent(userPrompt, this.hierarchy.departments, targetDeptId);
+    const projectIntent = extractProjectCreationIntent(routingPrompt, this.hierarchy.departments, targetDeptId);
     if (projectIntent && projectIntent.name && projectIntent.department) {
       const explicitProjectName = projectIntent.name;
       const explicitProjectDeptTarget = projectIntent.department;
@@ -2533,7 +2542,7 @@ export class OrgDelegationEngine {
     // -------------------------------------------------------------
     // Intent check D: Member / Specialist / Bot Creation Request
     // -------------------------------------------------------------
-    const memberIntent = extractMemberCreationIntent(userPrompt, this.hierarchy.departments);
+    const memberIntent = extractMemberCreationIntent(routingPrompt, this.hierarchy.departments);
     if (memberIntent && memberIntent.name && memberIntent.team) {
       const explicitMemberName = memberIntent.name;
       const explicitMemberRole = memberIntent.role || 'specialist';
@@ -2603,7 +2612,7 @@ export class OrgDelegationEngine {
     }
 
     // Dynamic semantic matching if not explicitly targeted
-    if (!targetDept && !targetTeam && this.hierarchy.departments.length > 0) {
+    if (routingPrompt && !targetDept && !targetTeam && this.hierarchy.departments.length > 0) {
       const lower = userPrompt.toLowerCase();
       const promptTokens = lower.split(/[\s,.;:!?/\\-_()[\]{}"]+/).filter((t) => t.length >= 2);
 
@@ -2682,6 +2691,7 @@ export class OrgDelegationEngine {
     // Direct Root CEO level execution (No departments or HQ directive)
     // -------------------------------------------------------------
     const isStructureDirective =
+      /\b(?:move|relocate|reassign|change)\b.*\bdepartment\b/i.test(userPrompt) ||
       /(?:create|add|new|setup|set\s+up|build|register|search|find|scan|import|discover|recruit|hire)\s+.*?\b(?:projects?|depar?t?ments?|sub-?teams?|teams?|specialists?|members?|bots?|agents?)\b/i.test(
         userPrompt
       ) ||
@@ -2689,7 +2699,7 @@ export class OrgDelegationEngine {
         userPrompt
       );
 
-    if (!targetDept || isStructureDirective) {
+    if (files?.length || !targetDept || isStructureDirective) {
       addLog({
         depth: 1,
         fromName: rootCeo.ceoAgent.name,
@@ -2713,8 +2723,8 @@ export class OrgDelegationEngine {
             agent: rootCeo.ceoAgent,
             systemPrompt: ceoSystemPrompt,
             userDirective: userPrompt,
+            files,
             workspacePath: rootCeo.workspacePath || '',
-            onStreamUpdate: (text) => this.onAgentStream?.(text),
             onToolUpdate: (msgs) => recordStepTools('ceo', msgs),
             conversationId,
           });
@@ -3184,9 +3194,6 @@ RULES:
             systemPrompt: leadSystemPrompt,
             userDirective: userPrompt,
             workspacePath: projectFolder,
-            onStreamUpdate: (text) => {
-              this.onAgentStream?.(text);
-            },
             onToolUpdate: (msgs) => recordStepTools(`lead-${leadAgent.id}`, msgs),
           });
           if (leadOutput) {
@@ -3253,9 +3260,6 @@ RULES:
               systemPrompt: specialistSystemPrompt,
               userDirective: userPrompt,
               workspacePath,
-              onStreamUpdate: (text) => {
-                this.onAgentStream?.(text);
-              },
               onToolUpdate: (msgs) => recordStepTools(`spec-${spec.id}-${i}`, msgs),
             });
             specialistOutputs.push(output);

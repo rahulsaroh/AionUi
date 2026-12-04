@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { BrowserWindow, ipcMain } from 'electron';
 import { assertWithinScope } from '@process/services/org/pathGuard';
-import { getMasterRoot } from '@process/services/org/orgScope';
+import { getMasterRoot, resolveEffectiveScope } from '@process/services/org/orgScope';
 import { scanFolderCompact } from '@process/services/org/scanFolder';
 import {
   cloneGitHubSkillSource,
@@ -34,6 +34,7 @@ const EXECUTION_TOOLS = new Set(['list_dir', 'read_file', 'write_file', 'run_she
 
 const TOOL_REQUIRED_ROLE: Record<string, string> = {
   create_department: 'Root CEO',
+  move_department: 'Root CEO',
   propose_structure: 'Root CEO',
   scan_folder: 'Department Head or Team Lead',
   hire_member: 'Department Head or Team Lead',
@@ -235,14 +236,15 @@ async function forwardToolToRenderer(
 
   const callId = `tool-call-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
+  const timeoutSeconds = tool === 'move_department' ? 3600 : 90;
   return new Promise<OrgToolExecutionResponse>((resolve, reject) => {
     const timeout = setTimeout(() => {
       pendingCalls.delete(callId);
       resolve({
         success: false,
-        error: `Tool execution "${tool}" timed out waiting for renderer response (90s).`,
+        error: `Tool execution "${tool}" timed out waiting for renderer response (${timeoutSeconds}s).`,
       });
-    }, 90000);
+    }, timeoutSeconds * 1000);
 
     pendingCalls.set(callId, {
       resolve: (val) => {
@@ -775,13 +777,11 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       return { success: false, error: 'create_department requires "name" and "folder".' };
     }
     broadcastOrgLiveStep({ step: `Creating department: ${args.name}`, tool, args });
-    const check = await assertWithinScope(args.folder, masterRoot!);
-    if (!check.allowed) {
-      return {
-        success: false,
-        error: `Access denied: Department folder "${args.folder}" is outside organization master root "${masterRoot}" (${check.reason}).`,
-      };
-    }
+
+  }
+
+  if (tool === 'move_department' && role !== 'ceo') {
+    return { success: false, error: 'Only the Root CEO can move a department.' };
   }
 
   if (tool === 'create_project') {
@@ -801,7 +801,8 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
         };
       }
     } else {
-      effectiveParentRoot = masterRoot!;
+      // The renderer checks the selected department boundary before creating the project.
+      effectiveParentRoot = await resolveEffectiveScope(args.folder).catch(() => masterRoot!);
     }
     const check = await assertWithinScope(args.folder, effectiveParentRoot);
     if (!check.allowed) {
@@ -973,19 +974,29 @@ export async function startOrgBridgeServer(): Promise<{ port: number; token: str
     });
 
     req.on('end', async () => {
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
       try {
         const payload = JSON.parse(body) as OrgToolExecutionRequest;
+        if (payload.tool === 'move_department') {
+          // A native prompt or cross-drive copy may outlast the client's HTTP idle timeout.
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.write(' ');
+          heartbeat = setInterval(() => res.write(' '), 15_000);
+          res.once('close', () => clearInterval(heartbeat));
+        }
         const response = await handleOrgToolRequest(payload);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(response));
       } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
             success: false,
             error: err instanceof Error ? err.message : String(err),
           })
         );
+      } finally {
+        clearInterval(heartbeat);
       }
     });
   });

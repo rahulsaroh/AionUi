@@ -12,9 +12,9 @@ export type ApiProviderWithModel = {
   use_model?: string;
 };
 
-function hasCompleteModelIdentity(
-  model?: TProviderWithModel
-): model is TProviderWithModel & { id: string; use_model: string } {
+type ModelIdentity = Pick<TProviderWithModel, 'id' | 'use_model'>;
+
+function hasCompleteModelIdentity(model?: ModelIdentity): model is ModelIdentity {
   return Boolean(
     model &&
     typeof model.id === 'string' &&
@@ -26,14 +26,14 @@ function hasCompleteModelIdentity(
 
 // ── Frontend → Backend ──────────────────────────────────────────────────
 
-export function toApiModel(m: TProviderWithModel): ApiProviderWithModel {
+export function toApiModel(m: ModelIdentity): ApiProviderWithModel {
   return {
     provider_id: m.id,
     model: m.use_model,
   };
 }
 
-export function toApiModelOptional(m?: TProviderWithModel): ApiProviderWithModel | undefined {
+export function toApiModelOptional(m?: ModelIdentity): ApiProviderWithModel | undefined {
   return hasCompleteModelIdentity(m) ? toApiModel(m) : undefined;
 }
 

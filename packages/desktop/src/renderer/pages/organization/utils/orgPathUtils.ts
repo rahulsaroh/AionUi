@@ -118,7 +118,10 @@ export async function validateOrgFolder(
   }
 
   try {
-    const res = await ipcBridge.org.assertWithinScope(folderPath.trim(), expectedParentRoot.trim());
+    let res = await ipcBridge.org.assertWithinScope(folderPath.trim(), expectedParentRoot.trim());
+    if (!res.allowed && entityType === 'department') {
+      res = await ipcBridge.org.assertWithinScope(folderPath.trim(), folderPath.trim());
+    }
     if (!res.allowed) {
       return {
         valid: false,
@@ -135,4 +138,22 @@ export async function validateOrgFolder(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/** Opens the desktop authorization dialog for a new folder or a department relocation. */
+export function requestDepartmentFolder(folder: string, source?: string, sharedFolders?: string[], moveId?: string) {
+  return ipcBridge.org.departmentFolder({ folder, source, sharedFolders, moveId });
+}
+
+/** Returns a relocated path when it belongs to the source directory. */
+export function rebaseDepartmentPath(value: string, source: string, destination: string): string {
+  const windows = /^[a-z]:|^\\/i.test(source);
+  const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+  const path = normalize(value);
+  const root = normalize(source);
+  const candidate = windows ? path.toLowerCase() : path;
+  const prefix = windows ? root.toLowerCase() : root;
+  if (candidate === prefix) return destination;
+  if (!candidate.startsWith(prefix + '/')) return value;
+  return joinOrgPath(destination, ...path.slice(root.length + 1).split('/'));
 }

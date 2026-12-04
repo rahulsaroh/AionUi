@@ -127,6 +127,14 @@ describe('Organization activity and canvas controls', () => {
 });
 
 describe('Organization message activity disclosure', () => {
+  it('renders pending and completed checklist items as separate read-only checkboxes', () => {
+    render(<OrgMessageContent content={'- [ ] Confirm the build starts\n\n- [x] Launched the build'} />);
+    const checkboxes = screen.getAllByRole('checkbox');
+    expect(checkboxes.map((checkbox) => (checkbox as HTMLInputElement).checked)).toEqual([false, true]);
+    expect(checkboxes.every((checkbox) => (checkbox as HTMLInputElement).disabled)).toBe(true);
+    expect(screen.queryByText(/\[x\]/)).not.toBeInTheDocument();
+  });
+
   it('formats reply headings and tables without enabling unsafe HTML or links', () => {
     const { container } = render(
       <OrgMessageContent
@@ -405,6 +413,31 @@ describe('OrgTeamChatSlot', () => {
     fireEvent.click(sendButton);
 
     expect(onSendMessage).toHaveBeenCalledWith('Analyze performance');
+  });
+
+  it('keeps a numbered draft editable while the teammate is working', () => {
+    const onSendMessage = vi.fn();
+    const props = {
+      member: mockSpecialist,
+      team: mockTeam,
+      conversation: mockConversation,
+      isLeader: false,
+      isHr: false,
+      isFullscreen: false,
+      onToggleFullscreen: vi.fn(),
+      onSendMessage,
+      onSelectModel: vi.fn(),
+    };
+    const { rerender } = render(<OrgTeamChatSlot {...props} isExecuting />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '1. Check layout' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveValue('1. Check layout\n2. ');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    rerender(<OrgTeamChatSlot {...props} isExecuting={false} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSendMessage).toHaveBeenCalledWith('1. Check layout');
   });
 
   it('renders tool activity summary for persisted/live edits and strips task breakdown markers in slot messages', () => {

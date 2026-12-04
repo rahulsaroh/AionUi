@@ -1,6 +1,6 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import { execSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import UnoCSS from 'unocss/vite';
@@ -76,6 +76,18 @@ const mainAliases = {
 };
 
 export default defineConfig(({ mode }) => {
+  // Development Electron stores its own resources outside the repository.
+  // Use the locally prepared backend when the caller has not supplied an override.
+  if (mode === 'development' && !process.env.AIONUI_BACKEND_BIN?.trim()) {
+    const backend = resolve(
+      __dirname,
+      '../../resources/bundled-aioncore',
+      `${process.platform}-${process.arch}`,
+      process.platform === 'win32' ? 'aioncore.exe' : 'aioncore'
+    );
+    if (existsSync(backend)) process.env.AIONUI_BACKEND_BIN = backend;
+  }
+
   const isDevelopment = mode === 'development';
   const enableSentrySourceMaps =
     !isDevelopment &&
@@ -113,18 +125,6 @@ export default defineConfig(({ mode }) => {
         // are bundled by esbuild rather than left as `require('@aionui/web-host')`, which Node
         // cannot resolve because the package ships no compiled .js files (workspace-only).
         externalizeDepsPlugin({ exclude: ['fix-path', '@aionui/web-host'] }),
-        ...(isDevelopment
-          ? [
-              {
-                name: 'dev-build-mcp-servers',
-                closeBundle() {
-                  execSync(`node "${resolve(__dirname, '../../scripts/build-mcp-servers.js')}"`, {
-                    stdio: 'inherit',
-                  });
-                },
-              },
-            ]
-          : []),
         ...(!isDevelopment
           ? [
               viteStaticCopy({
@@ -141,7 +141,7 @@ export default defineConfig(({ mode }) => {
             ]
           : []),
         ...(enableSentrySourceMaps ? [sentryVitePlugin(sentryPluginOptions)] : []),
-        ...(isDevelopment ? [buildMcpServersPlugin()] : []),
+        buildMcpServersPlugin(),
       ],
       resolve: { alias: mainAliases, extensions: ['.ts', '.tsx', '.js', '.json'] },
       build: {

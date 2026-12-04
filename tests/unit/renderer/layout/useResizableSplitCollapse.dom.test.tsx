@@ -12,10 +12,10 @@
  * 时退化为纯 clamp」的向后兼容护栏（保护另外 4 个消费方）。
  */
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useResizableSplit } from '@/renderer/hooks/ui/useResizableSplit';
+import { ResizableChatPane, useResizableSplit } from '@/renderer/hooks/ui/useResizableSplit';
 
 const STORAGE_KEY = 'sider-width-px';
 const DEFAULT_WIDTH = 260;
@@ -70,6 +70,20 @@ const dragTo = (container: HTMLElement, targetWidth: number) => {
     window.dispatchEvent(new MouseEvent('pointerup', { clientX }));
   });
 };
+
+describe('chat pane resizing', () => {
+  it('starts from the measured chat width and resets to the flexible layout', () => {
+    render(<ResizableChatPane initialWidth={360} minWidth={320} resizable data-testid='chat-pane' />);
+    const pane = screen.getByTestId('chat-pane');
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 580, 400));
+    const separator = screen.getByRole('separator', { name: 'Resize chat pane' });
+
+    fireEvent.keyDown(separator, { key: 'ArrowRight' });
+    expect(pane).toHaveStyle({ flex: '0 0 604px' });
+    fireEvent.doubleClick(separator);
+    expect(pane).toHaveStyle({ flex: '1 1 360px' });
+  });
+});
 
 describe('useResizableSplit collapse extension', () => {
   beforeEach(() => {

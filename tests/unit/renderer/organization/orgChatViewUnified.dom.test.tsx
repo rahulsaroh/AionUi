@@ -6,8 +6,10 @@
 
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { createAsyncEventQueue } from '@/common/utils';
+import type { AgentTurnEvent } from '@/renderer/pages/organization/utils/agentTurn';
 import { TASK_BREAKDOWN_MARKER } from '@/common/chat/slash/antigravityCommands';
 import type {
   OrgAgentMember,
@@ -25,6 +27,7 @@ let storeState: Record<string, unknown>;
 
 vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
   useOrgStore: () => storeState,
+  getOrgStoreSnapshot: () => storeState,
 }));
 
 vi.mock('@/renderer/pages/organization/utils/agentTurn', async (importOriginal) => {
@@ -92,6 +95,8 @@ vi.mock('@/common', () => ({
 }));
 
 import { OrgChatView } from '@/renderer/pages/organization/components/OrgChatView';
+import { OrgMessageContent } from '@/renderer/pages/organization/components/teamChat/OrgMessageContent';
+import { PasteService } from '@/renderer/services/PasteService';
 
 const makeHierarchy = (): OrgHierarchy => ({
   rootCeo: {
@@ -163,7 +168,7 @@ const makeProject = (): OrgProject => ({
   id: 'proj-1',
   name: 'Project One',
   departmentId: 'dept-1',
-  teamIds: ['team-1'],
+  teamIds: [],
   status: 'active',
   workspacePath: '/proj-one',
   path: '/proj-one',
@@ -217,7 +222,9 @@ const renderView = () =>
   );
 
 const sendPrompt = async (text: string) => {
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+  fireEvent.change(screen.getByPlaceholderText(/^(Tell your Root CEO|Message |Direct Root CEO)/i), {
+    target: { value: text },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 };
 
@@ -291,13 +298,12 @@ describe('OrgChatView unified agent turn', () => {
 
   it('stops a non-CEO thread through the agent turn cancel handle', async () => {
     let cancelled = false;
+    const stream = createAsyncEventQueue<AgentTurnEvent>();
     runAgentTurnMock.mockImplementation(() => ({
-      events: (async function* () {
-        yield { type: 'text-delta', data: { text: 'working' } };
-        await new Promise(() => {});
-      })(),
+      events: stream.iterate(),
       cancel: () => {
         cancelled = true;
+        stream.close();
         return Promise.resolve();
       },
     }));
@@ -316,6 +322,139 @@ describe('OrgChatView unified agent turn', () => {
 
     await waitFor(() => expect(cancelled).toBe(true));
     await waitFor(() => expect(screen.queryByText('Stop')).toBeNull());
+  });
+
+  it('restores the Root CEO stream after leaving the chat and keeps it scoped to that conversation', async () => {
+    const ceo = makeCeoConversation();
+    const other = { ...makeCeoConversation(), id: 'other-ceo-chat' };
+    const stream = createAsyncEventQueue<AgentTurnEvent>();
+    runAgentTurnMock.mockImplementation(() => ({ events: stream.iterate(), cancel: vi.fn() }));
+    storeState = {
+      ...storeState,
+      selectedConversationId: ceo.id,
+      conversations: [ceo, other],
+      addOrgConversation: vi.fn((conversation: OrgConversation) => {
+        storeState.conversations = [conversation, other];
+      }),
+    };
+
+    const chat = renderView();
+    await sendPrompt('Check the project');
+    stream.push({ type: 'text-delta', data: { text: 'Checking the workspace.' } });
+    await screen.findByText('Checking the workspace.');
+    chat.unmount();
+
+    storeState.selectedConversationId = other.id;
+    const otherChat = renderView();
+    expect(screen.queryByText('Checking the workspace.')).toBeNull();
+    await act(async () => {
+      stream.push({ type: 'step', data: { text: 'Reviewing permissions' } });
+      stream.push({ type: 'text-delta', data: { text: ' Reviewing the files.' } });
+    });
+    otherChat.unmount();
+
+    storeState.selectedConversationId = ceo.id;
+    renderView();
+    const reply = screen.getByRole('region', { name: 'Reply' });
+    expect(within(reply).getByText('Checking the workspace. Reviewing the files.')).toBeTruthy();
+    expect(screen.getByText('Delegating...')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Used tools' }));
+    expect(within(reply).getByText('Reviewing permissions')).toBeTruthy();
+
+    await act(async () => {
+      stream.push({ type: 'done', data: { finalSynthesis: 'Review complete.' } });
+      stream.close();
+    });
+    expect(screen.queryByText('Delegating...')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Reply' })).getByText('Review complete.')).toBeTruthy();
+  });
+
+  it('follows streamed output inside the reply and pauses while the reader scrolls up', () => {
+    let resize = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    try {
+      render(<OrgMessageContent content={'Line\n\n'.repeat(120)} scrollable streaming />);
+      const reply = screen.getByRole('region', { name: 'Reply' });
+      let height = 800;
+      let position = 0;
+      Object.defineProperties(reply, {
+        scrollHeight: { get: () => height },
+        clientHeight: { value: 300 },
+        scrollTop: {
+          get: () => position,
+          set: (value: number) => (position = Math.max(0, Math.min(value, height - 300))),
+        },
+      });
+      resize();
+      expect(reply.scrollTop).toBe(500);
+
+      reply.scrollTop = 100;
+      fireEvent.scroll(reply);
+      height = 900;
+      resize();
+      expect(reply.scrollTop).toBe(100);
+
+      reply.scrollTop = 600;
+      fireEvent.scroll(reply);
+      height = 1000;
+      resize();
+      expect(reply.scrollTop).toBe(700);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['reference.png', 'brief.pdf'])('sends a pasted %s to the Root CEO even without typed text', async (name) => {
+    const path = `/uploads/${name}`;
+    const file = new File(['sample'], name);
+    const paste = vi
+      .spyOn(PasteService, 'handlePaste')
+      .mockImplementation(async (_event, _extensions, onFilesAdded) => {
+        onFilesAdded([{ name, path, size: file.size, type: file.type, lastModified: file.lastModified }]);
+        return true;
+      });
+    try {
+      storeState = { ...storeState, conversations: [makeCeoConversation()], selectedConversationId: 'conv-ceo-1' };
+      renderView();
+      fireEvent.paste(screen.getByPlaceholderText(/^Tell your Root CEO/), { clipboardData: { files: [file] } });
+      await screen.findByText(name);
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() =>
+        expect(runAgentTurnMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isCeo: true,
+            files: [{ kind: 'upload', path }],
+          })
+        )
+      );
+    } finally {
+      paste.mockRestore();
+    }
+  });
+
+  it('keeps startup notices under Used tools in an existing reply', () => {
+    render(
+      <OrgMessageContent
+        scrollable
+        content={
+          '[Starting agent Root CEO (model: hydrogen-low)...] [Warning: Linked assistant "canonical-root-ceo" not found or disabled. Falling back to default selection.]\nActual reply.'
+        }
+      />
+    );
+    const reply = screen.getByRole('region', { name: 'Reply' });
+    expect(within(reply).getByText('Actual reply.')).toBeTruthy();
+    expect(within(reply).queryByText(/Falling back/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Used tools' }));
+    expect(within(reply).getByText(/Falling back/)).toBeTruthy();
   });
 
   it('retries a failed non-CEO turn with the last user message', async () => {
@@ -499,6 +638,7 @@ describe('OrgChatView unified agent turn', () => {
     });
 
     // Test failure clears backendConversationId
+    await waitFor(() => expect(selector).not.toBeDisabled());
     convUpdateMock.mockResolvedValue(false as any);
     fireEvent.click(selector);
 

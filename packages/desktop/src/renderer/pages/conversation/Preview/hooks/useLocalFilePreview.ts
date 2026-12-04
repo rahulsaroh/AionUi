@@ -7,7 +7,7 @@
 import { localFileRef } from '@/common/types/chatFile';
 import type { LocalFileLinkReference } from '@/renderer/components/Markdown/markdownUtils';
 import { getContentTypeByExtension } from '@/renderer/pages/conversation/Preview/fileUtils';
-import { usePreviewContext } from '@/renderer/pages/conversation/Preview/context/PreviewContext';
+import { useOptionalPreviewContext } from '@/renderer/pages/conversation/Preview/context/PreviewContext';
 import { resolvePreviewPayload, upgradeFileRef } from '@/renderer/utils/file/previewPayload';
 import { getCurrentProject } from '@/renderer/pages/conversation/explorer/currentProjectStore';
 import { useCallback } from 'react';
@@ -23,10 +23,11 @@ const getPreviewLanguage = (file_name: string): string => {
 };
 
 export const useLocalFilePreview = (workspace?: string) => {
-  const { openPreview } = usePreviewContext();
+  const openPreview = useOptionalPreviewContext()?.openPreview;
 
   return useCallback(
     async (file_path: string, reference?: LocalFileLinkReference) => {
+      if (!openPreview) return;
       const fileName = getFileNameFromPath(file_path);
       const contentType = getContentTypeByExtension(fileName);
       // Local-file links point at a backend-host absolute path (no pe identity) →

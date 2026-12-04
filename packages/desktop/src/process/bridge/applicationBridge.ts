@@ -289,14 +289,20 @@ export function initApplicationBridge(): void {
   ipcBridge.team.updateTeam.provider(
     async ({ id, name, workspace, leader_assistant_id, parent_id, department_role, description, mode }) => {
       const db = await openBackendDb();
-      if (!db) return;
+      if (!db) {
+        if (workspace !== undefined) throw new Error('Team workspace database is unavailable.');
+        return;
+      }
       try {
         const now = Date.now();
         const teamRow = db.get<{ folder_id?: string; agents?: string; lead_agent_id?: string }>(
           'SELECT folder_id, agents, lead_agent_id FROM teams WHERE id = ?',
           id
         );
-        if (!teamRow) return;
+        if (!teamRow) {
+          if (workspace !== undefined) throw new Error(`Team "${id}" is unavailable for a workspace update.`);
+          return;
+        }
 
         // Note: teams.parent_id and teams.department_role do not exist in the pinned AionCore SQLite schema.
         // Department links and roles are maintained in the Organization store.
@@ -414,6 +420,7 @@ export function initApplicationBridge(): void {
         }
       } catch (err) {
         console.error('[TeamBridge] Failed to update team in database:', err);
+        if (workspace !== undefined) throw err;
       } finally {
         db.close();
       }

@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { OrgHierarchy } from '@/types/organization';
 
@@ -156,6 +156,38 @@ describe('Organization 2D Canvas side-by-side split view', () => {
 
     expect(screen.getByTestId('org-canvas-view')).toBeTruthy();
     expect(screen.getByRole('button', { name: /2D Canvas/i })).toBeTruthy();
+  });
+
+  it.each(['left', 'right'])('starts a new chat inside the %s pane', (paneId) => {
+    const baseState = makeStoreState('chat');
+    const chats = ['left', 'right'].map((id) => ({
+      id,
+      title: `${id} CEO chat`,
+      type: 'ceo_directive',
+      sourceNodeId: 'root-ceo',
+      targetNodeId: 'root-ceo',
+      timestamp: 1,
+      messages: [],
+    }));
+    storeState = {
+      ...baseState,
+      conversations: chats,
+      openConversationIds: ['left', 'right'],
+      selectedConversationId: paneId === 'left' ? 'right' : 'left',
+    };
+    render(
+      <MemoryRouter>
+        <OrganizationPage />
+      </MemoryRouter>
+    );
+
+    const split = screen.getByTestId('org-side-by-side-panes');
+    const pane = split.children[paneId === 'left' ? 0 : 1] as HTMLElement;
+    fireEvent.click(within(pane).getByRole('button', { name: 'New CEO Chat' }));
+    const newChat = baseState.addOrgConversation.mock.calls[0][0];
+
+    expect(baseState.setSelectedConversationId).toHaveBeenCalledWith(newChat.id, paneId);
+    expect(baseState.setSelectedConversationId.mock.calls.every(([, id]) => id === paneId)).toBe(true);
   });
 
   it('switches between Chat View, Split View, and 2D Org View in OrgCanvasToolbar', () => {

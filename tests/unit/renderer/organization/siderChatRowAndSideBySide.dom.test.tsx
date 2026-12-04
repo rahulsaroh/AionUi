@@ -157,4 +157,28 @@ describe('useOrgStore workingConversationIds and openConversationIds', () => {
     expect(result.current.openConversationIds).toEqual(['conv-a']);
     expect(result.current.selectedConversationId).toBe('conv-a');
   });
+
+  it('replaces either pane in place and retains an empty conversation in the other pane', () => {
+    const { result } = renderHook(() => useOrgStore());
+
+    act(() => {
+      result.current.addOrgConversation(makeConv('left', 'Left'));
+      result.current.setSelectedConversationId('left');
+      result.current.addOrgConversation({ ...makeConv('right', 'Right'), messages: [] });
+      result.current.openConversationSideBySide('right');
+      result.current.setSelectedConversationId('left', 'left');
+      result.current.addOrgConversation({ ...makeConv('new-left', 'New left'), messages: [] });
+      result.current.setSelectedConversationId('new-left', 'left');
+    });
+    expect(result.current.openConversationIds).toEqual(['new-left', 'right']);
+    expect(result.current.conversations.some(({ id }) => id === 'right')).toBe(true);
+
+    act(() => {
+      result.current.addOrgConversation(makeConv('new-right', 'New right'));
+      result.current.setSelectedConversationId('new-right', 'right');
+      result.current.setSelectedConversationId('right', 'right');
+    });
+    expect(result.current.openConversationIds).toEqual(['new-left', 'new-right']);
+    expect(result.current.selectedConversationId).toBe('new-right');
+  });
 });

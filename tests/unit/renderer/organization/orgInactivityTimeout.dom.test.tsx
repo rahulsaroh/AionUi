@@ -6,7 +6,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useOrgStore, touchNodeActivity } from '@/renderer/pages/organization/store/useOrgStore';
+import { getOrgStoreSnapshot, resetOrgStoreForTesting, useOrgStore, touchNodeActivity } from '@/renderer/pages/organization/store/useOrgStore';
+import { OrgDelegationEngine } from '@/renderer/pages/organization/utils/orgDelegationEngine';
 import { ipcBridge } from '@/common';
 
 describe('Inactivity-based stale timeout and automations', () => {
@@ -19,6 +20,19 @@ describe('Inactivity-based stale timeout and automations', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a disabled agent timeout after reloading the store', () => {
+    const { result, unmount } = renderHook(() => useOrgStore());
+
+    act(() => result.current.setOrgAgentTimeoutSeconds(0));
+    unmount();
+    resetOrgStoreForTesting();
+    expect(getOrgStoreSnapshot().orgAgentTimeoutSeconds).toBe(0);
+
+    localStorage.clear();
+    resetOrgStoreForTesting();
   });
 
   it('resets a working node to idle after full inactivity window (10 min)', () => {
@@ -172,6 +186,15 @@ describe('Inactivity-based stale timeout and automations', () => {
       result.current.addOrgCronJob(testJob);
     });
 
+    vi.spyOn(OrgDelegationEngine.prototype, 'executeDirective').mockResolvedValue({
+      success: true,
+      directiveId: testJob.id,
+      userPrompt: testJob.taskDirective,
+      logs: [],
+      finalSynthesis: 'Completed',
+      involvedDepartmentIds: [dept.id],
+      involvedTeamIds: [team.id],
+    });
     // Mock ipcBridge.cron.runNow
     const runNowSpy = vi.spyOn(ipcBridge.cron.runNow, 'invoke').mockResolvedValue({ conversation_id: 'conv-cron' });
 

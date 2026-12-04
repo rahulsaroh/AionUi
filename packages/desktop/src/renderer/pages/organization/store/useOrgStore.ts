@@ -38,7 +38,7 @@ import { migrateOrgStorageV2, reconcileConversationsWithProjects, ORG_STORAGE_VE
 import { ipcBridge } from '@/common';
 import { memberHandbook } from '@/common/adapter/ipcBridge';
 import { resolveOrgChatTarget } from '../utils/openOrgChat';
-import { validateOrgFolder } from '../utils/orgPathUtils';
+import { rebaseDepartmentPath, requestDepartmentFolder, validateOrgFolder } from '../utils/orgPathUtils';
 import type { OrgChatTarget } from '../utils/agentTurn';
 import i18next from 'i18next';
 import { computeNextCronRunAt } from '@/common/org/orgCronRules';
@@ -54,6 +54,8 @@ const STORAGE_KEYS = {
   CRON_JOBS: 'aionui:org-cron-jobs',
   VERSION: 'aionui:org-storage-version',
   APPROVED_LINEUPS: 'aionui:org-approved-lineups',
+  DEPARTMENT_MOVE: 'aionui:org-department-move',
+  AGENT_TIMEOUT_SECONDS: 'aionui:org-agent-timeout-seconds',
   AUTO_APPROVE_PERMISSIONS: 'aionui:org-auto-approve-permissions',
   AUTO_RESUME_ON_ERROR: 'aionui:org-auto-resume-on-error',
 };
@@ -79,7 +81,7 @@ function loadStored<T>(key: string, fallback: () => T): T {
   }
 }
 
-async function saveStoredWithRetry<T>(key: string, value: T, isRetry = false): Promise<void> {
+async function saveStoredWithRetry<T>(key: string, value: T, isRetry = false): Promise<boolean> {
   try {
     const serialized = JSON.stringify(value);
     if (typeof localStorage !== 'undefined') {
@@ -94,14 +96,17 @@ async function saveStoredWithRetry<T>(key: string, value: T, isRetry = false): P
           return await saveStoredWithRetry(key, value, true);
         }
         console.warn(`[useOrgStore] Persistence warning: ipc saveData failed for key "${key}" after retry`);
+        return false;
       }
     }
+    return true;
   } catch (err) {
     if (!isRetry) {
       console.warn(`[useOrgStore] Failed to save key "${key}", retrying once:`, err);
       return await saveStoredWithRetry(key, value, true);
     }
     console.warn(`[useOrgStore] Persistence error: failed to save key "${key}":`, err);
+    return false;
   }
 }
 
@@ -275,6 +280,7 @@ type OrgStoreState = {
   cronJobs: OrgCronJob[];
   approvedLineups: ApprovedLineupRecord[];
   autoApprovePermissions: AutoApprovePermissionsMode;
+  orgAgentTimeoutSeconds: number;
   autoResumeOnError: boolean;
   nodeStatuses: Record<string, OrgNodeStatus>;
   hoveredCanonicalAgentId: string | null;
@@ -546,6 +552,12 @@ function createInitialState(): OrgStoreState {
     conversations: currentScopeConversations,
     cronJobs: loadStored(STORAGE_KEYS.CRON_JOBS, createDefaultOrgCronJobs),
     approvedLineups: loadStored<ApprovedLineupRecord[]>(STORAGE_KEYS.APPROVED_LINEUPS, () => []),
+    orgAgentTimeoutSeconds: (() => {
+      const stored = loadStored<unknown>(STORAGE_KEYS.AGENT_TIMEOUT_SECONDS, () => 45);
+      return typeof stored === 'number' && Number.isFinite(stored)
+        ? Math.max(0, Math.min(3600, Math.round(stored)))
+        : 45;
+    })(),
     autoApprovePermissions: (() => {
       const loaded = loadStored<unknown>(STORAGE_KEYS.AUTO_APPROVE_PERMISSIONS, () => 'off');
       if (loaded === true || loaded === 'all') return 'all';
@@ -609,7 +621,7 @@ function saveScopedConversations(conversations: OrgConversation[], scope = globa
   }, 300);
 }
 
-function saveScopedProjects(projects: OrgProject[], scope = globalState.activeScope): void {
+function saveScopedProjects(projects: OrgProject[], scope = globalState.activeScope): Promise<boolean> {
   projectsByScope[scope] = projects;
   const scopedProjects = projects
     .filter((project) => belongsToScope(project, scope))
@@ -621,8 +633,9 @@ function saveScopedProjects(projects: OrgProject[], scope = globalState.activeSc
 
   const combined = [...scopedProjects, ...retainedProjects];
   saveStored(STORAGE_KEYS.PROJECTS, combined);
-  ipcBridge.org.saveProjects({ projects: scopedProjects, mode: scope }).catch((err) => {
+  return ipcBridge.org.saveProjects({ projects: scopedProjects, mode: scope }).catch((err) => {
     console.warn('[useOrgStore] Failed to persist projects:', err);
+    return false;
   });
 }
 
@@ -651,7 +664,12 @@ export async function revalidateStoredPaths(
   const masterRoot = hierarchy.rootCeo.workspacePath;
   let changed = false;
 
+  // A completed filesystem move can precede saving the new bindings. Keep those
+  // bindings intact until its saved operation is replayed.
+  const pendingMove = await readDepartmentMove();
+  const pendingDepartments = new Set(pendingMove?.departmentIds);
   for (const dept of hierarchy.departments) {
+    if (pendingDepartments.has(dept.id)) continue;
     if (dept.workspacePath) {
       if (!masterRoot) {
         dept.status = 'error';
@@ -679,7 +697,11 @@ export async function revalidateStoredPaths(
           : [];
       const validPaths: string[] = [];
       for (const folderPath of requestedPaths) {
-        const check = await validateOrgFolder(folderPath, masterRoot, 'team');
+        let check = await validateOrgFolder(folderPath, dept.workspacePath || masterRoot, 'team');
+        for (const root of [masterRoot, ...(dept.retainedWorkspacePaths || [])]) {
+          if (check.valid) break;
+          check = await validateOrgFolder(folderPath, root, 'team');
+        }
         if (!check.valid) {
           changed = true;
         } else if (check.resolvedPath) {
@@ -695,6 +717,7 @@ export async function revalidateStoredPaths(
   }
 
   for (const proj of projects) {
+    if (pendingDepartments.has(proj.departmentId)) continue;
     const requestedPaths = proj.workspacePaths?.length
       ? proj.workspacePaths
       : proj.workspacePath || proj.path
@@ -709,7 +732,11 @@ export async function revalidateStoredPaths(
       } else {
         const validPaths: string[] = [];
         for (const folderPath of requestedPaths) {
-          const check = await validateOrgFolder(folderPath, parentRoot, 'project');
+          let check = await validateOrgFolder(folderPath, parentRoot, 'project');
+          for (const root of dept?.retainedWorkspacePaths || []) {
+            if (check.valid) break;
+            check = await validateOrgFolder(folderPath, root, 'project');
+          }
           if (!check.valid) {
             proj.status = 'dormant';
             changed = true;
@@ -960,25 +987,28 @@ export function setOrgNodeStatus(nodeId: string, status: OrgNodeStatus, duration
 }
 
 export function addOrgConversationImperative(conv: OrgConversation): void {
-  const activeScope = globalState.activeScope;
+  const scope = conv.mode ?? globalState.activeScope;
+  const isActiveScope = scope === globalState.activeScope;
+  const existingConversations = isActiveScope ? globalState.conversations : (conversationsByScope[scope] ?? []);
+  const selectedId = isActiveScope ? globalState.selectedConversationId : lastActiveConversationByScope[scope];
+  const openIds = isActiveScope ? globalState.openConversationIds : [];
   const conversation: OrgConversation = {
     ...conv,
-    mode: conv.mode ?? activeScope,
+    mode: scope,
     ...(conv.createdAt !== undefined ? { createdAt: conv.createdAt } : {}),
     ...(conv.updatedAt !== undefined ? { updatedAt: conv.updatedAt } : {}),
   };
   const nextConversations = [
     conversation,
-    ...globalState.conversations.filter(
+    ...existingConversations.filter(
       (c) =>
         c.id !== conversation.id &&
-        (c.backendTeamId || c.messages.length > 0 || c.id === globalState.selectedConversationId)
+        (c.backendTeamId || c.messages.length > 0 || openIds.includes(c.id) || c.id === selectedId)
     ),
   ];
-  conversationsByScope[activeScope] = nextConversations;
-  globalState = { ...globalState, conversations: nextConversations };
-  saveScopedConversations(nextConversations);
-  notify();
+  if (isActiveScope) globalState = { ...globalState, conversations: nextConversations };
+  saveScopedConversations(nextConversations, scope);
+  if (isActiveScope) notify();
 }
 
 export function clearOrgConversationCacheImperative(departmentId?: string): void {
@@ -1649,11 +1679,20 @@ export function useOrgStore() {
     notify();
   }, []);
 
-  const setSelectedConversationId = useCallback((id: string | null) => {
+  const setSelectedConversationId = useCallback((id: string | null, paneConversationId?: string) => {
+    const openIds = globalState.openConversationIds;
+    let nextOpen = id ? [id] : [];
+    if (paneConversationId) {
+      if (!id || !openIds.includes(paneConversationId)) return;
+      nextOpen = openIds.includes(id)
+        ? openIds
+        : openIds.map((openId) => (openId === paneConversationId ? id : openId));
+    }
+    if (globalState.selectedConversationId === id && nextOpen === openIds) return;
     globalState = {
       ...globalState,
       selectedConversationId: id,
-      openConversationIds: id ? [id] : [],
+      openConversationIds: nextOpen,
     };
     saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, id);
     notify();
@@ -1670,8 +1709,12 @@ export function useOrgStore() {
   }, []);
 
   const openConversationSideBySide = useCallback((conversationId: string) => {
-    const current = globalState.openConversationIds;
-    const next = current.includes(conversationId) ? current : [...current, conversationId];
+    const current = globalState.openConversationIds.filter((id) =>
+      globalState.conversations.some((chat) => chat.id === id)
+    );
+    const selected = globalState.selectedConversationId;
+    const base = selected && !current.includes(selected) ? [selected] : current;
+    const next = base.includes(conversationId) ? base : [...base, conversationId];
     globalState = {
       ...globalState,
       openConversationIds: next,
@@ -2190,109 +2233,94 @@ export function useOrgStore() {
     notify();
   }, []);
 
-  const addOrgConversation = useCallback((conv: OrgConversation) => {
-    const activeScope = globalState.activeScope;
-    const conversation: OrgConversation = {
-      ...conv,
-      mode: conv.mode ?? activeScope,
-      ...(conv.createdAt !== undefined ? { createdAt: conv.createdAt } : {}),
-      ...(conv.updatedAt !== undefined ? { updatedAt: conv.updatedAt } : {}),
-    };
-    const nextConversations = [
-      conversation,
-      ...globalState.conversations.filter(
-        (c) =>
-          c.id !== conversation.id &&
-          (c.backendTeamId || c.messages.length > 0 || c.id === globalState.selectedConversationId)
-      ),
-    ];
-    conversationsByScope[activeScope] = nextConversations;
-    globalState = { ...globalState, conversations: nextConversations };
-    saveScopedConversations(nextConversations);
-    notify();
-  }, []);
-
-  const openTeamChat = useCallback((teamId: string, createNew = false): Promise<void> => {
-    const pending = pendingTeamChats.get(teamId);
-    if (pending) return pending;
-    const operation = enqueueOrgMutation(async () => {
-      if (globalState.activeScope !== 'organization') return;
-      const department = globalState.hierarchy.departments.find((dept) =>
-        dept.teams.some((team) => team.id === teamId)
-      );
-      const team = department?.teams.find((item) => item.id === teamId);
-      if (!team || !department) throw new Error('Team no longer exists.');
-      const getChats = () =>
-        globalState.activeScope === 'organization'
-          ? globalState.conversations
-          : conversationsByScope.organization || [];
-      const saveChat = (chat: OrgConversation) => {
-        const chats = [chat, ...getChats().filter((item) => item.id !== chat.id)];
-        conversationsByScope.organization = chats;
-        if (globalState.activeScope === 'organization') globalState = { ...globalState, conversations: chats };
-        saveScopedConversations(chats, 'organization');
-      };
-      const makeChat = (backendTeamId: string, title: string): OrgConversation => ({
-        id: `team-chat-${backendTeamId}`,
-        title,
-        backendTeamId,
-        teamId,
-        departmentId: department.id,
-        type: 'team_execution',
-        sourceNodeId: teamId,
-        targetNodeId: teamId,
-        timestamp: Date.now(),
-        messages: [],
-        mode: 'organization',
-      });
-      let chat = getChats()
-        .filter((item) => item.teamId === teamId && !item.projectId && item.backendTeamId)
-        .toSorted((a, b) => b.timestamp - a.timestamp)[0];
-      if (!chat && team.backendTeamId) {
-        // Keep the original runtime reachable before starting another chat.
-        chat = makeChat(team.backendTeamId, team.name);
-        saveChat(chat);
-        notify();
-      }
-      if (!chat || createNew) {
-        const backendTeamId = chat?.backendTeamId
-          ? await createTeamChatBackend(team.backendTeamId || chat.backendTeamId, team)
-          : await createProjectBackendTeam({
-              name: team.name,
-              workspacePath:
-                team.workspacePath || department.workspacePath || globalState.hierarchy.rootCeo.workspacePath || '',
-              preferredBackend: team.teamLeadAgent.assistant_backend || team.teamLeadAgent.executionEngine,
-              preferredModel: team.teamLeadAgent.model,
-              masterRoot: globalState.hierarchy.rootCeo.workspacePath,
-            });
-        chat = makeChat(backendTeamId, i18next.t('team.organization.newChat', { defaultValue: 'New chat' }));
-        saveChat(chat);
-        if (!team.backendTeamId) {
+  const openTeamChat = useCallback(
+    (teamId: string, createNew = false, paneConversationId?: string): Promise<void> => {
+      const pendingKey = paneConversationId ?? teamId;
+      const pending = pendingTeamChats.get(pendingKey);
+      if (pending) return pending;
+      const operation = enqueueOrgMutation(async () => {
+        if (globalState.activeScope !== 'organization') return;
+        const department = globalState.hierarchy.departments.find((dept) =>
+          dept.teams.some((team) => team.id === teamId)
+        );
+        const team = department?.teams.find((item) => item.id === teamId);
+        if (!team || !department) throw new Error('Team no longer exists.');
+        const getChats = () =>
+          globalState.activeScope === 'organization'
+            ? globalState.conversations
+            : conversationsByScope.organization || [];
+        const saveChat = (chat: OrgConversation) => {
+          const chats = [chat, ...getChats().filter((item) => item.id !== chat.id)];
+          conversationsByScope.organization = chats;
+          if (globalState.activeScope === 'organization') globalState = { ...globalState, conversations: chats };
+          saveScopedConversations(chats, 'organization');
+        };
+        const makeChat = (backendTeamId: string, title: string): OrgConversation => ({
+          id: `team-chat-${backendTeamId}`,
+          title,
+          backendTeamId,
+          teamId,
+          departmentId: department.id,
+          type: 'team_execution',
+          sourceNodeId: teamId,
+          targetNodeId: teamId,
+          timestamp: Date.now(),
+          messages: [],
+          mode: 'organization',
+        });
+        let chat = getChats()
+          .filter((item) => item.teamId === teamId && !item.projectId && item.backendTeamId)
+          .toSorted((a, b) => b.timestamp - a.timestamp)[0];
+        if (!chat && team.backendTeamId) {
+          // Keep the original runtime reachable before starting another chat.
+          chat = makeChat(team.backendTeamId, team.name);
+          saveChat(chat);
+          notify();
+        }
+        if (!chat || createNew) {
+          const backendTeamId = chat?.backendTeamId
+            ? await createTeamChatBackend(team.backendTeamId || chat.backendTeamId, team)
+            : await createProjectBackendTeam({
+                name: team.name,
+                workspacePath:
+                  team.workspacePath || department.workspacePath || globalState.hierarchy.rootCeo.workspacePath || '',
+                preferredBackend: team.teamLeadAgent.assistant_backend || team.teamLeadAgent.executionEngine,
+                preferredModel: team.teamLeadAgent.model,
+                masterRoot: department.workspacePath || globalState.hierarchy.rootCeo.workspacePath,
+              });
+          chat = makeChat(backendTeamId, i18next.t('team.organization.newChat', { defaultValue: 'New chat' }));
+          saveChat(chat);
+          if (!team.backendTeamId) {
+            globalState = {
+              ...globalState,
+              hierarchy: updateTeamInHierarchy(globalState.hierarchy, teamId, { backendTeamId }),
+            };
+            saveStored(STORAGE_KEYS.HIERARCHY, globalState.hierarchy);
+          }
+        }
+        if (globalState.activeScope === 'organization' && paneConversationId) {
+          setSelectedConversationId(chat.id, paneConversationId);
+        } else if (globalState.activeScope === 'organization') {
           globalState = {
             ...globalState,
-            hierarchy: updateTeamInHierarchy(globalState.hierarchy, teamId, { backendTeamId }),
+            selectedDepartmentId: department.id,
+            selectedTeamId: teamId,
+            selectedProjectId: null,
+            selectedConversationId: chat.id,
+            openConversationIds: [chat.id],
+            orgViewMode: 'chat',
+            commandCenterTab: 'tasks',
           };
-          saveStored(STORAGE_KEYS.HIERARCHY, globalState.hierarchy);
+          saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, chat.id);
         }
-      }
-      if (globalState.activeScope === 'organization') {
-        globalState = {
-          ...globalState,
-          selectedDepartmentId: department.id,
-          selectedTeamId: teamId,
-          selectedProjectId: null,
-          selectedConversationId: chat.id,
-          orgViewMode: 'chat',
-          commandCenterTab: 'tasks',
-        };
-        saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, chat.id);
-      }
-      notify();
-    });
-    pendingTeamChats.set(teamId, operation);
-    void operation.finally(() => pendingTeamChats.delete(teamId)).catch(() => {});
-    return operation;
-  }, []);
+        notify();
+      });
+      pendingTeamChats.set(pendingKey, operation);
+      void operation.finally(() => pendingTeamChats.delete(pendingKey)).catch(() => {});
+      return operation;
+    },
+    [setSelectedConversationId]
+  );
 
   const recordTeamChatPrompt = useCallback((conversationId: string, input: string) => {
     const chats =
@@ -2926,6 +2954,7 @@ export function useOrgStore() {
     commitOrganizationImport,
     recordApprovedLineup,
     setAutoApprovePermissions,
+    setOrgAgentTimeoutSeconds: setOrgAgentTimeoutSecondsInStore,
     setActiveScope,
     updateNodeStatus,
     setHoveredCanonicalAgentId,
@@ -2949,7 +2978,7 @@ export function useOrgStore() {
     updateMember,
     updateRootCeo,
     updateAgentModel,
-    addOrgConversation,
+    addOrgConversation: addOrgConversationImperative,
     openTeamChat,
     recordTeamChatPrompt,
     addOrgProject,
@@ -3171,6 +3200,220 @@ export function getOrgStoreSnapshot(): OrgStoreState {
   return globalState;
 }
 
+type DepartmentMove = {
+  id: string;
+  departmentId: string;
+  departmentIds: string[];
+  source: string;
+  folder: string;
+  completedRuntimeUpdates?: string[];
+};
+
+async function readDepartmentMove(): Promise<DepartmentMove | null> {
+  const local = loadStored<DepartmentMove | null>(STORAGE_KEYS.DEPARTMENT_MOVE, () => null);
+  if (local) return local;
+  try {
+    const saved = await ipcBridge.org.loadData(STORAGE_KEYS.DEPARTMENT_MOVE);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    return null;
+  }
+}
+
+function departmentBranch(departmentId: string): Set<string> {
+  const branch = new Set<string>([departmentId]);
+  for (const departmentId of branch) {
+    for (const item of globalState.hierarchy.departments) {
+      if (item.parentDepartmentId === departmentId) branch.add(item.id);
+    }
+  }
+  return branch;
+}
+
+/** Replay a saved move or propose a new one in the desktop. */
+export function relocateDepartmentInStore(departmentId: string, folder: string, resume = false) {
+  return enqueueOrgMutation(async () => {
+    const previous = await readDepartmentMove();
+    const department = globalState.hierarchy.departments.find((item) => item.id === (resume ? previous?.departmentId : departmentId));
+    const requested = resume ? previous?.folder : folder.trim();
+    if (!department || !requested || (resume && departmentId && departmentId !== department.id)) {
+      return { success: false, error: resume ? 'No matching department move to resume.' : 'A department and destination are required.' };
+    }
+    if (previous && (previous.departmentId !== department.id || previous.folder !== requested)) {
+      return { success: false, error: 'Another department move is pending. Resume that move first.' };
+    }
+    const source = previous?.source || department.workspacePath;
+    if (!source) return { success: false, error: 'The department has no source folder.' };
+    const move: DepartmentMove = previous || {
+      id: crypto.randomUUID(),
+      departmentId: department.id,
+      departmentIds: [...departmentBranch(department.id)],
+      source,
+      folder: requested,
+    };
+    if (!(await saveStoredWithRetry(STORAGE_KEYS.DEPARTMENT_MOVE, move))) {
+      return { success: false, error: 'Could not save the department move before starting.' };
+    }
+    const branch = new Set(move.departmentIds);
+    const sharedFolders = [
+      ...globalState.hierarchy.departments
+        .filter((item) => !branch.has(item.id))
+        .flatMap((item) => [
+          item.workspacePath,
+          ...(item.retainedWorkspacePaths || []),
+          ...item.teams.flatMap((team) => [team.workspacePath, ...(team.workspacePaths || [])]),
+        ]),
+      ...globalState.projects
+        .filter((project) => !branch.has(project.departmentId))
+        .flatMap((project) => [project.workspacePath, project.path, ...(project.workspacePaths || [])]),
+    ].filter((value): value is string => Boolean(value));
+    const result = await requestDepartmentFolder(requested, source, sharedFolders, move.id);
+    if (result.success === false) {
+      if (result.cancelled) await saveStoredWithRetry(STORAGE_KEYS.DEPARTMENT_MOVE, null);
+      return { ...result, resumable: !result.cancelled };
+    }
+    const { folder: destination, moved } = result;
+    const orgProjects = globalState.activeScope === 'organization'
+      ? globalState.projects
+      : projectsByScope.organization || [];
+    const orgChats = globalState.activeScope === 'organization'
+      ? globalState.conversations
+      : conversationsByScope.organization || [];
+
+    function relocate<T extends string | null | undefined>(value: T): T | string {
+      return value && moved ? rebaseDepartmentPath(value, source!, destination) : value;
+    }
+    const relocateAgent = (member: OrgAgentMember) => ({ ...member, workspacePath: relocate(member.workspacePath) });
+    const projects = orgProjects.map((project) =>
+      branch.has(project.departmentId) && moved
+        ? {
+            ...project,
+            workspacePath: relocate(project.workspacePath),
+            workspacePaths: project.workspacePaths?.map(relocate),
+            context: project.context && {
+              ...project.context,
+              workspacePaths: project.context.workspacePaths?.map(relocate),
+            },
+            path: relocate(project.path),
+          }
+        : project
+    );
+    const departments = globalState.hierarchy.departments.map((item) => {
+      if (!branch.has(item.id)) return item;
+      const workspacePath = item.id === department.id ? destination : relocate(item.workspacePath);
+      return {
+        ...item,
+        workspacePath,
+        retainedWorkspacePaths: moved
+          ? item.retainedWorkspacePaths?.map(relocate)
+          : item.id === department.id
+            ? [...new Set([...(item.retainedWorkspacePaths || []), source])]
+            : item.retainedWorkspacePaths,
+        departmentCeoAgent: { ...item.departmentCeoAgent, workspacePath },
+        pmAgent: item.pmAgent && relocateAgent(item.pmAgent),
+        teams: item.teams.map((team) => ({
+          ...team,
+          workspacePath: relocate(team.workspacePath),
+          workspacePaths: team.workspacePaths?.map(relocate),
+          teamLeadAgent: relocateAgent(team.teamLeadAgent),
+          hrCoordinatorAgent: team.hrCoordinatorAgent && relocateAgent(team.hrCoordinatorAgent),
+          members: team.members?.map(relocateAgent),
+          specialistMembers: team.specialistMembers.map(relocateAgent),
+        })),
+      };
+    });
+    const hierarchy = syncHierarchyProjectReferences(
+      { ...globalState.hierarchy, departments, lastUpdated: Date.now() },
+      projects
+    );
+    const branchTeams = departments.filter((item) => branch.has(item.id)).flatMap((item) => item.teams);
+    const branchProjects = projects.filter((project) => branch.has(project.departmentId));
+    const assignedMemberIds = new Set([
+      ...branchTeams.flatMap((team) => [...team.specialistMembers, ...(team.members || []), team.teamLeadAgent].map((member) => member.id)),
+      ...branchProjects.flatMap((project) => project.memberIds || []),
+    ]);
+    const members = moved
+      ? globalState.members.map((member) =>
+          (member.departmentId && branch.has(member.departmentId)) || assignedMemberIds.has(member.id)
+            ? relocateAgent(member)
+            : member
+        )
+      : globalState.members;
+    globalState = {
+      ...globalState,
+      hierarchy,
+      members,
+      ...(globalState.activeScope === 'organization' ? { projects } : {}),
+    };
+    notify();
+    const saved = await Promise.all([
+      saveStoredWithRetry(STORAGE_KEYS.HIERARCHY, hierarchy),
+      moved ? saveScopedProjects(projects, 'organization') : true,
+      moved ? saveStoredWithRetry(STORAGE_KEYS.MEMBERS, members) : true,
+      moved && members.length ? ipcBridge.org.saveMembers(members) : true,
+    ]);
+    if (saved.includes(false)) {
+      return { success: false, folder: destination, moved, resumable: true, error: 'Could not save all workspace bindings. Say resume to retry.' };
+    }
+
+    const runtimeUpdates = new Map<string, string>();
+    const conversationUpdates = new Map<string, string>();
+    if (moved) {
+      const bindings = [...branchTeams, ...branchProjects];
+      const departmentFolders = new Map(departments.map((item) => [item.id, item.workspacePath]));
+      const destinations = new Map(bindings.map((binding) => [
+        binding.id,
+        binding.workspacePath ||
+          binding.workspacePaths?.[0] ||
+          ('path' in binding ? binding.path : undefined) ||
+          departmentFolders.get(binding.departmentId),
+      ]));
+      for (const binding of bindings) {
+        const workspace = destinations.get(binding.id);
+        if (binding.backendTeamId && workspace) runtimeUpdates.set(binding.backendTeamId, workspace);
+      }
+      for (const chat of orgChats) {
+        const workspace = chat.projectId
+          ? destinations.get(chat.projectId)
+          : chat.teamId
+            ? destinations.get(chat.teamId)
+            : departments.find((item) => item.id === chat.departmentId && branch.has(item.id))?.workspacePath;
+        if (chat.backendTeamId && workspace) runtimeUpdates.set(chat.backendTeamId, workspace);
+        else if (chat.backendConversationId && workspace) conversationUpdates.set(chat.backendConversationId, workspace);
+      }
+    }
+    const complete = new Set(move.completedRuntimeUpdates);
+    const updates = [
+      ...[...runtimeUpdates].map(([id, workspace]) => ({
+        key: `team:${id}`,
+        run: () => ipcBridge.team.updateTeam.invoke({ id, workspace }),
+      })),
+      ...[...conversationUpdates].map(([id, workspace]) => ({
+        key: `conversation:${id}`,
+        run: () => ipcBridge.conversation.update.invoke({ id, updates: { extra: { workspace } }, merge_extra: true }),
+      })),
+    ].filter((update) => !complete.has(update.key));
+    const results = await Promise.allSettled(updates.map(async (update) => {
+      const saved = await update.run();
+      if (saved === false) throw new Error('The runtime did not save the new workspace.');
+      complete.add(update.key);
+    }));
+    const runtimeUpdateFailures = results.filter((update) => update.status === 'rejected').length;
+    await saveStoredWithRetry(
+      STORAGE_KEYS.DEPARTMENT_MOVE,
+      runtimeUpdateFailures ? { ...move, completedRuntimeUpdates: [...complete] } : null
+    );
+    return {
+      success: runtimeUpdateFailures === 0,
+      folder: destination,
+      moved,
+      recoveryFolder: result.recoveryFolder,
+      runtimeUpdateFailures,
+      ...(runtimeUpdateFailures ? { resumable: true, error: 'Files moved. Say resume to retry the remaining runtime workspace updates.' } : {}),
+    };
+  });
+}
+
 export function setOrgStoreSnapshot(next: Partial<OrgStoreState>): void {
   globalState = { ...globalState, ...next };
   if (next.projects) {
@@ -3209,6 +3452,16 @@ export function updateApprovedLineupInStore(recordId: string, patch: Partial<App
     approvedLineups: nextRecords,
   };
   saveStored(STORAGE_KEYS.APPROVED_LINEUPS, nextRecords);
+  notify();
+}
+
+/** Sets the inactivity limit for newly started Organization agent runs. */
+export function setOrgAgentTimeoutSecondsInStore(seconds: number): void {
+  if (!Number.isFinite(seconds)) return;
+  const normalized = Math.max(0, Math.min(3600, Math.round(seconds)));
+  if (globalState.orgAgentTimeoutSeconds === normalized) return;
+  globalState = { ...globalState, orgAgentTimeoutSeconds: normalized };
+  saveStored(STORAGE_KEYS.AGENT_TIMEOUT_SECONDS, normalized);
   notify();
 }
 

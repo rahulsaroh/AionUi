@@ -72,7 +72,8 @@ describe('executeOrgToolInStore (Step 1 & Step 2)', () => {
     vi.spyOn(org, 'getMasterRoot').mockResolvedValue('/company/master');
     vi.spyOn(org, 'assertWithinScope').mockImplementation(async (targetPath: string, allowedRoot?: string) => {
       const root = allowedRoot || '/company/master';
-      const allowed = targetPath.startsWith(root);
+      const inMaster = root === '/company/master' || root.startsWith('/company/master/');
+      const allowed = inMaster && (targetPath === root || targetPath.startsWith(root + '/'));
       return {
         allowed,
         reason: allowed ? undefined : 'outside root',

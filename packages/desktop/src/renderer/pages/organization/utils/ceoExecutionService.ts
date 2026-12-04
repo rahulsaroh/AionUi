@@ -55,6 +55,7 @@ export interface CeoEvent {
 }
 
 export interface RunCeoTurnOptions {
+  files?: import('@/common/types/chatFile').ChatFileRef[];
   hierarchy: OrgHierarchy;
   projects: OrgProject[];
   userPrompt: string;
@@ -82,7 +83,7 @@ export function isResumeOrRetryPrompt(text: string): boolean {
 export function findLastSubstantiveUserMessage(messages: OrgConversationMessage[]): OrgConversationMessage | undefined {
   return [...messages]
     .toReversed()
-    .find((m) => m.role === 'user' && Boolean(m.content?.trim()) && !isResumeOrRetryPrompt(m.content));
+    .find((m) => m.role === 'user' && (m.files?.length || m.content?.trim()) && !isResumeOrRetryPrompt(m.content));
 }
 
 /** Returns true when a conversation message represents a halted, errored, or empty-reply turn. */
@@ -183,8 +184,9 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
   const queue = createAsyncEventQueue<CeoEvent>();
   const startedAt = Date.now();
   let latestToolMessages: ToolMessage[] = [];
+  let hasReplyText = false;
 
-  const cancel = async () => {
+  const cancelTurn = async () => {
     for (const [conversationId, turnId] of activeConversations) {
       try {
         await ipcBridge.conversation.stop.invoke({ conversation_id: conversationId, turn_id: turnId });
@@ -195,6 +197,8 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
     activeConversations.clear();
     queue.close();
   };
+  let cancellation: Promise<void> | undefined;
+  const cancel = () => (cancellation ??= cancelTurn());
 
   // Listen for abort signal
   if (signal) {
@@ -210,11 +214,20 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
   void (async () => {
     const engine = new OrgDelegationEngine(
       hierarchy,
-      (_log) => {
-        // Step events are emitted from finalResult.logs
+      (log) => {
+        queue.push({
+          type: 'step',
+          data: { step: { fromName: log.fromName, toName: log.toName, message: log.message } },
+        });
       },
-      (_streamText) => {
-        // Text streaming is handled via text-delta
+      (text, kind, agentId) => {
+        if (agentId !== hierarchy.rootCeo.ceoAgent.id) return;
+        if (kind === 'notice') {
+          queue.push({ type: 'step', data: { text: text.trim() } });
+        } else {
+          hasReplyText = true;
+          queue.push({ type: 'text-delta', data: { text } });
+        }
       },
       onNodeStatusUpdate,
       {
@@ -260,22 +273,9 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
         targetProjectId,
         useRealExecution,
         fallbackPath,
-        options.conversationId
+        options.conversationId,
+        options.files
       );
-
-      // Push step events from logs
-      for (const log of finalResult.logs) {
-        queue.push({
-          type: 'step',
-          data: {
-            step: {
-              fromName: log.fromName,
-              toName: log.toName,
-              message: log.message,
-            },
-          },
-        });
-      }
 
       // Push created entities if any
       if (
@@ -297,8 +297,7 @@ export function runCeoTurn(_threadId: string, userText: string, options: RunCeoT
         });
       }
 
-      // Push final synthesis as text-delta
-      if (finalResult.finalSynthesis) {
+      if (!hasReplyText && finalResult.finalSynthesis) {
         queue.push({
           type: 'text-delta',
           data: { text: finalResult.finalSynthesis },

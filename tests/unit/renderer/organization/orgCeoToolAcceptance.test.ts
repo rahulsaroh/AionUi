@@ -120,11 +120,14 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
     } as any);
 
     vi.spyOn(org, 'getMasterRoot').mockResolvedValue(tempMasterRoot);
+    vi.spyOn(org, 'saveData').mockResolvedValue(true);
+    vi.spyOn(org, 'saveProjects').mockResolvedValue(true);
     vi.spyOn(org, 'assertWithinScope').mockImplementation(async (targetPath: string, allowedRoot?: string) => {
       const root = allowedRoot || tempMasterRoot;
       const targetResolved = path.resolve(targetPath);
       const rootResolved = path.resolve(root);
-      const allowed = targetResolved.startsWith(rootResolved);
+      const relative = path.relative(tempMasterRoot, rootResolved);
+      const allowed = !relative.startsWith('..') && !path.isAbsolute(relative) && targetResolved.startsWith(rootResolved);
       return {
         allowed,
         reason: allowed ? undefined : `Target "${targetResolved}" is outside "${rootResolved}".`,
@@ -315,6 +318,7 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
 
   it('Acceptance Criteria 3: "Create a department called Marketing at <path outside root>" returns a visible error, nothing created', async () => {
     const rogueFolder = path.join(outsideFolder, 'Marketing');
+    vi.spyOn(org, 'departmentFolder').mockResolvedValue({ success: false, cancelled: true });
 
     const result = await callTool('create_department', {
       name: 'Marketing',
@@ -324,13 +328,72 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
     // Must return visible error
     expect(result.success).toBe(false);
     expect(result.error).toBeDefined();
-    expect(result.error).toContain('Access denied');
-    expect(result.error).toContain('outside organization master root');
+    expect(org.departmentFolder).toHaveBeenCalledWith(expect.objectContaining({ folder: rogueFolder }));
 
     // Verify NOTHING was created in the store
     const store = getOrgStoreSnapshot();
     expect(store.hierarchy.departments.some((d) => d.name === 'Marketing')).toBe(false);
     expect(store.hierarchy.departments).toHaveLength(0);
+  });
+
+  it('Root CEO can reassign a department to an authorized external folder', async () => {
+    const source = path.join(tempMasterRoot, 'flutter_app1');
+    await callTool('create_department', { name: 'Engineering', folder: source });
+    const department = getOrgStoreSnapshot().hierarchy.departments.find((entry) => entry.name === 'Engineering')!;
+    vi.spyOn(org, 'departmentFolder').mockResolvedValue({ success: true, folder: outsideFolder, moved: false });
+
+    const result = await callTool('move_department', { departmentId: department.id, folder: outsideFolder });
+
+    expect(result.success).toBe(true);
+    expect(getOrgStoreSnapshot().hierarchy.departments.find((entry) => entry.id === department.id)?.workspacePath).toBe(
+      outsideFolder
+    );
+    expect(fs.existsSync(path.join(source, 'pubspec.yaml'))).toBe(true);
+  });
+
+  it('resumes a saved move and retries only unfinished runtime workspace updates', async () => {
+    const formerScope = getOrgStoreSnapshot().activeScope;
+    setOrgStoreSnapshot({ activeScope: 'organization', projects: [] });
+    const source = path.join(tempMasterRoot, 'flutter_app1');
+    await callTool('create_department', { name: 'Engineering', folder: source });
+    const department = getOrgStoreSnapshot().hierarchy.departments.find((item) => item.name === 'Engineering')!;
+    const projectFolder = path.join(source, 'project');
+    fs.mkdirSync(projectFolder);
+    await callTool('create_project', { departmentId: department.id, name: 'App', folder: projectFolder });
+    const project = getOrgStoreSnapshot().projects.find((item) => item.name === 'App')!;
+    const docsFolder = path.join(source, 'docs');
+    fs.mkdirSync(docsFolder);
+    await callTool('create_project', { departmentId: department.id, name: 'Docs', folder: docsFolder });
+    const docs = getOrgStoreSnapshot().projects.find((item) => item.name === 'Docs')!;
+    project.backendTeamId = 'app-runtime';
+    docs.backendTeamId = 'docs-runtime';
+    const destination = path.join(outsideFolder, 'Engineering');
+    const persisted = new Map<string, string>();
+    vi.spyOn(org, 'saveData').mockImplementation(async (key, value) => {
+      persisted.set(key, value);
+      return true;
+    });
+    vi.spyOn(org, 'loadData').mockImplementation(async (key) => persisted.get(key) ?? null);
+    const change = vi.spyOn(org, 'departmentFolder')
+      .mockResolvedValueOnce({ success: false, error: 'Temporary copy error' })
+      .mockResolvedValue({ success: true, folder: destination, moved: true });
+    const updateTeam = vi.spyOn(ipcBridge.team.updateTeam, 'invoke')
+      .mockRejectedValueOnce(new Error('Temporary backend error'))
+      .mockResolvedValue(undefined);
+
+    const rejected = await callTool('move_department', { departmentId: department.id, folder: destination });
+    expect(rejected.success).toBe(false);
+    const resumed = await callTool('move_department', { resume: true });
+    expect(resumed.success).toBe(false);
+    const expectedPath = path.join(destination, 'project');
+    expect(getOrgStoreSnapshot().projects.find((item) => item.id === project.id)?.workspacePath).toBe(expectedPath);
+
+    expect((await callTool('move_department', { resume: true })).success).toBe(true);
+    expect(updateTeam).toHaveBeenLastCalledWith({ id: project.backendTeamId, workspace: expectedPath });
+    expect(updateTeam.mock.calls.filter(([update]) => update.id === docs.backendTeamId)).toHaveLength(1);
+    expect(change.mock.calls[2][0].moveId).toBe(change.mock.calls[0][0].moveId);
+    expect((await callTool('move_department', { resume: true })).success).toBe(false);
+    setOrgStoreSnapshot({ activeScope: formerScope });
   });
 
   it('Acceptance Criteria 4: "Add a splash screen to flutter_app1" delegates via assign_task to App Builder dept with flutter_app1 target', async () => {

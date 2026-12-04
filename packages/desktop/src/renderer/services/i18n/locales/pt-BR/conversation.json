@@ -1,4 +1,5 @@
 {
+  "resizeChatPane": "Redimensionar painel de conversa",
   "welcome": {
     "title": "Olá, qual é o seu plano para hoje?",
     "placeholder": "Envie uma mensagem, faça upload de arquivos, abra uma pasta, crie uma tarefa agendada ou digite / para comandos...",

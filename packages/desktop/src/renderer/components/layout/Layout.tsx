@@ -135,10 +135,10 @@ const Layout: React.FC<{
   const navigate = useNavigate();
   const location = useLocation();
   const currentProject = useCurrentProject();
-  const workspaceAvailable =
-    location.pathname.startsWith('/conversation/') ||
-    (TEAM_MODE_ENABLED && location.pathname.startsWith('/team/')) ||
-    (location.pathname.startsWith('/organization') && Boolean(currentProject));
+  const isOrganizationRoute = location.pathname.startsWith('/organization');
+  const isConversationRoute =
+    location.pathname.startsWith('/conversation/') || (TEAM_MODE_ENABLED && location.pathname.startsWith('/team/'));
+  const workspaceAvailable = isConversationRoute || isOrganizationRoute;
   const toggleSider = useCallback(() => {
     setCollapsed((previous) => !previous);
   }, []);
@@ -185,6 +185,7 @@ const Layout: React.FC<{
   // never updated), which would leave the panel open.
   const {
     closePreview: closePreviewOnRouteChange,
+    closePreviewIfScopeChanged,
     isOpen: isPreviewOpen,
     isMaximized: isPreviewMaximized,
   } = usePreviewContext();
@@ -235,7 +236,7 @@ const Layout: React.FC<{
   // P4 (②B): hoist the preview region to the Layout host for project
   // conversations so it is structurally persistent (no remount on same-project
   // switches). ChatLayout renders chat only in that case (previewHosted).
-  const previewRegionActive = Boolean(currentProject) && !isMobile && isPreviewOpen;
+  const previewRegionActive = isPreviewOpen && (isOrganizationRoute || (Boolean(currentProject) && !isMobile));
   // 最大化：隐藏聊天区、让预览铺满它腾出的空间；左侧边栏与右侧资源管理器列均不动。
   // Maximized: hide the chat area and let the preview fill the space it vacated;
   // the left sidebar and the right explorer column are both left untouched.
@@ -245,14 +246,18 @@ const Layout: React.FC<{
     explorerCollapsed ? 0 : explorerWidthPx,
     previewRegionActive
   );
+  useEffect(() => {
+    if (isOrganizationRoute) closePreviewIfScopeChanged('organization');
+  }, [isOrganizationRoute, closePreviewIfScopeChanged]);
+
   const routeLayoutMountedRef = useRef(false);
   useEffect(() => {
     if (!routeLayoutMountedRef.current) {
       routeLayoutMountedRef.current = true;
       return; // skip initial mount — preview starts closed, don't wipe persisted tabs
     }
+    if (!workspaceAvailable) closePreviewOnRouteChange();
     if (!workspaceAvailable) {
-      closePreviewOnRouteChange();
       // Leaving every project-bearing route (conversation + team) → no active
       // project → hide the Explorer host. Within /conversation/* and /team/* the
       // route itself publishes project_id, so we only clear when leaving both.
@@ -406,6 +411,7 @@ const Layout: React.FC<{
     <LayoutContext.Provider
       value={{
         isMobile,
+        organizationPreviewHosted: isOrganizationRoute,
         siderCollapsed: collapsed,
         setSiderCollapsed: setCollapsed,
         rightSiderCollapsed,
@@ -478,7 +484,7 @@ const Layout: React.FC<{
                 explorer clamp (independent of the split → non-circular). The
                 explorer column is a sibling of the route content, above the
                 per-conversation subtree → persists across same-project switches. */}
-            <div ref={mainRowRef} className='flex flex-1 min-h-0 overflow-hidden'>
+            <div ref={mainRowRef} className='relative flex flex-1 min-h-0 overflow-hidden'>
               <ArcoLayout.Content
                 className={'bg-1 layout-content flex flex-col min-h-0 flex-1'}
                 onClick={() => {
@@ -516,16 +522,18 @@ const Layout: React.FC<{
                     // Maximized: fill the space the chat vacated (the explorer column
                     // keeps its own fixed width); otherwise the dragged fixed width,
                     // which restoring returns to automatically.
-                    ...(previewMaximized
-                      ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
-                      : { width: `${Math.round(previewWidthPx)}px`, flexGrow: 0, flexShrink: 0 }),
+                    ...(isOrganizationRoute && isMobile
+                      ? { position: 'absolute', inset: 0, zIndex: 30 }
+                      : previewMaximized
+                        ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 }
+                        : { width: `${Math.round(previewWidthPx)}px`, flexGrow: 0, flexShrink: 0 }),
                     // 只保留左边框作为与会话区的分界；上/右/下不留边距，
                     // 否则窗口底色会从缝隙里透出来（深色模式下尤其突兀）。
                     // Left border only, as the divider from the chat area. No outer
                     // margins: any gap would expose the window's own background,
                     // which is jarring in dark mode.
                     borderLeft: '1px solid var(--bg-3)',
-                    minWidth: `${MIN_PREVIEW_PANEL_PX}px`,
+                    minWidth: isMobile ? 0 : MIN_PREVIEW_PANEL_PX,
                     boxSizing: 'border-box',
                   }}
                 >
@@ -533,6 +541,7 @@ const Layout: React.FC<{
                       While maximized the chat is hidden, so the resize handle has
                       nothing to drag against — hide it. */}
                   {!previewMaximized &&
+                    !isMobile &&
                     createPreviewRegionDragHandle({
                       className: 'absolute top-0 bottom-0 z-30',
                       style: { width: '20px', left: '-20px' },

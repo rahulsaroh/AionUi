@@ -7,6 +7,7 @@ import React from 'react';
 
 export interface LayoutContextValue {
   isMobile: boolean;
+  organizationPreviewHosted?: boolean;
   siderCollapsed: boolean;
   setSiderCollapsed: (value: boolean) => void;
   rightSiderCollapsed: boolean;

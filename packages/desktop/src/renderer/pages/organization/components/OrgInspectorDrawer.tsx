@@ -27,7 +27,7 @@ import { ipcBridge } from '@/common';
 import { ORG_THEME_PALETTE, computeLifecycleStatus } from '../utils/orgTheme';
 import { resolveProjectHead } from '../utils/openOrgChat';
 import { OrgDelegationEngine } from '../utils/orgDelegationEngine';
-import { validateWithinMaster } from '../utils/orgPathUtils';
+import { requestDepartmentFolder, validateWithinMaster } from '../utils/orgPathUtils';
 import { OrgModelSelector } from './OrgModelSelector';
 import { MemberKnowledgePanel, KnowledgeChip } from '@/renderer/components/knowledge';
 import { HandbookStatusRow } from '@/renderer/components/memberHandbook';
@@ -382,7 +382,7 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
         return;
       }
 
-      if (hierarchy.rootCeo.workspacePath) {
+      if (hierarchy.rootCeo.workspacePath && selectedNodeType !== 'department') {
         const check = await validateWithinMaster(chosenPath, hierarchy.rootCeo.workspacePath);
         if (!check.valid) {
           Message.error(check.error || 'Folder must be inside the organization master folder');
@@ -393,7 +393,12 @@ export const OrgInspectorDrawer: React.FC<OrgInspectorDrawerProps> = ({
       if (selectedNodeType === 'department') {
         const dept = hierarchy.departments.find((d) => d.id === selectedNodeId);
         if (dept) {
-          await updateDepartment(dept.id, { workspacePath: chosenPath });
+          const result = await requestDepartmentFolder(chosenPath);
+          if (result.success === false) {
+            if (result.error) Message.error(result.error);
+            return;
+          }
+          await updateDepartment(dept.id, { workspacePath: result.folder });
           Message.success(`Department workspace folder set to: ${chosenPath}`);
         }
       } else if (selectedNodeType === 'team') {

@@ -59,7 +59,7 @@ function listCheckpointIds(projectFolder: string, projectId: string): string[] {
 export async function createCheckpoint(projectFolder: string, projectId: string): Promise<CheckpointResult> {
   try {
     // Quick check: if there are no files to backup (empty project), return empty
-    const hasFiles = fs.existsSync(projectFolder) && fs.readdirSync(projectFolder).length > 0;
+    const hasFiles = (await fs.promises.readdir(projectFolder).catch((): string[] => [])).length > 0;
     if (!hasFiles) {
       return { success: true, checkpointId: 'empty' };
     }
@@ -68,14 +68,10 @@ export async function createCheckpoint(projectFolder: string, projectId: string)
     const checkpointPath = getCheckpointPath(projectFolder, checkpointId);
 
     // Create checkpoint directory (ensure parent exists)
-    const root = getCheckpointRoot(projectFolder);
-    if (!fs.existsSync(root)) {
-      fs.mkdirSync(root, { recursive: true });
-    }
-    fs.mkdirSync(checkpointPath, { recursive: true });
+    await fs.promises.mkdir(checkpointPath, { recursive: true });
 
     // Copy project folder to checkpoint (excluding .git, .aionui-checkpoints, and build artifacts)
-    copyFolderSync(projectFolder, checkpointPath, [
+    await copyFolder(projectFolder, checkpointPath, [
       '.git',
       CHECKPOINT_DIR_NAME,
       'node_modules',
@@ -110,7 +106,7 @@ export async function undoCheckpoint(projectFolder: string, projectId: string): 
     }
 
     // Restore from checkpoint (overwrite project files)
-    copyFolderSync(checkpointPath, projectFolder, ['.git', CHECKPOINT_DIR_NAME]);
+    await copyFolder(checkpointPath, projectFolder, ['.git', CHECKPOINT_DIR_NAME]);
 
     return { success: true, message: `Restored checkpoint ${latestId}` };
   } catch (err) {
@@ -143,26 +139,20 @@ export async function clearCheckpoints(projectFolder: string, projectId: string)
   return cleared;
 }
 
-function copyFolderSync(src: string, dest: string, excludeDirs: string[] = []): void {
-  if (!fs.existsSync(src)) return;
-
-  const entries = fs.readdirSync(src, { withFileTypes: true });
+async function copyFolder(src: string, dest: string, excludeDirs: string[] = []): Promise<void> {
+  const entries = await fs.promises.readdir(src, { withFileTypes: true });
 
   for (const entry of entries) {
     if (entry.isDirectory()) {
       if (excludeDirs.includes(entry.name)) continue;
       const srcDir = path.join(src, entry.name);
       const destDir = path.join(dest, entry.name);
-      fs.mkdirSync(destDir, { recursive: true });
-      copyFolderSync(srcDir, destDir, excludeDirs);
+      await fs.promises.mkdir(destDir, { recursive: true });
+      await copyFolder(srcDir, destDir, excludeDirs);
     } else if (entry.isFile()) {
       const srcFile = path.join(src, entry.name);
       const destFile = path.join(dest, entry.name);
-      // Overwrite if exists
-      if (fs.existsSync(destFile)) {
-        fs.unlinkSync(destFile);
-      }
-      fs.copyFileSync(srcFile, destFile);
+      await fs.promises.copyFile(srcFile, destFile);
     }
     // skip symlinks for simplicity
   }

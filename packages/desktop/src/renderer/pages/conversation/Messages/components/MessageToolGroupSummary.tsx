@@ -99,9 +99,12 @@ const handleButtonKeyDown = (onActivate: () => void) => (e: React.KeyboardEvent)
   }
 };
 
-const ToolItemDetail: React.FC<{ item: NormalizedToolCall }> = ({ item }) => {
+const ToolItemDetail: React.FC<{ item: NormalizedToolCall; workspacePath?: string | null }> = ({
+  item,
+  workspacePath,
+}) => {
   const { t } = useTranslation();
-  const { launchPreview } = usePreviewLauncher();
+  const { launchPreview } = usePreviewLauncher(workspacePath);
   const [expanded, setExpanded] = useState(false);
   const [fullItem, setFullItem] = useState<NormalizedToolCall | null>(null);
   const [loadingFull, setLoadingFull] = useState(false);
@@ -404,10 +407,11 @@ const ToolItemDetail: React.FC<{ item: NormalizedToolCall }> = ({ item }) => {
   );
 };
 
-const MessageToolGroupSummary: React.FC<{ messages: ToolMessage[]; durationMs?: number }> = ({
-  messages,
-  durationMs,
-}) => {
+const MessageToolGroupSummary: React.FC<{
+  messages: ToolMessage[];
+  durationMs?: number;
+  workspacePath?: string | null;
+}> = ({ messages, durationMs, workspacePath }) => {
   const { t } = useTranslation();
   const hasRunning = hasRunningToolMessages(messages);
   const tools = useMemo(() => normalizeToolMessages(messages), [messages]);
@@ -465,7 +469,7 @@ const MessageToolGroupSummary: React.FC<{ messages: ToolMessage[]; durationMs?: 
       {showMore && (
         <div className='tool-group-summary__body'>
           {tools.map((item) => (
-            <ToolItemDetail key={item.key} item={item} />
+            <ToolItemDetail key={item.key} item={item} workspacePath={workspacePath} />
           ))}
         </div>
       )}

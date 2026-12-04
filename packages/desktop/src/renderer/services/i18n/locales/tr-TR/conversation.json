@@ -1,4 +1,5 @@
 {
+  "resizeChatPane": "Sohbet bölmesini yeniden boyutlandır",
   "welcome": {
     "title": "Merhaba, bugünkü planın nedir?",
     "placeholder": "Mesaj gönder, dosya yükle, klasör aç veya komutlar için / yaz...",

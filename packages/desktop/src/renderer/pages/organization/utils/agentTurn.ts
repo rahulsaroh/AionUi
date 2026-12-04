@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { ChatFileRef } from '@/common/types/chatFile';
 import { OrgDelegationEngine } from './orgDelegationEngine';
 import { buildResumePromptWithContext, isResumeOrRetryPrompt, runCeoTurn, type CeoEvent } from './ceoExecutionService';
 import { buildOrgDirectory, getOrgDirectoryPrompt } from './orgDirectory';
@@ -49,6 +50,7 @@ export interface RunAgentTurnOptions {
   threadId: string;
   target: OrgChatTarget;
   userText: string;
+  files?: ChatFileRef[];
   agent: OrgAgentMember;
   members?: OrgAgentMember[];
   workspacePath: string;
@@ -71,6 +73,7 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
     threadId,
     target,
     userText,
+    files,
     agent,
     members,
     workspacePath,
@@ -117,6 +120,7 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
       projects,
       userPrompt: effectivePrompt,
       rawUserText: userText,
+      files,
       useRealExecution: true,
       onNodeStatusUpdate,
       signal,
@@ -218,6 +222,9 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
         conversation?.mode === 'organization'
           ? 'Organization staffing uses existing teammates assigned directly to projects. Use list_org to resolve people and projects, assign_member to staff a project, and assign_task to delegate.'
           : '',
+        isCeo
+          ? 'For department relocation use move_department. If the user asks to resume a department move, call move_department with resume: true. The desktop resumes its saved move and any unfinished workspace updates.'
+          : '',
         conversationHistory ? `Previous conversation:\n${conversationHistory}` : '',
       ].filter(Boolean);
       const effectiveUserText = isResumeOrRetryPrompt(userText)
@@ -270,7 +277,8 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
           true,
           resolvedSystemPrompt,
           conversation?.backendConversationId,
-          targetProject?.id
+          targetProject?.id,
+          files
         )
       );
 

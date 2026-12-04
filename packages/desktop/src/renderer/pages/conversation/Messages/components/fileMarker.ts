@@ -117,5 +117,7 @@ export const resolveMessageFilePath = (file_path: string, workspace?: string): s
 
   const normalizedWorkspace = workspace.replace(/[\\/]+$/, '').replace(/\\/g, '/');
   const normalizedFilePath = file_path.replace(/^\.?[\\/]+/, '').replace(/\\/g, '/');
-  return `${normalizedWorkspace}/${normalizedFilePath}`.replace(/\/+/g, '/');
+  return `${normalizedWorkspace}/${normalizedFilePath}`.replace(/(^\/\/)|\/+/g, (match, unc: string | undefined) =>
+    unc ? match : '/'
+  );
 };

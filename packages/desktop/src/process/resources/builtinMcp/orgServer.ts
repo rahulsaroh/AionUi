@@ -1167,7 +1167,7 @@ export function createOrgMcpServer(role: string = process.env.AIONUI_ORG_ROLE ||
   if (role === 'ceo') {
     server.tool(
       'create_department',
-      'Creates a new department bound to a specific local directory under master root.',
+      'Creates a department bound to a local directory. External directories require the user to authorize access in the desktop dialog.',
       {
         name: z.string().describe('Name of the department (e.g. App Builder, YouTube Automation, Digital Products)'),
         folder: z.string().describe('Absolute directory path on disk bound to this department'),
@@ -1177,6 +1177,17 @@ export function createOrgMcpServer(role: string = process.env.AIONUI_ORG_ROLE ||
         const res = await callBridgeTool('create_department', args);
         return formatToolResponse(res);
       }
+    );
+
+    server.tool(
+      'move_department',
+      'Moves a department and updates linked workspaces, or changes its assignment only, according to the desktop choice. When the user says resume or retry a department move, call with resume: true to continue the saved operation. Never execute a move with shell tools.',
+      {
+        departmentId: z.string().optional().describe('Existing department ID from list_org. Optional when resuming.'),
+        folder: z.string().optional().describe('Absolute destination folder. Omit when resuming.'),
+        resume: z.boolean().optional().describe('Continue a saved department move without resubmitting the paths.'),
+      },
+      async (args) => formatToolResponse(await callBridgeTool('move_department', args))
     );
 
     server.tool(

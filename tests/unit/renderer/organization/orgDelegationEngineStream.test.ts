@@ -9,6 +9,7 @@ import { OrgDelegationEngine } from '@/renderer/pages/organization/utils/orgDele
 import { createDefaultOrgHierarchy } from '@/renderer/pages/organization/utils/defaultOrgSeed';
 import { TASK_BREAKDOWN_MARKER } from '@/common/chat/slash/antigravityCommands';
 import { ipcBridge } from '@/common';
+import '@/renderer/services/i18n';
 import type { OrgAgentMember } from '@/types/organization';
 import { setOrgAgentTimeoutSecondsInStore } from '@/renderer/pages/organization/store/useOrgStore';
 
@@ -52,6 +53,22 @@ describe('OrgDelegationEngine responseStream handling', () => {
       return () => {};
     });
     vi.spyOn(ipcBridge.database.getConversationMessages, 'invoke').mockResolvedValue({ items: [], total: 0 } as any);
+  });
+
+  it('starts a cloud workspace assignment without taking a blocking checkpoint', async () => {
+    hierarchy.rootCeo.workspacePath = '';
+    const checkpoint = vi.spyOn(ipcBridge.org, 'createCheckpoint');
+    const step = engine.runOrgAgentStep({
+      agent: testAgent,
+      userDirective: 'Create an image',
+      workspacePath: 'G:\\My Drive\\Social Media\\automation',
+      projectId: 'project-1',
+    });
+    for (let i = 0; i < 50 && !streamHandler; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(streamHandler).toBeDefined();
+    expect(checkpoint).not.toHaveBeenCalled();
+    streamHandler?.({ conversation_id: 'conv-123', type: 'finish', status: 'finish' });
+    await step;
   });
 
   it('allows the first response 120 seconds despite the starting notice', async () => {
@@ -163,11 +180,13 @@ describe('OrgDelegationEngine responseStream handling', () => {
 
   it('returns real content message when received', async () => {
     const streamUpdates: string[] = [];
+    const files = [{ kind: 'upload' as const, path: '/uploads/reference.png' }];
     const stepPromise = engine.runOrgAgentStep({
       agent: testAgent,
       systemPrompt: 'You are an agent',
       userDirective: 'analyze the subfolders',
       workspacePath: '',
+      files,
       onStreamUpdate: (t) => streamUpdates.push(t),
     });
 
@@ -207,6 +226,9 @@ describe('OrgDelegationEngine responseStream handling', () => {
 
     const result = await stepPromise;
     expect(result).toContain('Folder analysis complete: 3 subfolders found.');
+    expect(ipcBridge.conversation.sendMessage.invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ conversation_id: 'conv-123', files })
+    );
     expect(result).toContain('Starting agent');
     // streamUpdates now includes the starting notice + the content
     expect(streamUpdates.length).toBeGreaterThanOrEqual(2);
@@ -214,37 +236,57 @@ describe('OrgDelegationEngine responseStream handling', () => {
     expect(streamUpdates[1]).toBe('Folder analysis complete: 3 subfolders found.');
   });
 
-  it('continues listening after a finished text message until the turn finishes', async () => {
-    let settled = false;
-    const stepPromise = engine
-      .runOrgAgentStep({
-        agent: testAgent,
-        systemPrompt: 'You are an agent',
-        userDirective: 'audit the project',
-        workspacePath: '',
-        onStreamUpdate: vi.fn(),
-      })
-      .then((result) => {
-        settled = true;
-        return result;
-      });
+  it.each([true, false])(
+    'keeps checklist messages separate until the turn finishes (message IDs: %s)',
+    async (hasIds) => {
+      let settled = false;
+      const updates: string[] = [];
+      const stepPromise = engine
+        .runOrgAgentStep({
+          agent: testAgent,
+          systemPrompt: 'You are an agent',
+          userDirective: 'audit the project',
+          workspacePath: '',
+          onStreamUpdate: (chunk) => updates.push(chunk),
+        })
+        .then((result) => {
+          settled = true;
+          return result;
+        });
 
-    for (let i = 0; i < 50 && !streamHandler; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      for (let i = 0; i < 50 && !streamHandler; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(streamHandler).toBeDefined();
+      streamHandler!({
+        conversation_id: 'conv-123',
+        type: 'text',
+        msg_id: hasIds ? 'plan' : undefined,
+        data: { content: '- [ ] Confirm ' },
+      });
+      streamHandler!({
+        conversation_id: 'conv-123',
+        type: 'text',
+        msg_id: hasIds ? 'plan' : undefined,
+        data: { content: 'the build starts' },
+      });
+      if (!hasIds) {
+        streamHandler!({ conversation_id: 'conv-123', type: 'text', status: 'finish' });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(settled).toBe(false);
+      streamHandler!({
+        conversation_id: 'conv-123',
+        type: 'text',
+        msg_id: hasIds ? 'result' : undefined,
+        data: { content: '- [x] Launched the build' },
+      });
+      streamHandler!({ conversation_id: 'conv-123', type: 'finish', status: 'finish' });
+      const checklist = '- [ ] Confirm the build starts\n\n- [x] Launched the build';
+      expect(await stepPromise).toContain(checklist);
+      expect(updates.join('')).toContain(checklist);
     }
-    expect(streamHandler).toBeDefined();
-    streamHandler!({
-      conversation_id: 'conv-123',
-      type: 'text',
-      status: 'finish',
-      data: { content: 'Starting audit. ' },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(settled).toBe(false);
-    streamHandler!({ conversation_id: 'conv-123', type: 'text', data: { content: 'Audit complete.' } });
-    streamHandler!({ conversation_id: 'conv-123', type: 'finish', status: 'finish' });
-    expect(await stepPromise).toContain('Starting audit. Audit complete.');
-  });
+  );
 
   it('keeps the organization server and instructions when session creation falls back', async () => {
     const server = { id: 'builtin-org', name: 'aionui-org' };
@@ -377,7 +419,7 @@ describe('OrgDelegationEngine responseStream handling', () => {
       always_allow: false,
     });
     expect(streamUpdates.some((s) => s.includes('Agent is waiting for permission/answer: Read folder /src'))).toBe(
-      true
+      false
     );
 
     streamHandler!({
@@ -392,7 +434,7 @@ describe('OrgDelegationEngine responseStream handling', () => {
     });
 
     const result = await stepPromise;
-    expect(result).toContain('Agent is waiting for permission/answer: Read folder /src');
+    expect(result).not.toContain('Agent is waiting for permission/answer: Read folder /src');
     expect(result).toContain('Scanned 10 items.');
   });
 

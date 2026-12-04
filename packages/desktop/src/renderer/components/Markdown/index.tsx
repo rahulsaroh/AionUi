@@ -24,7 +24,7 @@ import CodeBlock from './CodeBlock';
 import LocalFileLink from './LocalFileLink';
 import ShadowView from './ShadowView';
 import { DEFAULT_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS, MarkdownTable, MarkdownTd } from './markdownComponents';
-import { resolveLocalFileLinkPath, resolveLocalFileLinkReference } from './markdownUtils';
+import { resolveLocalFileLinkPath, resolveLocalFileLinkReference, resolveChatFileLink } from './markdownUtils';
 import type { LocalFileLinkReference } from './markdownUtils';
 
 const isLocalFilePath = (src: string): boolean => {
@@ -39,13 +39,23 @@ type MarkdownViewProps = {
   codeStyle?: React.CSSProperties;
   className?: string;
   onRef?: (el?: HTMLDivElement | null) => void;
+  workspacePath?: string;
   onLocalFileLink?: (path: string, reference?: LocalFileLinkReference) => void | Promise<void>;
   /** Enable raw HTML rendering in markdown content. Use with caution — only for trusted sources. */
   allowHtml?: boolean;
 };
 
 const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
-  ({ hiddenCodeCopyButton, codeStyle, className, onRef, onLocalFileLink, allowHtml, children: childrenProp }) => {
+  ({
+    hiddenCodeCopyButton,
+    codeStyle,
+    className,
+    onRef,
+    workspacePath,
+    onLocalFileLink,
+    allowHtml,
+    children: childrenProp,
+  }) => {
     const { t } = useTranslation();
     const preview = useOptionalPreviewContext();
 
@@ -88,18 +98,34 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
             {ch as React.ReactNode}
           </span>
         ),
-        code: (props: Record<string, unknown>) => (
-          <CodeBlock
-            {...(props as Parameters<typeof CodeBlock>[0])}
-            codeStyle={codeStyle}
-            hiddenCodeCopyButton={hiddenCodeCopyButton}
-            diagramPanZoom
-          />
-        ),
+        code: (props: Record<string, unknown>) => {
+          const value = props.children;
+          const reference =
+            onLocalFileLink && !props.className && typeof value === 'string' && !value.includes('\n')
+              ? resolveChatFileLink(value, workspacePath)
+              : null;
+          if (reference) {
+            return (
+              <LocalFileLink reference={reference} onOpen={onLocalFileLink}>
+                <code>{value as string}</code>
+              </LocalFileLink>
+            );
+          }
+          return (
+            <CodeBlock
+              {...(props as Parameters<typeof CodeBlock>[0])}
+              codeStyle={codeStyle}
+              hiddenCodeCopyButton={hiddenCodeCopyButton}
+              diagramPanZoom
+            />
+          );
+        },
         a: ({ node: _node, ...rest }: Record<string, unknown>) => {
           const anchorProps = rest as React.AnchorHTMLAttributes<HTMLAnchorElement>;
           const rawHref = typeof anchorProps.href === 'string' ? anchorProps.href : '';
-          const localFileReference = resolveLocalFileLinkReference(rawHref);
+          const localFileReference = onLocalFileLink
+            ? resolveChatFileLink(rawHref, workspacePath)
+            : resolveLocalFileLinkReference(rawHref);
           if (localFileReference) {
             return (
               <LocalFileLink reference={localFileReference} onOpen={onLocalFileLink}>
@@ -122,7 +148,7 @@ const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
           return <img {...imgProps} alt={imgProps.alt || ''} />;
         },
       }),
-      [codeStyle, hiddenCodeCopyButton, handleLinkClick, onLocalFileLink]
+      [codeStyle, hiddenCodeCopyButton, handleLinkClick, onLocalFileLink, workspacePath]
     );
 
     const rehypePlugins = useMemo(() => (allowHtml ? [rehypeRaw, rehypeKatex] : DEFAULT_REHYPE_PLUGINS), [allowHtml]);

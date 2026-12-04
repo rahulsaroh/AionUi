@@ -700,12 +700,18 @@ export class BackendLifecycleManager {
 
     this.childProcess.stdin?.end();
 
-    backendPid = this.childProcess.pid;
-    const pid = backendPid;
-    const killOnExit = () => {
-      if (pid) void killBackendProcessTree(this.childProcess, 'SIGKILL');
-    };
-    process.on('exit', killOnExit);
+    const child = this.childProcess;
+    backendPid = child.pid;
+    if (child.pid) {
+      const killOnExit = (): void => {
+        void killBackendProcessTree(child, 'SIGKILL');
+      };
+      const detachKillOnExit = () => process.removeListener('exit', killOnExit);
+      process.once('exit', killOnExit);
+      child.once('exit', detachKillOnExit);
+      // A failed spawn can emit close without emitting exit.
+      child.once('close', detachKillOnExit);
+    }
 
     const startupFailure = new Promise<never>((_resolve, reject) => {
       let failureSettled = false;
@@ -730,7 +736,6 @@ export class BackendLifecycleManager {
       });
 
       this.childProcess?.once('exit', (code, signal) => {
-        process.removeListener('exit', killOnExit);
         if (this._status === 'running') {
           this.handleCrash(code, signal);
           return;

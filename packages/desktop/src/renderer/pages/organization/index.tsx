@@ -6,13 +6,13 @@
 
 import React, { useMemo, useState } from 'react';
 import useSWR from 'swr';
-import { Button, Spin } from '@arco-design/web-react';
+import { Button, Message, Spin } from '@arco-design/web-react';
 import { CloseSmall } from '@icon-park/react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { ipcBridge } from '@/common';
 import TeamPage from '@renderer/pages/team/TeamPage';
-import { useResizableSplit } from '@renderer/hooks/ui/useResizableSplit';
+import { ResizableChatPane, useResizableSplit } from '@renderer/hooks/ui/useResizableSplit';
 import OrganizationCanvasView from './OrganizationCanvasView';
 import OrgChatView from './components/OrgChatView';
 import { OrgCommandCenter } from './commandCenter';
@@ -23,7 +23,7 @@ import { syncAssignmentRoster } from './store/orgBackendTeam';
 import { ORG_THEME_PALETTE } from './utils/orgTheme';
 
 const OrgSideBySideChatPane: React.FC<{ conversationId: string }> = ({ conversationId }) => {
-  const { hierarchy, conversations, recordTeamChatPrompt } = useOrgStore();
+  const { hierarchy, conversations, openTeamChat, recordTeamChatPrompt } = useOrgStore();
   const { t } = useTranslation();
   const chat = conversations.find((item) => item.id === conversationId);
   const orgTeam = hierarchy.departments
@@ -49,6 +49,15 @@ const OrgSideBySideChatPane: React.FC<{ conversationId: string }> = ({ conversat
       <TeamPage
         key={backendTeam.id}
         team={backendTeam}
+        onNewChat={
+          orgTeam && !chat?.projectId
+            ? () => {
+                void openTeamChat(orgTeam.id, true, conversationId).catch((error: unknown) => {
+                  Message.error(t('team.organization.openChatFailed', { error: String(error) }));
+                });
+              }
+            : undefined
+        }
         onChatPromptSent={chat ? (input) => recordTeamChatPrompt(chat.id, input) : undefined}
       />
     );
@@ -172,20 +181,21 @@ export const OrganizationPage: React.FC = () => {
                 className='flex size-full min-h-0 overflow-x-auto overflow-y-hidden'
                 data-testid='org-side-by-side-panes'
               >
-                {validOpenConversationIds.map((convId) => {
+                {validOpenConversationIds.map((convId, index) => {
                   const paneChat = conversations.find((chat) => chat.id === convId);
                   const isFocused = selectedConversationId === convId;
                   const isPaneWorking = workingConversationIds.includes(convId);
                   return (
-                    <div
+                    <ResizableChatPane
                       key={convId}
+                      initialWidth={360}
+                      minWidth={320}
+                      resizable={index < validOpenConversationIds.length - 1}
                       onClick={() => {
-                        if (selectedConversationId !== convId) {
-                          setSelectedConversationId(convId);
-                        }
+                        setSelectedConversationId(convId, convId);
                       }}
                       className={classNames(
-                        'flex-1 min-w-[360px] h-full min-h-0 flex flex-col border-r last:border-r-0 border-[var(--color-border-2)]',
+                        'h-full min-h-0 flex flex-col border-r last:border-r-0 border-[var(--color-border-2)]',
                         isFocused && 'ring-1 ring-inset ring-[rgba(var(--primary-6),0.35)]'
                       )}
                     >
@@ -219,7 +229,7 @@ export const OrganizationPage: React.FC = () => {
                       <div className='flex-1 min-h-0 overflow-hidden'>
                         <OrgSideBySideChatPane conversationId={convId} />
                       </div>
-                    </div>
+                    </ResizableChatPane>
                   );
                 })}
               </div>

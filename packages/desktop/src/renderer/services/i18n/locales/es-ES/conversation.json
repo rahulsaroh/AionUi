@@ -1,4 +1,5 @@
 {
+  "resizeChatPane": "Cambiar el tamaño del panel de chat",
   "welcome": {
     "title": "Hola, ¿qué tienes planeado hoy?",
     "placeholder": "Envía un mensaje, sube archivos, abre una carpeta, crea una tarea programada o escribe / para ver los comandos...",

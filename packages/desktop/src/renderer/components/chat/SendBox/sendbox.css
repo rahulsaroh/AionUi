@@ -707,3 +707,12 @@ span:has(.send-button-custom) {
   border-radius: 50% !important;
   box-shadow: none !important;
 }
+
+.sendbox-input--desktop.arco-textarea {
+  min-height: min(80px, 24dvh);
+  max-height: max(80px, 40dvh);
+  font-size: 16px;
+  line-height: 1.5;
+  field-sizing: content;
+  resize: vertical;
+}

@@ -430,6 +430,12 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
     if (isBusy) {
       const filesToSend = collectChatFileRefs(uploadFile, atPath);
       const sessions = selectedSessions.length > 0 ? selectedSessions : undefined;
+      if (!teamRuntime?.onInterruptSend) {
+        Message.warning(t('conversation.commandQueue.midturnBlocked', {
+          defaultValue: 'This agent is still working, so the message can’t be sent directly. Save it to Draft box and send it later.',
+        }));
+        return false;
+      }
       setPendingMessage(message);
       setPendingFiles(filesToSend);
       setPendingSessions(sessions);
@@ -1000,17 +1006,13 @@ const AionrsSendBoxInner: React.FC<AionrsSendBoxProps & { messageState: UseAionr
           okText={t('conversation.commandQueue.interruptAndSend', { defaultValue: 'Interrupt and Send' })}
           cancelText={t('conversation.commandQueue.saveToQueue', { defaultValue: 'Save to Queue' })}
           title={t('conversation.commandQueue.busyTitle', { defaultValue: 'Agent is Busy' })}
-          content={
-            <>
-              <p>{t('conversation.commandQueue.busyMessage', { defaultValue: 'The agent is currently working. What would you like to do?' })}</p>
-              <p style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-3)' }}>
-                {t('conversation.commandQueue.busyOptions', { defaultValue: 'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.' })}
-              </p>
-            </>
-          }
-          width={480}
-          destroyOnClose
-        />
+          style={{ width: 480 }}
+        >
+          <p>{t('conversation.commandQueue.busyMessage', { defaultValue: 'The agent is currently working. What would you like to do?' })}</p>
+          <p style={{ marginTop: 8, fontSize: 13, color: 'var(--color-text-3)' }}>
+            {t('conversation.commandQueue.busyOptions', { defaultValue: 'Choose "Interrupt and Send" to stop the current response and send your message immediately, or "Save to Queue" to send it after the current response finishes.' })}
+          </p>
+        </Modal>
       )}
     </div>
   );

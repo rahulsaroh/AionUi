@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,8 +14,10 @@ import {
   setMasterRootForTesting,
   resetMasterRoot,
   resolveEffectiveScope,
+  grantDepartmentFolder,
   isForbiddenSystemOrRootPath,
 } from '@/process/services/org/orgScope';
+import { OrgStorageService } from '@/process/services/org/orgStorageService';
 import { org as rendererOrgBridge } from '@/common/adapter/ipcBridge';
 
 describe('Phase 1: OrgScope & Master Root Hardening', () => {
@@ -109,6 +111,29 @@ describe('Phase 1: OrgScope & Master Root Hardening', () => {
   });
 
   describe('resolveEffectiveScope enforcement', () => {
+    it('allows an explicitly granted external department and keeps neighboring folders out of scope', async () => {
+      setMasterRootForTesting(validDir);
+      const external = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'department-')));
+      const project = fs.realpathSync(fs.mkdtempSync(path.join(external, 'project-')));
+      const sibling = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot, 'unrelated-')));
+      let persisted: string | null = null;
+      const storage = OrgStorageService.getInstance();
+      const load = vi.spyOn(storage, 'loadData').mockImplementation(async () => persisted);
+      const save = vi.spyOn(storage, 'saveData').mockImplementation(async (_key, value) => {
+        persisted = value;
+        return true;
+      });
+
+      try {
+        await grantDepartmentFolder(external);
+        await expect(resolveEffectiveScope(project)).resolves.toBe(project);
+        await expect(resolveEffectiveScope(sibling)).rejects.toThrow(/not within organization master root/i);
+      } finally {
+        load.mockRestore();
+        save.mockRestore();
+      }
+    });
+
     it('fails closed when no master root is configured', async () => {
       resetMasterRoot();
       await expect(resolveEffectiveScope(validDir)).rejects.toThrow(

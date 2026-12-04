@@ -18,6 +18,7 @@ import { MemberKnowledgePanel, KnowledgeChip } from '@/renderer/components/knowl
 import { useModelProviderList } from '@/renderer/hooks/agent/useModelProviderList';
 import {
   validateWithinMaster,
+  requestDepartmentFolder,
   validateOrgFolder,
   getDefaultDeptPath,
   getDefaultTeamPath,
@@ -113,7 +114,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
     const paths = (entity === 'team' || entity === 'project' ? folderPaths : [folderPath]).filter((path) =>
       path.trim()
     );
-    if (paths.length === 0 || !masterRoot) {
+    if (entity === 'department' || paths.length === 0 || !masterRoot) {
       setPathScopeError(null);
       return;
     }
@@ -289,7 +290,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
       setPathScopeError(errMsg);
       return;
     }
-    if (masterRoot) {
+    if (masterRoot && entity !== 'department') {
       for (const path of paths) {
         const check = await validateWithinMaster(path, masterRoot);
         if (!check.valid) {
@@ -338,7 +339,16 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
       const matchedProvider = trimmedModelId
         ? providers?.find((provider) => getAvailableModels(provider).includes(trimmedModelId))
         : undefined;
-      updateDepartment(dept.id, {
+      let workspacePath = folderPath.trim() || undefined;
+      if (workspacePath && workspacePath !== dept.workspacePath) {
+        const result = await requestDepartmentFolder(workspacePath);
+        if (result.success === false) {
+          if (result.error) Message.error(result.error);
+          return;
+        }
+        workspacePath = result.folder;
+      }
+      await updateDepartment(dept.id, {
         name: name.trim(),
         description: description.trim() || undefined,
         departmentCeoAgent: {
@@ -357,7 +367,7 @@ export const OrgEntityEditModal: React.FC<OrgEntityEditModalProps> = ({
             : undefined,
         },
         parentDepartmentId: parentDeptId.trim() || null,
-        workspacePath: folderPath.trim() || undefined,
+        workspacePath,
       });
       onSave?.();
       onClose();

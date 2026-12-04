@@ -4,8 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ipcMain, dialog, BrowserWindow } from 'electron';
-import { existsSync } from 'node:fs';
+import { ipcMain, dialog, BrowserWindow, shell } from 'electron';
+import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rename, rmdir } from 'node:fs/promises';
+import path from 'node:path';
+import i18n, { i18nReady } from '../services/i18n';
+import type { OrgDepartmentFolderRequest, OrgDepartmentFolderResult } from '@/common/types/platform/electron';
+import { createReadStream, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import type { OrgProject } from '@/types/organization';
 import { assertWithinScope, type ScopeCheckResult } from '../services/org/pathGuard';
 import { orgStorageService, isValidOrgStorageKey, MAX_STORAGE_VALUE_BYTES } from '../services/org/orgStorageService';
@@ -25,6 +30,9 @@ import {
 import { buildMemberFinalReport, formatReportAsMarkdown, type MemberFinalReport } from '../services/org/orgReporting';
 import { getOrgDirectoryFilePath, readOrgDirectory, writeOrgDirectory } from '../services/org/orgDirectory';
 import {
+  grantDepartmentFolder,
+  isForbiddenSystemOrRootPath,
+  validateCandidateMasterRoot,
   setMasterRoot,
   getMasterRoot,
   resolveEffectiveScope,
@@ -34,7 +42,216 @@ import { startOrgBridgeServer, handleOrgToolRequest, type OrgRole } from '../res
 import { BUILTIN_ORG_MCP_NAME, BUILTIN_ORG_SCRIPT } from '../resources/builtinMcp/constants';
 import { getBuiltinMcpScriptPath } from '../utils/initStorage';
 
+async function statIfPresent(file: string) {
+  try {
+    return await lstat(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function hashFile(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+/** Return whether a source entry needs copying. Shared directories are traversed without following links. */
+async function shouldCopyDepartmentEntry(source: string, destination: string, root: string): Promise<boolean> {
+  const existing = await statIfPresent(destination);
+  if (!existing) return true;
+  const incoming = await lstat(source);
+  if (incoming.isDirectory() && existing.isDirectory()) return true;
+  if (
+    incoming.isFile() &&
+    existing.isFile() &&
+    incoming.size === existing.size &&
+    (await hashFile(source)) === (await hashFile(destination))
+  ) {
+    return false;
+  }
+  throw new Error(`The destination already has a different entry at "${path.relative(root, destination)}". No source files were removed.`);
+}
+
+async function checkDepartmentFolderConflicts(source: string, destination: string, root = destination): Promise<void> {
+  if (!(await statIfPresent(destination))) return;
+  await shouldCopyDepartmentEntry(source, destination, root);
+  if (!(await lstat(source)).isDirectory()) return;
+  for (const entry of await readdir(source)) {
+    await checkDepartmentFolderConflicts(path.join(source, entry), path.join(destination, entry), root);
+  }
+}
+
+type DepartmentMoveReceipt = {
+  source: string;
+  requested: string;
+  destination: string;
+  phase: 'copying' | 'copied' | 'finished';
+  recoveryFolder?: string;
+  assignmentOnly?: boolean;
+};
+
+let departmentFolderBusy = false;
+
+async function changeDepartmentFolder(params: OrgDepartmentFolderRequest): Promise<OrgDepartmentFolderResult> {
+  if (departmentFolderBusy) return { success: false, error: 'Another department folder change is in progress.' };
+  departmentFolderBusy = true;
+  try {
+    const requested = params.folder.trim();
+    if (!path.isAbsolute(requested)) throw new Error('An absolute department folder path is required.');
+    const moveKey = params.moveId && /^[a-zA-Z0-9-]{1,100}$/.test(params.moveId)
+      ? `department_move:${params.moveId}`
+      : undefined;
+    const savedMove = moveKey ? await orgStorageService.loadData(moveKey, true) : null;
+    let receipt: DepartmentMoveReceipt | undefined = savedMove ? JSON.parse(savedMove) : undefined;
+    if (receipt && (receipt.requested !== requested || receipt.source !== params.source)) {
+      throw new Error('The saved move belongs to a different source or destination.');
+    }
+    async function checkpoint(next: DepartmentMoveReceipt): Promise<void> {
+      if (moveKey && !(await orgStorageService.saveData(moveKey, JSON.stringify(next), true))) {
+        throw new Error('Could not save the department move checkpoint.');
+      }
+      receipt = next;
+    }
+    if (receipt && (receipt.phase === 'finished' || receipt.phase === 'copied')) {
+      const check = validateCandidateMasterRoot(receipt.destination);
+      if (check.canonical !== receipt.destination) throw new Error('The saved move destination is unavailable.');
+      if (receipt.phase === 'finished' || !(await statIfPresent(receipt.source))) {
+        return { success: true, folder: receipt.destination, moved: !receipt.assignmentOnly, recoveryFolder: receipt.recoveryFolder };
+      }
+    }
+    const existing = validateCandidateMasterRoot(requested);
+    if (!params.source && !existing.canonical) throw new Error(existing.reason);
+    const destination = existing.canonical || path.join(await realpath(path.dirname(requested)), path.basename(requested));
+    if (isForbiddenSystemOrRootPath(destination).forbidden) throw new Error('Choose a dedicated department folder.');
+    const source = params.source ? validateCandidateMasterRoot(params.source).canonical : undefined;
+    if (params.source && !source) throw new Error('The current department folder is unavailable.');
+    if (receipt && destination !== receipt.destination) throw new Error('The saved move destination changed.');
+    const masterRoot = await getMasterRoot();
+    if (!masterRoot) throw new Error('Set the Organization master folder first.');
+
+    if (!source) {
+      const insideMaster = await assertWithinScope(destination, masterRoot);
+      if (insideMaster.allowed) return { success: true, folder: destination, moved: false };
+      try {
+        await resolveEffectiveScope(destination);
+        return { success: true, folder: destination, moved: false };
+      } catch {
+        // Unrecognized external folder. Ask the user before granting access.
+      }
+    } else {
+      await resolveEffectiveScope(source);
+    }
+
+    await i18nReady;
+    const buttons = [i18n.t('common.cancel'), i18n.t('team.organization.departmentFolderAssign')];
+    if (source) buttons.push(i18n.t('team.organization.departmentFolderMove'));
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      message: i18n.t(
+        source ? 'team.organization.departmentFolderMoveTitle' : 'team.organization.departmentFolderAssignTitle'
+      ),
+      detail: source ? `${source}\n→ ${destination}` : destination,
+      buttons,
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const window = BrowserWindow.getFocusedWindow();
+    const { response } = receipt
+      ? { response: 2 }
+      : window
+        ? await dialog.showMessageBox(window, options)
+        : await dialog.showMessageBox(options);
+    if (response === 0) return { success: false, cancelled: true };
+    if (response === 1) {
+      const check = validateCandidateMasterRoot(requested);
+      if (check.canonical !== destination) throw new Error(check.reason || 'The selected folder changed.');
+      await grantDepartmentFolder(destination);
+      if (params.source) {
+        await checkpoint({ source: params.source, requested, destination, phase: 'finished', assignmentOnly: true });
+      }
+      return { success: true, folder: destination, moved: false };
+    }
+
+    if (!source || response !== 2) return { success: false, cancelled: true };
+    const target = await statIfPresent(destination);
+    if (target && (!target.isDirectory() || existing.canonical !== destination)) {
+      throw new Error('The move destination must be a regular directory.');
+    }
+    if ((await assertWithinScope(masterRoot, source)).allowed || (await assertWithinScope(destination, source)).allowed) {
+      throw new Error('The source cannot contain the organization master folder or the destination.');
+    }
+    for (const otherFolder of params.sharedFolders || []) {
+      if ((await assertWithinScope(otherFolder, source)).allowed) {
+        throw new Error('The source contains a folder assigned to another department.');
+      }
+    }
+    if (validateCandidateMasterRoot(params.source!).canonical !== source) throw new Error('The source folder changed.');
+    if (await realpath(path.dirname(destination)) !== path.dirname(destination)) {
+      throw new Error('The destination parent changed.');
+    }
+    const move = { source: params.source!, requested, destination };
+    if (!receipt) await checkpoint({ ...move, phase: 'copying' });
+    if (target) await checkDepartmentFolderConflicts(source, destination);
+    await grantDepartmentFolder(destination);
+    // Reserve a new destination. Existing directories are merged without overwriting files.
+    if (!target) {
+      await mkdir(destination);
+      try {
+        // Journaled moves need a durable checkpoint before the source can disappear.
+        if (!moveKey) {
+          await rename(source, destination);
+          return { success: true, folder: destination, moved: true };
+        }
+      } catch (error) {
+        if (!['EXDEV', 'EEXIST', 'EPERM', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code || '')) {
+          await rmdir(destination).catch(() => {});
+          throw error;
+        }
+      }
+    }
+    try {
+      await cp(source, destination, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+        preserveTimestamps: true,
+        verbatimSymlinks: true,
+        filter: (from, to) => shouldCopyDepartmentEntry(from, to, destination),
+      });
+    } catch (error) {
+      if (!target && !moveKey) await shell.trashItem(destination).catch(() => {});
+      throw error;
+    }
+    await checkpoint({ ...move, phase: 'copied' });
+    try {
+      await shell.trashItem(source);
+    } catch (error) {
+      // Network drives may not support the system trash. Keep a recoverable copy on the source volume.
+      if (validateCandidateMasterRoot(source).canonical !== source) throw error;
+      const recoveryFolder = await mkdtemp(path.join(path.dirname(source), '.aionui-move-backup-'));
+      try {
+        await rename(source, path.join(recoveryFolder, path.basename(source)));
+        await checkpoint({ ...move, phase: 'finished', recoveryFolder });
+        return { success: true, folder: destination, moved: true, recoveryFolder };
+      } catch {
+        await rmdir(recoveryFolder).catch(() => {});
+        throw new Error(`Files were copied to "${destination}", but the source could not be removed: ${String(error)}`);
+      }
+    }
+    await checkpoint({ ...move, phase: 'finished' });
+    return { success: true, folder: destination, moved: true };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    departmentFolderBusy = false;
+  }
+}
+
 export function registerOrgBridge(): void {
+  ipcMain.handle('org:departmentFolder', (_event, params: OrgDepartmentFolderRequest) => changeDepartmentFolder(params));
   registerOrgTaskBridge();
   ipcMain.handle(
     'org:assertWithinScope',

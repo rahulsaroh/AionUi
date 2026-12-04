@@ -366,6 +366,7 @@ export interface ElectronBridgeAPI {
   orgSetMasterRoot?: (params: {
     masterRoot: string;
   }) => Promise<{ success: boolean; error?: string; masterRoot?: string }>;
+  orgDepartmentFolder?: (params: OrgDepartmentFolderRequest) => Promise<OrgDepartmentFolderResult>;
   orgGetMasterRoot?: () => Promise<string | null>;
   orgAssertWithinScope?: (params: {
     targetPath: string;
@@ -657,3 +658,14 @@ declare global {
     __lastInstallationIntegrityReportMessage?: string;
   }
 }
+
+export type OrgDepartmentFolderRequest = {
+  folder: string;
+  source?: string;
+  sharedFolders?: string[];
+  moveId?: string;
+};
+
+export type OrgDepartmentFolderResult =
+  | { success: true; folder: string; moved: boolean; recoveryFolder?: string }
+  | { success: false; error?: string; cancelled?: boolean };

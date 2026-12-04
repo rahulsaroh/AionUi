@@ -1,4 +1,39 @@
 import { useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+
+/** Continue a numbered item, or remove the empty marker to end a list. */
+export const continueNumberedList = (event: KeyboardEvent, onChange: (value: string) => void): boolean => {
+  const input = event.currentTarget;
+  if (
+    event.key !== 'Enter' ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    !(input instanceof HTMLTextAreaElement) ||
+    input.disabled ||
+    input.readOnly ||
+    input.selectionStart !== input.selectionEnd
+  ) {
+    return false;
+  }
+
+  const { value, selectionStart: caret } = input;
+  const before = value.slice(0, caret);
+  const after = value.slice(caret);
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const item = /^([\t ]*)(\d{1,9})([.)])[\t ]+(.*)$/.exec(before.slice(lineStart));
+  if (!item) return false;
+
+  const [, indent, number, marker, text] = item;
+  const empty = !text.trim() && !after.split('\n', 1)[0].trim();
+  const nextLine = empty ? before.slice(0, lineStart) : `${before}\n${indent}${Number(number) + 1}${marker} `;
+  event.preventDefault();
+  onChange(nextLine + after);
+  requestAnimationFrame(() => {
+    if (input.value === nextLine + after) input.setSelectionRange(nextLine.length, nextLine.length);
+  });
+  return true;
+};
 
 // Touch-first devices (phones, tablets) have no practical Shift+Enter on the
 // on-screen keyboard, so Enter must insert a newline there; the send button sends.
