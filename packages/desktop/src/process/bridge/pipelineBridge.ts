@@ -10,23 +10,13 @@ import { getPipelineServices } from '../services/pipeline';
 
 export function registerPipelineBridge(): void {
   ipcMain.handle('pipeline:getRun', async (_event, runId: string) => {
-    try {
-      const { repo } = await getPipelineServices();
-      return repo.getRun(runId);
-    } catch (err) {
-      console.error('[PipelineBridge] getRun error:', err);
-      return null;
-    }
+    const { repo } = await getPipelineServices();
+    return repo.getRun(runId);
   });
 
   ipcMain.handle('pipeline:listRuns', async (_event, projectId?: string) => {
-    try {
-      const { repo } = await getPipelineServices();
-      return repo.listRuns(projectId);
-    } catch (err) {
-      console.error('[PipelineBridge] listRuns error:', err);
-      return [];
-    }
+    const { repo } = await getPipelineServices();
+    return repo.listRuns(projectId);
   });
 
   ipcMain.handle('pipeline:resume', async (_event, params: { runId: string; baseDir?: string }) => {

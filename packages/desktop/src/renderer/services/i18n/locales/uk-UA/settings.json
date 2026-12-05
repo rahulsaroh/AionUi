@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "Вкладку налаштувань розширення не знайдено.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -469,6 +470,7 @@
   "fontFamilyLoading": "Завантаження шрифтів…",
   "fontFamilyError": "Не вдалося отримати системні шрифти",
   "fontFamilyNoResults": "Немає відповідних шрифтів",
+  "showChatTokenUsage": "Показувати використання токенів над полем введення чату",
   "fontWeightSystemDefault": "Системний за замовчуванням",
   "fontWeightLight": "Тонкий",
   "fontWeightRegular": "Звичайний",

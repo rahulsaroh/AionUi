@@ -258,16 +258,24 @@ describe('orgBridgeServer & Tool Protocol (Step 1 & Step 2)', () => {
     expect(res.error).toMatch(/No active application window/);
   });
 
-  it('Root CEO cannot run shell or write files (planning-only)', async () => {
-    const shellRes = await handleOrgToolRequest({
-      tool: 'run_shell',
-      args: { command: 'echo hi' },
-      role: 'ceo',
-      deptWorkspacePath: path.join(masterRoot, 'app1'),
-    });
-    expect(shellRes.success).toBe(false);
-    expect(shellRes.error).toMatch(/not permitted|Access denied/);
+  it.each(['ceo', 'department_head', 'team_lead', 'project_head'] as const)(
+    '%s can run shell commands in its workspace when policy allows',
+    async (role) => {
+      const workspace = path.join(masterRoot, 'app1');
+      fs.mkdirSync(workspace, { recursive: true });
+      const response = await handleOrgToolRequest({
+        tool: 'run_shell',
+        args: { command: 'echo org-shell-ok' },
+        role,
+        approvalPolicy: 'full_auto',
+        ...(role === 'ceo' ? {} : { deptWorkspacePath: workspace }),
+      });
+      expect(response.success).toBe(true);
+      expect(response.result).toMatchObject({ stdout: expect.stringContaining('org-shell-ok') });
+    }
+  );
 
+  it('Root CEO cannot use the direct file-writing tool', async () => {
     const writeRes = await handleOrgToolRequest({
       tool: 'write_file',
       args: { path: path.join(masterRoot, 'app1', 'x.txt'), content: 'x' },

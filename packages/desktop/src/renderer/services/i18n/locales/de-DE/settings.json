@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "Registerkarte für Erweiterungseinstellungen nicht gefunden.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -451,6 +452,7 @@
   "fontFamilyLoading": "Schriftarten werden geladen…",
   "fontFamilyError": "Zugriff auf Systemschriftarten nicht möglich",
   "fontFamilyNoResults": "Keine passenden Schriftarten",
+  "showChatTokenUsage": "Token-Verbrauch über dem Chat-Eingabefeld anzeigen",
   "fontWeightSystemDefault": "Systemstandard",
   "fontWeightLight": "Leicht",
   "fontWeightRegular": "Normal",

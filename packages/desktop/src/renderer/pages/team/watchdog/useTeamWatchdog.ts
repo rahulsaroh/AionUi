@@ -32,13 +32,14 @@ type AgentStatusInfo = {
 };
 
 type UseTeamWatchdogOptions = {
+  enabled?: boolean;
   team_id: string;
   teamRun: ReturnType<typeof useTeamRunView>;
   statusMap?: Map<string, AgentStatusInfo>;
   assistants?: TeamAssistant[];
 };
 
-export function useTeamWatchdog({ team_id, teamRun, statusMap, assistants }: UseTeamWatchdogOptions) {
+export function useTeamWatchdog({ team_id, teamRun, statusMap, assistants, enabled = true }: UseTeamWatchdogOptions) {
   const { t } = useTranslation();
   const [intervalMs, setLocalIntervalMs] = useState<TeamWatchdogInterval>(() => getWatchdogInterval(team_id));
   const [isMonitoring, setIsMonitoring] = useState(false);
@@ -309,7 +310,7 @@ export function useTeamWatchdog({ team_id, teamRun, statusMap, assistants }: Use
 
   // Watchdog tick loop - runs reliably every 5 seconds when intervalMs > 0
   useEffect(() => {
-    if (intervalMs === 0) {
+    if (!enabled || intervalMs === 0) {
       setIsMonitoring(false);
       return;
     }
@@ -417,7 +418,7 @@ export function useTeamWatchdog({ team_id, teamRun, statusMap, assistants }: Use
     }, TICK_INTERVAL_MS);
 
     return () => clearInterval(timer);
-  }, [executeRecovery, intervalMs, t, team_id]);
+  }, [enabled, executeRecovery, intervalMs, t, team_id]);
 
   // Raise budget and resume
   const raiseBudgetAndResumeRun = useCallback(

@@ -29,7 +29,7 @@ import { resolveFeedbackModule } from '@/renderer/services/feedback/resolveFeedb
 import { isElectronDesktop, isMacOS } from '@/renderer/utils/platform';
 import { IS_DISCONTINUED_BUILD } from '@/renderer/utils/discontinuedBuild';
 import { useOrgStore } from '@/renderer/pages/organization/store/useOrgStore';
-import { preloadRouteForPath } from '@/renderer/utils/navigation';
+import { getStaticRouteMode, getWorkplaceReturnRoute, preloadRouteForPath } from '@/renderer/utils/navigation';
 import MigrationInviteCapsule from './MigrationInviteCapsule';
 import './titlebar.css';
 
@@ -124,46 +124,16 @@ const Titlebar: React.FC<TitlebarProps> = ({ workspaceAvailable }) => {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const lastNonSettingsPathRef = useRef('/guid');
 
-  const { activeScope, setActiveScope } = useOrgStore();
-  const isOrgActive = activeScope === 'organization' || location.pathname.startsWith('/organization');
-  const lastWorkplacePathRef = useRef('/guid');
-
-  useEffect(() => {
-    if (!location.pathname.startsWith('/settings') && !location.pathname.startsWith('/organization')) {
-      const path = `${location.pathname}${location.search}${location.hash}`;
-      lastWorkplacePathRef.current = path;
-      try {
-        sessionStorage.setItem('aion:last-workplace-path', path);
-      } catch {
-        // ignore
-      }
-    }
-  }, [location.pathname, location.search, location.hash]);
+  const { activeScope } = useOrgStore();
+  const isOrgActive = (getStaticRouteMode(location.pathname) ?? activeScope) === 'organization';
 
   const handleSelectScope = useCallback(
     (scope: 'workplace' | 'organization') => {
-      if (scope === 'organization') {
-        if (activeScope !== 'organization') setActiveScope('organization');
-        if (!location.pathname.startsWith('/organization')) {
-          void navigate('/organization');
-        }
-      } else {
-        if (activeScope !== 'workplace') setActiveScope('workplace');
-        if (location.pathname.startsWith('/organization') || location.pathname.startsWith('/settings')) {
-          let target = lastWorkplacePathRef.current;
-          try {
-            const stored = sessionStorage.getItem('aion:last-workplace-path');
-            if (stored && !stored.startsWith('/organization') && !stored.startsWith('/settings')) {
-              target = stored;
-            }
-          } catch {
-            // ignore
-          }
-          void navigate(target || '/guid');
-        }
-      }
+      const target = scope === 'organization' ? '/organization' : getWorkplaceReturnRoute();
+      const current = `${location.pathname}${location.search}${location.hash}`;
+      if (target !== current) void navigate(target, { state: { requestedMode: scope } });
     },
-    [activeScope, location.pathname, navigate, setActiveScope]
+    [location.pathname, location.search, location.hash, navigate]
   );
 
   const isDesktopRuntime = isElectronDesktop();
@@ -416,7 +386,7 @@ const Titlebar: React.FC<TitlebarProps> = ({ workspaceAvailable }) => {
           <button
             type='button'
             onClick={() => handleSelectScope('workplace')}
-            onMouseEnter={() => preloadRouteForPath(lastWorkplacePathRef.current || '/guid')}
+            onMouseEnter={() => preloadRouteForPath(getWorkplaceReturnRoute())}
             className={classNames(
               'flex items-center gap-6px px-12px py-3px rounded-full text-12px font-medium transition-all duration-200 cursor-pointer border-none',
               !isOrgActive

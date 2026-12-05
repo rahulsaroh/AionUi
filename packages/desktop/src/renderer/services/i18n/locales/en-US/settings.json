@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "Extension settings tab not found.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -462,6 +463,7 @@
   "fontFamilyLoading": "Loading fonts…",
   "fontFamilyError": "Couldn't access system fonts",
   "fontFamilyNoResults": "No matching fonts",
+  "showChatTokenUsage": "Show token usage above chat input",
   "fontWeightSystemDefault": "System default",
   "fontWeightLight": "Light",
   "fontWeightRegular": "Regular",

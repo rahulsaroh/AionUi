@@ -6,7 +6,7 @@
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tooltip } from '@arco-design/web-react';
+import { Button, Tooltip } from '@arco-design/web-react';
 import { ArrowCircleLeft, CloseOne, Moon, SettingTwo, SunOne } from '@icon-park/react';
 import classNames from 'classnames';
 import { iconColors } from '@renderer/styles/colors';
@@ -62,7 +62,9 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
     <div className='shrink-0 sider-footer mt-auto pt-8px pb-8px border-t border-solid border-[var(--color-border-2)] border-s-0 border-e-0 border-b-0'>
       <div className={classNames('flex', collapsed ? 'flex-col gap-2px' : 'items-center gap-2px')}>
         <Tooltip {...siderTooltipProps} content={isSettings ? t('common.back') : t('common.settings')} position='right'>
-          <div
+          <Button
+            type='text'
+            aria-label={isSettings ? t('common.back') : t('common.settings')}
             onClick={onSettingsClick}
             onMouseEnter={() => {
               if (!isSettings) {
@@ -83,7 +85,7 @@ const SiderFooter: React.FC<SiderFooterProps> = ({
             <span className='collapsed-hidden text-t-primary text-14px font-[500] leading-24px truncate'>
               {isSettings ? t('common.back') : t('common.settings')}
             </span>
-          </div>
+          </Button>
         </Tooltip>
         {showLogout && onLogoutClick && (
           <Tooltip {...siderTooltipProps} content={t('settings.googleLogout')} position='right'>

@@ -4,10 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { BrowserWindow, ipcMain } from 'electron';
+import { getDataPath } from '@process/utils';
 import { assertWithinScope } from '@process/services/org/pathGuard';
 import { getMasterRoot, resolveEffectiveScope } from '@process/services/org/orgScope';
 import { scanFolderCompact } from '@process/services/org/scanFolder';
@@ -78,6 +81,39 @@ let bridgeServer: http.Server | null = null;
 let bridgePort: number | null = null;
 let bridgeToken: string | null = null;
 
+function getOrgBridgeDiscoveryPath(): string {
+  const override = process.env.AIONUI_ORG_BRIDGE_DISCOVERY_FILE;
+  if (override) return override;
+  try {
+    return path.join(getDataPath(), 'org-bridge.json');
+  } catch {
+    return path.join(os.tmpdir(), 'aionui-org-bridge.json');
+  }
+}
+
+function writeOrgBridgeDiscovery(port: number, token: string): void {
+  try {
+    const filePath = getOrgBridgeDiscoveryPath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+  } catch {
+    // Non-fatal: env vars remain the primary discovery mechanism
+  }
+}
+
+function removeOrgBridgeDiscovery(): void {
+  try {
+    const filePath = getOrgBridgeDiscoveryPath();
+    if (!fs.existsSync(filePath)) return;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { pid?: number };
+    if (raw.pid === process.pid) {
+      fs.unlinkSync(filePath);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
 let customToolExecutor: ToolExecutor | null = null;
 const liveStepListeners = new Set<LiveStepListener>();
 
@@ -93,7 +129,7 @@ const pendingCalls = new Map<
 let ipcRegistered = false;
 
 // Pending approval requests awaiting a renderer decision (org:approval-decision).
-const pendingApprovals = new Map<string, (decision: 'allow' | 'deny') => void>();
+const pendingApprovals = new Map<string, { senderId: number; finish: (decision: 'allow' | 'deny') => void }>();
 
 /**
  * Approval broker for process-side shell/file execution. Forwards the request to the
@@ -108,23 +144,31 @@ async function rendererApprovalBroker(req: ApprovalRequest): Promise<'allow' | '
   } catch {
     targetWindow = null;
   }
-  if (!targetWindow || targetWindow.isDestroyed()) {
+  if (!targetWindow || targetWindow.isDestroyed() || targetWindow.webContents.isDestroyed()) {
     return 'deny';
   }
 
+  const sender = targetWindow.webContents;
   const requestId = crypto.randomUUID();
+  const timeoutMs = 120000;
+  const expiresAt = Date.now() + timeoutMs;
   return new Promise<'allow' | 'deny'>((resolve) => {
-    const timer = setTimeout(() => {
-      pendingApprovals.delete(requestId);
-      resolve('deny');
-    }, 120000); // 2 minutes
-
-    pendingApprovals.set(requestId, (decision) => {
+    const finish = (decision: 'allow' | 'deny') => {
       clearTimeout(timer);
+      sender.removeListener('destroyed', onDestroyed);
+      pendingApprovals.delete(requestId);
       resolve(decision);
-    });
+    };
+    const onDestroyed = () => finish('deny');
+    const timer = setTimeout(() => finish('deny'), timeoutMs);
 
-    targetWindow!.webContents.send('org:approval-request', { requestId, ...req });
+    sender.once('destroyed', onDestroyed);
+    pendingApprovals.set(requestId, { senderId: sender.id, finish });
+    try {
+      sender.send('org:approval-request', { requestId, expiresAt, ...req });
+    } catch {
+      finish('deny');
+    }
   });
 }
 
@@ -150,11 +194,10 @@ function ensureIpcRegistered(): void {
       }
     );
 
-    ipcMain.on('org:approval-decision', (_event, payload: { requestId: string; decision: 'allow' | 'deny' }) => {
-      const resolver = pendingApprovals.get(payload.requestId);
-      if (resolver) {
-        pendingApprovals.delete(payload.requestId);
-        resolver(payload.decision === 'allow' ? 'allow' : 'deny');
+    ipcMain.on('org:approval-decision', (event, payload: { requestId: string; decision: 'allow' | 'deny' }) => {
+      const pending = pendingApprovals.get(payload?.requestId);
+      if (pending?.senderId === event.sender.id) {
+        pending.finish(payload.decision === 'allow' ? 'allow' : 'deny');
       }
     });
   } catch {
@@ -554,6 +597,7 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
       'list_org_tasks',
       'create_org_goal',
       'ask_user',
+      'run_shell',
     ]);
     if (!allowed.has(tool)) {
       const requiredRole = TOOL_REQUIRED_ROLE[tool];
@@ -645,21 +689,17 @@ export async function handleOrgToolRequest(request: OrgToolExecutionRequest): Pr
   // 2. Folder boundaries enforcement
   const masterRoot = await getMasterRoot();
 
-  // 2a. Process-side execution tools (shell + file ops) for project heads / members.
-  // These run jailed to the assigned project folder, gated by the per-project approval
-  // policy, and recorded in the audit log. The Root CEO never reaches this path because
-  // these tools are not in the CEO allowlist and EXECUTION_TOOLS are denied for ceo below.
+  // Execution uses the session workspace and the project approval broker.
   if (EXECUTION_TOOLS.has(tool)) {
-    if (role === 'ceo' || role === 'department_head') {
+    if (tool !== 'run_shell' && (role === 'ceo' || role === 'department_head')) {
       return {
         success: false,
         error: `Access denied: role "${role}" is not permitted to execute "${tool}".`,
       };
     }
 
-    // Resolve the jail root: the bound workspace (projectFolder/deptWorkspacePath) MUST be
-    // provided and is treated as the project folder for this session.
-    const jailFolder = projectFolder || deptWorkspacePath;
+    const jailFolder =
+      projectFolder || deptWorkspacePath || (role === 'ceo' && tool === 'run_shell' ? masterRoot : null);
     if (!jailFolder) {
       return { success: false, error: `Cannot execute "${tool}": no project folder bound to this session.` };
     }
@@ -976,8 +1016,8 @@ export async function startOrgBridgeServer(): Promise<{ port: number; token: str
       let heartbeat: ReturnType<typeof setInterval> | undefined;
       try {
         const payload = JSON.parse(body) as OrgToolExecutionRequest;
-        if (payload.tool === 'move_department') {
-          // A native prompt or cross-drive copy may outlast the client's HTTP idle timeout.
+        if (payload.tool === 'move_department' || payload.tool === 'run_shell') {
+          // Long-running operations (native prompts, cross-drive copy, shell commands) may outlast HTTP idle timeouts.
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.write(' ');
           heartbeat = setInterval(() => res.write(' '), 15_000);
@@ -1000,6 +1040,8 @@ export async function startOrgBridgeServer(): Promise<{ port: number; token: str
     });
   });
 
+  server.requestTimeout = 0;
+
   const port = await new Promise<number>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -1014,6 +1056,7 @@ export async function startOrgBridgeServer(): Promise<{ port: number; token: str
 
   bridgeServer = server;
   bridgePort = port;
+  writeOrgBridgeDiscovery(port, token);
   return { port, token };
 }
 
@@ -1032,5 +1075,6 @@ export async function stopOrgBridgeServer(): Promise<void> {
     bridgeServer = null;
     bridgePort = null;
     bridgeToken = null;
+    removeOrgBridgeDiscovery();
   }
 }

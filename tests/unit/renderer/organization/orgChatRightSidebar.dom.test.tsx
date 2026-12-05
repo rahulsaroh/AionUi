@@ -77,6 +77,7 @@ describe('OrgChatRightSidebar', () => {
         agentName='App Development Head'
         agentRole='Department CEO'
         departmentName='App Development'
+        projectName='App Development Head'
         isCeoChat={false}
         onOpenWorkspaceFolder={vi.fn()}
       />

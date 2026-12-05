@@ -455,6 +455,7 @@ export interface ElectronBridgeAPI {
   onOrgApprovalRequest?: (
     callback: (payload: {
       requestId: string;
+      expiresAt?: number;
       kind: 'shell' | 'file_write' | 'file_read';
       projectId: string;
       reason: string;

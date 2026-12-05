@@ -16,54 +16,17 @@ import {
   checkTailscaleInstalled,
 } from '@/process/services/tailscale/tailscaleService';
 
-export type TailscaleStatus = {
-  installed: boolean;
-  running: boolean;
-  authenticated: boolean;
-  tailscaleIP?: string;
-  machineName?: string;
-  exitNode?: string;
-  error?: string;
-};
-
-export type TailscalePeer = {
-  ip: string;
-  name: string;
-  online: boolean;
-};
-
+/**
+ * Register the main-process handlers for the shared Tailscale IPC channels.
+ */
 export function initTailscaleBridge(): void {
-  ipcBridge.tailscale = {
-    getStatus: ipcBridge.buildProvider<TailscaleStatus, void>('tailscale.get-status', async () => {
-      return getTailscaleStatus();
-    }),
-
-    start: ipcBridge.buildProvider<boolean, void>('tailscale.start', async () => {
-      return startTailscale();
-    }),
-
-    stop: ipcBridge.buildProvider<boolean, void>('tailscale.stop', async () => {
-      return stopTailscale();
-    }),
-
-    openAuth: ipcBridge.buildProvider<void, void>('tailscale.open-auth', async () => {
-      await openTailscaleAuth();
-    }),
-
-    downloadInstaller: ipcBridge.buildProvider<string | null, void>('tailscale.download-installer', async () => {
-      return downloadTailscaleInstaller();
-    }),
-
-    runInstaller: ipcBridge.buildProvider<boolean, { path: string }>('tailscale.run-installer', async (params) => {
-      return runTailscaleInstaller(params.path);
-    }),
-
-    checkInstalled: ipcBridge.buildProvider<boolean, void>('tailscale.check-installed', async () => {
-      return checkTailscaleInstalled();
-    }),
-
-    getPeers: ipcBridge.buildProvider<TailscalePeer[], void>('tailscale.get-peers', async () => {
-      return getTailscalePeers();
-    }),
-  };
+  const { tailscale } = ipcBridge;
+  tailscale.getStatus.provider(getTailscaleStatus);
+  tailscale.start.provider(startTailscale);
+  tailscale.stop.provider(stopTailscale);
+  tailscale.openAuth.provider(openTailscaleAuth);
+  tailscale.downloadInstaller.provider(downloadTailscaleInstaller);
+  tailscale.runInstaller.provider(({ path }) => runTailscaleInstaller(path));
+  tailscale.checkInstalled.provider(checkTailscaleInstalled);
+  tailscale.getPeers.provider(getTailscalePeers);
 }

@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "워크플레이스로 이동",
+  "moveToWorkplacePrompt": "팀과 연결된 채팅을 이동할까요? 파일은 현재 폴더에 남습니다.",
+  "moveToWorkplaceFailed": "팀을 이동할 수 없습니다. 연결된 채팅을 확인하세요.",
+  "transferFilesRetained": "이동을 저장했습니다. 원본 파일은 {{folders}}에 남아 있습니다.",
+  "routeNotFound": "팀을 찾을 수 없습니다.",
+  "pipelineRuns": "파이프라인 실행",
+  "pipelineEmpty": "파이프라인 실행 기록이 없습니다.",
+  "pipelineNotFound": "파이프라인 실행을 찾을 수 없습니다.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Teams",

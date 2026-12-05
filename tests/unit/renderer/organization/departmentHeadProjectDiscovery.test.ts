@@ -280,6 +280,7 @@ describe('Department Head default setup and project discovery flow', () => {
       true,
       expect.stringContaining(`Department ID: "${dept.id}"`),
       undefined,
+      undefined,
       undefined
     );
     expect(execSpy.mock.calls[0]?.[4]).toContain('scan_folder({ path: "/company/master/data", depth: 3 })');

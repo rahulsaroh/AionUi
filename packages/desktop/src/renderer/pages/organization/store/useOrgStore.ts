@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useSyncExternalStore } from 'react';
 import type {
   OrgHierarchy,
   OrgDepartmentNode,
@@ -36,6 +36,7 @@ import {
 } from '../utils/orgCoherence';
 import { migrateOrgStorageV2, reconcileConversationsWithProjects, ORG_STORAGE_VERSION } from '../utils/orgMigration';
 import { ipcBridge } from '@/common';
+import type { TChatConversation } from '@/common/config/storage';
 import { memberHandbook } from '@/common/adapter/ipcBridge';
 import { resolveOrgChatTarget } from '../utils/openOrgChat';
 import { rebaseDepartmentPath, requestDepartmentFolder, validateOrgFolder } from '../utils/orgPathUtils';
@@ -589,7 +590,14 @@ function createInitialState(): OrgStoreState {
 
 let globalState: OrgStoreState = createInitialState();
 
-const listeners = new Set<(state: OrgStoreState) => void>();
+const listeners = new Set<() => void>();
+
+function subscribeToOrgStore(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 /**
  * Persist only the active scope's conversations while retaining conversations
@@ -604,8 +612,10 @@ function saveScopedConversations(conversations: OrgConversation[], scope = globa
   const retainedConversations = loadStored<OrgConversation[]>(STORAGE_KEYS.CONVERSATIONS, () => []).filter(
     (conversation) => !belongsToScope(conversation, scope) && !scopedConversationIds.has(conversation.id)
   );
-
-  const combined = [...scopedConversations, ...retainedConversations];
+  const otherScope = scope === 'workplace' ? 'organization' : 'workplace';
+  const otherScopeCache = conversationsByScope[otherScope].filter((chat) => !scopedConversationIds.has(chat.id));
+  const { merged: preservedConversations } = mergeConversations(retainedConversations, otherScopeCache);
+  const combined = [...scopedConversations, ...preservedConversations];
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_KEYS.CONVERSATIONS, JSON.stringify(combined));
@@ -640,16 +650,13 @@ function saveScopedProjects(projects: OrgProject[], scope = globalState.activeSc
 }
 
 function notify() {
-  const snapshot = { ...globalState };
-  listeners.forEach((l) => l(snapshot));
+  globalState = { ...globalState };
+  listeners.forEach((listener) => listener());
 }
 
-function persistHierarchyAndProjects(
-  next: Pick<OrgStoreState, 'hierarchy' | 'projects'>,
-  _mode: 'workplace' | 'organization'
-) {
+function persistHierarchyAndProjects(next: Pick<OrgStoreState, 'hierarchy' | 'projects'>, mode: OrgScope) {
   saveStored(STORAGE_KEYS.HIERARCHY, next.hierarchy);
-  saveScopedProjects(next.projects);
+  void saveScopedProjects(next.projects, mode);
 }
 
 /**
@@ -1420,10 +1427,13 @@ async function syncFromPersistentStore(): Promise<void> {
       ipcBridge.org.getProjects({ mode }),
       ipcBridge.org.loadData(STORAGE_KEYS.CONVERSATIONS),
     ]);
-    let changed = false;
+    let hierarchyChanged = false;
+    let scopeChanged = false;
+    let otherConversationsChanged = false;
+    const otherScope = mode === 'workplace' ? 'organization' : 'workplace';
     let nextHierarchy = globalState.hierarchy;
-    let nextProjects = globalState.projects;
-    let nextConversations = globalState.conversations;
+    let nextProjects = projectsByScope[mode];
+    let nextConversations = conversationsByScope[mode];
 
     if (hierRaw) {
       try {
@@ -1437,7 +1447,7 @@ async function syncFromPersistentStore(): Promise<void> {
               departments: merged,
               lastUpdated: Date.now(),
             };
-            changed = true;
+            hierarchyChanged = true;
           }
         }
       } catch {}
@@ -1447,20 +1457,29 @@ async function syncFromPersistentStore(): Promise<void> {
       const { merged, hasChanges } = mergeProjects(nextProjects, backendScopedProjects);
       if (hasChanges) {
         nextProjects = merged;
-        changed = true;
+        scopeChanged = true;
       }
     }
     if (convRaw) {
       try {
         const parsed = JSON.parse(convRaw);
         if (Array.isArray(parsed)) {
-          const backendScopedConvs = (parsed as OrgConversation[]).filter((conversation) =>
+          const allBackendConversations = parsed as OrgConversation[];
+          const backendScopedConvs = allBackendConversations.filter((conversation) =>
             belongsToScope(conversation, mode)
           );
           const { merged, hasChanges } = mergeConversations(nextConversations, backendScopedConvs);
           if (hasChanges) {
             nextConversations = merged;
-            changed = true;
+            scopeChanged = true;
+          }
+          const other = mergeConversations(
+            conversationsByScope[otherScope],
+            allBackendConversations.filter((conversation) => belongsToScope(conversation, otherScope))
+          );
+          if (other.hasChanges) {
+            conversationsByScope[otherScope] = other.merged;
+            otherConversationsChanged = true;
           }
         }
       } catch {}
@@ -1468,6 +1487,25 @@ async function syncFromPersistentStore(): Promise<void> {
 
     projectsByScope[mode] = nextProjects;
     conversationsByScope[mode] = nextConversations;
+
+    if (hierarchyChanged) globalState = { ...globalState, hierarchy: nextHierarchy };
+    if (scopeChanged && globalState.activeScope === mode) {
+      const currentSelection = globalState.selectedConversationId;
+      const selectedConversationId = nextConversations.some((conversation) => conversation.id === currentSelection)
+        ? currentSelection
+        : (nextConversations[0]?.id ?? null);
+      globalState = {
+        ...globalState,
+        projects: nextProjects,
+        conversations: nextConversations,
+        selectedConversationId,
+      };
+      saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, selectedConversationId);
+    }
+    if (otherConversationsChanged && globalState.activeScope === otherScope) {
+      globalState = { ...globalState, conversations: conversationsByScope[otherScope] };
+    }
+    if (hierarchyChanged || scopeChanged || otherConversationsChanged) notify();
 
     if (mode !== 'organization') {
       try {
@@ -1486,40 +1524,18 @@ async function syncFromPersistentStore(): Promise<void> {
         // Non-fatal: organization project hydration in workplace mode is best-effort
       }
     }
-
-    if (changed) {
-      const persistedSelection = loadStored<string | null>(STORAGE_KEYS.SELECTED_CONVERSATION, () => null);
-      const selectedConversationId = nextConversations.some((conversation) => conversation.id === persistedSelection)
-        ? persistedSelection
-        : (nextConversations[0]?.id ?? null);
-      globalState = {
-        ...globalState,
-        hierarchy: nextHierarchy,
-        projects: nextProjects,
-        conversations: nextConversations,
-        selectedConversationId,
-      };
-      saveStored(STORAGE_KEYS.SELECTED_CONVERSATION, selectedConversationId);
-      notify();
-    }
   } catch (err) {
     console.warn('[useOrgStore] Backend sync notice:', err);
   }
 }
 
 export function useOrgStore() {
-  const [state, setState] = useState<OrgStoreState>(globalState);
+  const state = useSyncExternalStore(subscribeToOrgStore, getOrgStoreSnapshot, getOrgStoreSnapshot);
 
   useEffect(() => {
-    listeners.add(setState);
-
     if (!hydrationPromise) {
       hydrationPromise = syncFromPersistentStore();
     }
-
-    return () => {
-      listeners.delete(setState);
-    };
   }, []);
 
   const setActiveScope = useCallback((scope: OrgScope) => {
@@ -1774,23 +1790,27 @@ export function useOrgStore() {
   const resetToDefault = useCallback(() => {
     const defHierarchy = createDefaultOrgHierarchy();
     const defProjects = createDefaultOrgProjects();
-    const defConversations = createDefaultOrgConversations();
+    const defConversations = createDefaultOrgConversations().map((chat) => ({
+      ...chat,
+      mode: 'organization' as const,
+    }));
     const defCron = createDefaultOrgCronJobs();
     const reconciled = reconcileProjectsWithHierarchy(defHierarchy, defProjects);
 
     globalState = {
       ...globalState,
       hierarchy: reconciled.hierarchy,
-      projects: reconciled.projects,
-      conversations: defConversations,
+      ...(globalState.activeScope === 'organization'
+        ? { projects: reconciled.projects, conversations: defConversations, selectedConversationId: null }
+        : {}),
       cronJobs: defCron,
       nodeStatuses: {},
       isSimulating: false,
       simulationStep: 0,
       simulationMessage: '',
     };
-    persistHierarchyAndProjects(reconciled, globalState.activeScope);
-    saveStored(STORAGE_KEYS.CONVERSATIONS, defConversations);
+    persistHierarchyAndProjects(reconciled, 'organization');
+    saveScopedConversations(defConversations, 'organization');
     saveStored(STORAGE_KEYS.CRON_JOBS, defCron);
     notify();
   }, []);
@@ -3068,6 +3088,11 @@ export function getOrganizationBackendTeamIds(): Set<string> {
   return ids;
 }
 
+/** Resolve legacy Organization conversations without a mode in the backend payload. */
+export function isOrganizationBackendConversation(id: string): boolean {
+  return conversationsByScope.organization.some((chat) => chat.backendConversationId === id);
+}
+
 /**
  * Atomically imports departments, teams, projects, members, and conversations
  * into the Organization namespace regardless of the currently active scope.
@@ -3166,23 +3191,29 @@ export async function commitOrganizationImport(payload: OrganizationImportPayloa
       }
     }
 
+    const retainedWorkplaceProjects = projectsByScope.workplace;
+    const combinedProjects = [...nextOrgProjects, ...retainedWorkplaceProjects];
+    const combinedConvs = [...nextOrgConvs, ...conversationsByScope.workplace];
+    const persisted = await ipcBridge.org.saveFullBundle({
+      hierarchy: nextHierarchy,
+      projects: nextOrgProjects,
+      members: nextMembers,
+      conversations: combinedConvs,
+      cronJobs: globalState.cronJobs,
+    });
+    if (!persisted) throw new Error('Could not persist the Organization import.');
+
     projectsByScope.organization = nextOrgProjects;
     conversationsByScope.organization = nextOrgConvs;
-
-    const retainedWorkplaceProjects = storedProjects.filter((p) => p.mode === 'workplace');
-    const combinedProjects = [...nextOrgProjects, ...retainedWorkplaceProjects];
-    saveStored(STORAGE_KEYS.HIERARCHY, nextHierarchy);
-    saveStored(STORAGE_KEYS.MEMBERS, nextMembers);
-    saveStored(STORAGE_KEYS.PROJECTS, combinedProjects);
-    void ipcBridge.org.saveProjects({ projects: nextOrgProjects, mode: 'organization' }).catch((err) => {
-      console.warn('[useOrgStore] Failed to persist imported org projects:', err);
-    });
-
-    const retainedWorkplaceConvs = loadStored<OrgConversation[]>(STORAGE_KEYS.CONVERSATIONS, () => []).filter(
-      (c) => c.mode === 'workplace'
-    );
-    const combinedConvs = [...nextOrgConvs, ...retainedWorkplaceConvs];
-    saveStored(STORAGE_KEYS.CONVERSATIONS, combinedConvs);
+    // The backend transaction is authoritative. Refresh the local startup mirror.
+    try {
+      localStorage.setItem(STORAGE_KEYS.HIERARCHY, JSON.stringify(nextHierarchy));
+      localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(nextMembers));
+      localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(combinedProjects));
+      localStorage.setItem(STORAGE_KEYS.CONVERSATIONS, JSON.stringify(combinedConvs));
+    } catch (error) {
+      console.warn('[useOrgStore] Could not update the Organization startup cache:', error);
+    }
 
     globalState = {
       ...globalState,
@@ -3196,8 +3227,134 @@ export async function commitOrganizationImport(payload: OrganizationImportPayloa
   });
 }
 
+/** Transfer a native Organization team or its linked project without recreating its runtime or files. */
+export async function moveOrganizationTeamToWorkplace(backendTeamId: string, projectId?: string): Promise<void> {
+  await enqueueOrgMutation(async () => {
+    const orgProjects = projectsByScope.organization;
+    const orgChats = conversationsByScope.organization;
+    const movingProject = orgProjects.find(
+      (project) => project.id === projectId && project.backendTeamId === backendTeamId
+    );
+    const teamIds = new Set(
+      globalState.hierarchy.departments.flatMap((dept) =>
+        dept.teams.filter((team) => team.backendTeamId === backendTeamId && !movingProject).map((team) => team.id)
+      )
+    );
+    const movingChats = orgChats.filter(
+      (chat) =>
+        chat.backendTeamId === backendTeamId ||
+        (chat.teamId && teamIds.has(chat.teamId)) ||
+        (movingProject && chat.projectId === movingProject.id)
+    );
+    if (movingChats.some((chat) => !chat.backendTeamId && !chat.backendConversationId && chat.messages.length)) {
+      throw new Error('This assignment contains Organization-only chat history that could not be transferred.');
+    }
+    const nativeIds = new Set([
+      backendTeamId,
+      ...movingChats.flatMap((chat) => (chat.backendTeamId ? [chat.backendTeamId] : [])),
+    ]);
+    const movingChatIds = new Set(movingChats.map((chat) => chat.id));
+    const nextOrgChats = orgChats.filter((chat) => !movingChatIds.has(chat.id));
+    const nextWorkplaceChats = [
+      ...conversationsByScope.workplace.filter((chat) => !movingChatIds.has(chat.id)),
+      ...movingChats.map((chat) => ({ ...chat, mode: 'workplace' as const })),
+    ];
+    const nextWorkplaceProjects = movingProject
+      ? [
+          ...projectsByScope.workplace.filter((project) => project.id !== movingProject.id),
+          { ...movingProject, mode: 'workplace' as const },
+        ]
+      : projectsByScope.workplace;
+    const nextOrgProjects = orgProjects
+      .filter((project) => project.id !== movingProject?.id)
+      .map((project) => ({
+        ...project,
+        teamIds: project.teamIds.filter((id) => !teamIds.has(id)),
+        backendTeamId:
+          project.backendTeamId && nativeIds.has(project.backendTeamId) ? undefined : project.backendTeamId,
+      }));
+    const nextHierarchy = syncHierarchyProjectReferences(
+      {
+        ...globalState.hierarchy,
+        departments: globalState.hierarchy.departments.map((dept) => ({
+          ...dept,
+          teams: dept.teams.filter((team) => !teamIds.has(team.id)),
+        })),
+        lastUpdated: Date.now(),
+      },
+      nextOrgProjects
+    );
+
+    const revertedTeams: string[] = [];
+    const revertedChats: { id: string; orgConversationId: string }[] = [];
+    try {
+      for (const id of nativeIds) {
+        await ipcBridge.team.updateTeam.invoke({ id, mode: 'workplace' });
+        revertedTeams.push(id);
+      }
+      for (const chat of movingChats) {
+        if (!chat.backendConversationId || chat.backendTeamId) continue;
+        const id = chat.backendConversationId;
+        const updated = await ipcBridge.conversation.update.invoke({
+          id,
+          updates: { extra: { mode: 'workplace', orgConversationId: null } as Partial<TChatConversation['extra']> },
+          merge_extra: true,
+        });
+        if (!updated) throw new Error('Could not move the linked conversation.');
+        revertedChats.push({ id, orgConversationId: chat.id });
+      }
+      if (
+        !(await ipcBridge.org.saveFullBundle({
+          hierarchy: nextHierarchy,
+          projects: [...nextOrgProjects, ...nextWorkplaceProjects],
+          members: globalState.members,
+          conversations: [...nextOrgChats, ...nextWorkplaceChats],
+          cronJobs: globalState.cronJobs,
+        }))
+      )
+        throw new Error('Could not persist the Workplace transfer.');
+    } catch (error) {
+      for (const id of revertedTeams.reverse())
+        await ipcBridge.team.updateTeam.invoke({ id, mode: 'organization' }).catch(console.error);
+      for (const { id, orgConversationId } of revertedChats.reverse())
+        await ipcBridge.conversation.update
+          .invoke({
+            id,
+            updates: { extra: { mode: 'organization', orgConversationId } as Partial<TChatConversation['extra']> },
+            merge_extra: true,
+          })
+          .catch(console.error);
+      throw error;
+    }
+
+    projectsByScope = { organization: nextOrgProjects, workplace: nextWorkplaceProjects };
+    conversationsByScope = { organization: nextOrgChats, workplace: nextWorkplaceChats };
+    globalState = {
+      ...globalState,
+      hierarchy: nextHierarchy,
+      projects: projectsByScope[globalState.activeScope],
+      conversations: conversationsByScope[globalState.activeScope],
+      selectedTeamId: null,
+      selectedProjectId: null,
+      selectedConversationId: null,
+    };
+    try {
+      localStorage.setItem(STORAGE_KEYS.HIERARCHY, JSON.stringify(nextHierarchy));
+      localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify([...nextOrgProjects, ...nextWorkplaceProjects]));
+      localStorage.setItem(STORAGE_KEYS.CONVERSATIONS, JSON.stringify([...nextOrgChats, ...nextWorkplaceChats]));
+    } catch (error) {
+      console.warn('[useOrgStore] Could not refresh the Workplace transfer cache:', error);
+    }
+    notify();
+  });
+}
 export function getOrgStoreSnapshot(): OrgStoreState {
   return globalState;
+}
+
+/** Read Organization projects when a transfer is initiated from Workplace. */
+export function getOrganizationProject(projectId: string): OrgProject | undefined {
+  return projectsByScope.organization.find((project) => project.id === projectId);
 }
 
 type DepartmentMove = {

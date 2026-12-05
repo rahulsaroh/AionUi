@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "No se encontró la pestaña de configuración de la extensión.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -449,6 +450,7 @@
   "fontFamilyLoading": "Cargando fuentes…",
   "fontFamilyError": "No se puede acceder a las fuentes del sistema",
   "fontFamilyNoResults": "No hay fuentes coincidentes",
+  "showChatTokenUsage": "Mostrar el uso de tokens sobre el campo de chat",
   "fontWeightSystemDefault": "Predeterminada del sistema",
   "fontWeightLight": "Fina",
   "fontWeightRegular": "Normal",

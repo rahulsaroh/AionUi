@@ -715,6 +715,12 @@ export function registerOrgBridge(): void {
         if (!existsSync(scriptPath)) {
           throw new Error(`Organization tool server is missing: ${scriptPath}. Rebuild the built-in MCP servers.`);
         }
+        const project = params?.projectId
+          ? (await orgStorageService.getProjects('organization')).find(
+              (item) => item.id === params.projectId && (!params.deptId || item.departmentId === params.deptId)
+            )
+          : undefined;
+        const projectFolder = project?.workspacePath || params?.deptWorkspacePath;
         const { port, token } = await startOrgBridgeServer();
         return {
           id: 'builtin-org',
@@ -731,7 +737,7 @@ export function registerOrgBridge(): void {
               ...(params?.deptId ? { AIONUI_ORG_DEPT_ID: params.deptId } : {}),
               ...(params?.projectId ? { AIONUI_ORG_PROJECT_ID: params.projectId } : {}),
               ...(params?.deptWorkspacePath ? { AIONUI_ORG_DEPT_WORKSPACE: params.deptWorkspacePath } : {}),
-              ...(params?.deptWorkspacePath ? { AIONUI_ORG_PROJECT_FOLDER: params.deptWorkspacePath } : {}),
+              ...(projectFolder ? { AIONUI_ORG_PROJECT_FOLDER: projectFolder } : {}),
               ...(params?.approvalPolicy ? { AIONUI_ORG_APPROVAL_POLICY: params.approvalPolicy } : {}),
             },
           },

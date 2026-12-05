@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState } from 'react';
+import { Message, Switch } from '@arco-design/web-react';
+import { configService } from '@/common/config/configService';
+import { useConfig } from '@/renderer/hooks/config/useConfig';
 import { useTranslation } from 'react-i18next';
 import ScaleControl from '@/renderer/components/settings/ScaleControl';
 import CssThemeSettings from '@renderer/pages/settings/AppearanceSettings/CssThemeSettings';
@@ -62,6 +65,21 @@ const AppearanceModalContent: React.FC = () => {
   const viewMode = useSettingsViewMode();
   const isPageMode = viewMode === 'page';
   const { fontSizes, setFontSize, fontFamilies, setFontFamily, fontWeights, setFontWeight } = useThemeContext();
+  const [showChatTokenUsage, setShowChatTokenUsage] = useConfig('ui.showChatTokenUsage');
+  const [savingTokenUsage, setSavingTokenUsage] = useState(false);
+  const tokenUsageLabel = t('settings.showChatTokenUsage');
+
+  const handleTokenUsageChange = async (checked: boolean) => {
+    setSavingTokenUsage(true);
+    try {
+      await setShowChatTokenUsage(checked);
+    } catch {
+      configService.setLocal('ui.showChatTokenUsage', showChatTokenUsage);
+      Message.error(t('common.saveFailed'));
+    } finally {
+      setSavingTokenUsage(false);
+    }
+  };
 
   return (
     <div className='flex flex-col h-full w-full'>
@@ -106,6 +124,14 @@ const AppearanceModalContent: React.FC = () => {
             <div className='w-full flex flex-col divide-y divide-border-2'>
               <PreferenceRow label={t('settings.scale')}>
                 <ScaleControl />
+              </PreferenceRow>
+              <PreferenceRow label={tokenUsageLabel}>
+                <Switch
+                  aria-label={tokenUsageLabel}
+                  checked={showChatTokenUsage !== false}
+                  loading={savingTokenUsage}
+                  onChange={(checked) => void handleTokenUsageChange(checked)}
+                />
               </PreferenceRow>
             </div>
           </div>

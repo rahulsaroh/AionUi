@@ -107,6 +107,7 @@ import {
 } from './apiModelMapper';
 import type { ApiProviderWithModel } from './apiModelMapper';
 import {
+  BackendHttpError,
   httpDelete,
   httpGet,
   httpPatch,
@@ -1686,7 +1687,7 @@ export const tailscale = {
   stop: bridge.buildProvider<boolean, void>('tailscale.stop'),
   openAuth: bridge.buildProvider<void, void>('tailscale.open-auth'),
   downloadInstaller: bridge.buildProvider<string | null, void>('tailscale.download-installer'),
-  runInstaller: bridge.buildProvider<boolean, { path: string }>('tailscale.run-installer', (p) => ({ path: p.path })),
+  runInstaller: bridge.buildProvider<boolean, { path: string }>('tailscale.run-installer'),
   checkInstalled: bridge.buildProvider<boolean, void>('tailscale.check-installed'),
   getPeers: bridge.buildProvider<ITailscalePeer[], void>('tailscale.get-peers'),
 };
@@ -2322,27 +2323,92 @@ export const realtime = {
   reconnected: wsEmitter<IRealtimeReconnectedEvent>('realtime.reconnected'),
 };
 
+const createBackendTeam = withResponseMap(
+  httpPost<TTeam, ICreateTeamParams>('/api/teams', (p) => ({
+    name: p.name,
+    agents: p.agents.map(toBackendAssistant),
+    ...(p.workspace ? { workspace: p.workspace } : {}),
+    ...(p.parentId ? { parent_id: p.parentId } : {}),
+    ...(p.departmentRole ? { department_role: p.departmentRole } : {}),
+    ...(p.description ? { description: p.description } : {}),
+    ...(p.mode ? { mode: p.mode } : {}),
+  })),
+  fromBackendTeam
+);
+
+type TeamMetadata = Pick<TTeam, 'mode' | 'parentId' | 'departmentRole' | 'description'>;
+const getTeamMetadata = bridge.buildProvider<Record<string, TeamMetadata>, { ids: string[] }>('team.get-metadata');
+const pendingTeamOwnership = new Set<Promise<TTeam>>();
+
+async function mergeTeamMetadata(teams: TTeam[]): Promise<TTeam[]> {
+  if (!teams.length || typeof window === 'undefined' || !window.electronAPI) return teams;
+  const metadata = await getTeamMetadata.invoke({ ids: teams.map(({ id }) => id) });
+  return teams.map((value) => ({ ...value, ...metadata[value.id] }));
+}
+
 export const team = {
-  create: withResponseMap(
-    httpPost<TTeam, ICreateTeamParams>('/api/teams', (p) => ({
-      name: p.name,
-      agents: p.agents.map(toBackendAssistant),
-      ...(p.workspace ? { workspace: p.workspace } : {}),
-      ...(p.parentId ? { parent_id: p.parentId } : {}),
-      ...(p.departmentRole ? { department_role: p.departmentRole } : {}),
-      ...(p.description ? { description: p.description } : {}),
-      ...(p.mode ? { mode: p.mode } : {}),
-    })),
-    fromBackendTeam
-  ),
-  list: withResponseMap(
-    httpGet<TTeam[], { user_id: string }>((p) => `/api/teams?user_id=${encodeURIComponent(p.user_id)}`),
-    fromBackendTeamList
-  ),
-  get: withResponseMap(
-    httpGet<TTeam | null, { id: string }>((p) => `/api/teams/${p.id}`),
-    fromBackendTeamOptional
-  ),
+  getMetadata: getTeamMetadata,
+  create: {
+    ...createBackendTeam,
+    invoke: (params: ICreateTeamParams): Promise<TTeam> => {
+      const creation = async () => {
+        const created = await createBackendTeam.invoke(params);
+        if (!params.mode && !params.parentId && !params.departmentRole && !params.description) return created;
+        if (typeof window !== 'undefined' && !window.electronAPI && params.mode !== 'organization') return created;
+        try {
+          await team.updateTeam.invoke({
+            id: created.id,
+            mode: params.mode,
+            parent_id: params.parentId,
+            department_role: params.departmentRole,
+            description: params.description,
+          });
+        } catch (error) {
+          await team.remove
+            .invoke({ id: created.id })
+            .catch((cleanupError) =>
+              console.error('[team.create] Failed to clean up team after metadata error:', cleanupError)
+            );
+          throw error;
+        }
+        return {
+          ...created,
+          mode: params.mode ?? created.mode,
+          parentId: params.parentId ?? created.parentId,
+          description: params.description ?? created.description,
+          departmentRole: params.departmentRole ?? created.departmentRole,
+        };
+      };
+      const operation = creation().finally(() => pendingTeamOwnership.delete(operation));
+      pendingTeamOwnership.add(operation);
+      return operation;
+    },
+  },
+  list: {
+    provider: () => {},
+    invoke: async ({ user_id }: { user_id: string }): Promise<TTeam[]> => {
+      await Promise.allSettled(pendingTeamOwnership);
+      const raw = await httpRequest<TTeam[]>('GET', '/api/teams?user_id=' + encodeURIComponent(user_id));
+      return mergeTeamMetadata(fromBackendTeamList(raw));
+    },
+  },
+  get: {
+    provider: () => {},
+    invoke: async ({ id }: { id: string }): Promise<TTeam | null> => {
+      try {
+        await Promise.allSettled(pendingTeamOwnership);
+        const raw = await httpRequest<TTeam | null>('GET', '/api/teams/' + encodeURIComponent(id), undefined, {
+          silentStatuses: [404],
+        });
+        const value = fromBackendTeamOptional(raw);
+        if (!value) return null;
+        return (await mergeTeamMetadata([value]))[0];
+      } catch (error) {
+        if (error instanceof BackendHttpError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  },
   remove: httpDelete<void, { id: string }>((p) => `/api/teams/${p.id}`),
   addAgent: withResponseMap(
     httpPost<TeamAssistant, IAddTeamAssistantParams>(
@@ -3130,6 +3196,7 @@ export const org = {
   onApprovalRequest: (
     callback: (payload: {
       requestId: string;
+      expiresAt?: number;
       kind: 'shell' | 'file_write' | 'file_read';
       projectId: string;
       reason: string;

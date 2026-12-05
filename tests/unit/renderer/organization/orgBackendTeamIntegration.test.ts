@@ -306,7 +306,7 @@ describe('Organization Backend Teams Integration (Real AionCore Team Engine)', (
             id: 'proj-mobile',
             name: 'Mobile App',
             departmentId: 'dept-eng',
-            teamIds: [],
+            teamIds: ['team-mobile'],
             status: 'active',
             workspacePath: '/company/master/engineering/mobile',
             path: '/company/master/engineering/mobile',
@@ -378,7 +378,7 @@ describe('Organization Backend Teams Integration (Real AionCore Team Engine)', (
       expect(sendSpy).not.toHaveBeenCalled();
     });
 
-    it('returns error when target project has no backendTeamId and does not mark delegating', async () => {
+    it('does not mark an unsuccessful direct project dispatch as delegating', async () => {
       setOrgStoreSnapshot({
         ...getOrgStoreSnapshot(),
         projects: [
@@ -394,13 +394,19 @@ describe('Organization Backend Teams Integration (Real AionCore Team Engine)', (
         ],
       });
 
+      const { OrgDelegationEngine } = await import('@/renderer/pages/organization/utils/orgDelegationEngine');
+      const direct = vi
+        .spyOn(OrgDelegationEngine.prototype, 'executeDirectMessage')
+        .mockResolvedValueOnce('[Error: Direct test provider unavailable]');
       const res = await executeOrgToolInStore('assign_task', {
         project_id: 'proj-no-team',
         text: 'Run unit tests',
       });
 
       expect(res.success).toBe(false);
-      expect(res.error).toContain('Project has no backend team configured');
+      expect(res.error).toContain('Direct test provider unavailable');
+      expect(direct).toHaveBeenCalledOnce();
+      direct.mockRestore();
       expect(res.dispatched).toBe(false);
       const snapshot = getOrgStoreSnapshot();
       expect(snapshot.nodeStatuses['proj-no-team']).not.toBe('delegating');

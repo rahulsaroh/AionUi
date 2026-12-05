@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import type { TokenUsageCost, TokenUsageData } from '@/common/config/storage';
 import { sumTokenUsages } from '@/common/chat/tokenUsage';
 import { formatCurrency, formatNumber } from '@/renderer/services/i18n/format';
+import { useConfig } from '@/renderer/hooks/config/useConfig';
 
 type ContextUsageIndicatorProps = {
   tokenUsage: TokenUsageData | null;
@@ -36,6 +37,7 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
   className = '',
 }) => {
   const { t, i18n } = useTranslation();
+  const [showChatTokenUsage] = useConfig('ui.showChatTokenUsage');
   const locale = i18n?.language ?? 'en-US';
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -59,7 +61,7 @@ const ContextUsageIndicator: React.FC<ContextUsageIndicatorProps> = ({
     tokenUsage?.context_tokens !== undefined && history.length === 0 && Object.keys(turnsUsage ?? {}).length > 0
   );
   const usage = recordedUsage ?? (contextOnly ? tokenUsage : (cumulativeUsage ?? tokenUsage));
-  if (!usage) return null;
+  if (showChatTokenUsage === false || !usage) return null;
 
   const breakdown = usage.breakdown;
   // Session cost is a running provider snapshot, not the sum of those snapshots.

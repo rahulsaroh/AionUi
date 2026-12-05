@@ -59,7 +59,7 @@ const {
     messageWarningMock: vi.fn(),
     messageErrorMock: vi.fn(),
     modalConfirmMock: vi.fn(),
-    layoutState: { isMobile: false },
+    layoutState: { isMobile: false, siderCollapsed: false },
   };
 });
 
@@ -288,9 +288,32 @@ describe('TeamPage teammate warmup wiring', () => {
     messageErrorMock.mockReset();
     modalConfirmMock.mockReset();
     layoutState.isMobile = false;
+    layoutState.siderCollapsed = false;
     for (const key of Object.keys(teamEventHandlers)) delete teamEventHandlers[key];
     getConversationOrNullMock.mockImplementation(async (id: string) => conversation({ id, name: id }));
     localStorage.clear();
+  });
+
+  it('keeps teammate chats mounted when focusing a member with the sidebar collapsed', async () => {
+    ensureSessionMock.mockResolvedValue(undefined);
+    layoutState.siderCollapsed = true;
+    render(
+      <MemoryRouter>
+        <TeamPage team={team()} />
+      </MemoryRouter>
+    );
+
+    const memberChat = await screen.findByTestId('team-chat-view-member-conv');
+    const leaderChat = await screen.findByTestId('team-chat-view-leader-conv');
+    const memberPane = screen.getByTestId('team-columns-scroll').querySelector('[data-slot-id="member-slot"]');
+    fireEvent.click(memberPane!.querySelector('.i-icon-full-screen')!);
+
+    expect(screen.getByTestId('team-chat-view-member-conv')).toBe(memberChat);
+    expect(memberChat).toBeVisible();
+    expect(leaderChat).not.toBeVisible();
+
+    fireEvent.click(screen.getByTestId('team-tabs-slot').querySelector('.i-icon-off-screen')!);
+    expect(leaderChat).toBeVisible();
   });
 
   it('withholds the trigger while the team is warming (isWarmingUp)', async () => {

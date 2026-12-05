@@ -263,6 +263,32 @@ describe('OrgChatView unified agent turn', () => {
     };
   });
 
+  it('keeps the project header, chat creation and permissions available when the project has a roster', async () => {
+    storeState.projects = [{ ...makeProject(), name: 'Lead', memberIds: ['agent-lead', 'agent-specialist'] }];
+    storeState.members = [makeAgent('agent-specialist', 'Architect', 'specialist')];
+    const setAutoApprovePermissions = vi.fn();
+    storeState.setAutoApprovePermissions = setAutoApprovePermissions;
+    renderView();
+
+    expect(screen.getByRole('heading', { name: 'Lead' })).toBeInTheDocument();
+    expect(screen.getByText('Lead')).toBe(screen.getByRole('heading', { name: 'Lead' }));
+    expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument();
+    expect(screen.queryByText(/All Teammates/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Parallel')).not.toBeInTheDocument();
+
+    const permissions = screen.getByTitle('Auto-approve agent tool permissions');
+    expect(permissions).toHaveTextContent('Permission');
+    fireEvent.click(permissions);
+    fireEvent.click(await screen.findByText('Read-only tools only'));
+    expect(setAutoApprovePermissions).toHaveBeenCalledWith('read_only');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Project Chat' }));
+    expect(storeState.addOrgConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: expect.stringMatching(/^conv-proj-proj-1-/), projectId: 'proj-1', messages: [] })
+    );
+    expect(storeState.setSelectedConversationId).toHaveBeenCalledWith(expect.stringMatching(/^conv-proj-proj-1-/));
+  });
+
   it('sends a project-head thread through runAgentTurn with the project workspace', async () => {
     renderView();
     await sendPrompt('hello project');
@@ -427,7 +453,9 @@ describe('OrgChatView unified agent turn', () => {
       renderView();
       fireEvent.paste(screen.getByPlaceholderText(/^Tell your Root CEO/), { clipboardData: { files: [file] } });
       await screen.findByText(name);
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      const send = screen.getByRole('button', { name: 'Send' });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
       await waitFor(() =>
         expect(runAgentTurnMock).toHaveBeenCalledWith(
           expect.objectContaining({

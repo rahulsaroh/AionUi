@@ -146,4 +146,36 @@ describe('orgServer MCP tool registration & create_team', () => {
       await server.close();
     }
   });
+
+  it('recovers from stale AIONUI_ORG_BRIDGE_PORT/TOKEN env vars via discovery file for run_shell', async () => {
+    process.env.AIONUI_ORG_BRIDGE_DISCOVERY_FILE = path.join(tempDir, 'org-bridge.json');
+    const { port, token } = await startOrgBridgeServer();
+
+    // Simulate a persisted conversation carrying an old port and token from a prior app session
+    process.env.AIONUI_ORG_BRIDGE_PORT = '1';
+    process.env.AIONUI_ORG_BRIDGE_TOKEN = 'stale-token-from-previous-session';
+    process.env.AIONUI_ORG_ROLE = 'project_head';
+    process.env.AIONUI_ORG_PROJECT_ID = 'proj-1';
+    process.env.AIONUI_ORG_PROJECT_FOLDER = tempDir;
+    process.env.AIONUI_ORG_APPROVAL_POLICY = 'full_auto';
+
+    const { client, server } = await connectClientToOrgServer('project_head');
+    try {
+      const result = await client.callTool({
+        name: 'run_shell',
+        arguments: { command: 'node -e "console.log(\'bridge-recovered\')"' },
+      });
+
+      expect(result.isError).toBeFalsy();
+      const text = (result.content as Array<{ type: string; text: string }>)[0]?.text;
+      const parsed = JSON.parse(text);
+      expect(parsed.stdout).toContain('bridge-recovered');
+      expect(parsed.exitCode).toBe(0);
+      expect(process.env.AIONUI_ORG_BRIDGE_PORT).toBe(String(port));
+      expect(process.env.AIONUI_ORG_BRIDGE_TOKEN).toBe(token);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 });

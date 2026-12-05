@@ -97,11 +97,11 @@ export const OrgChatRightSidebar: React.FC<OrgChatRightSidebarProps> = ({
             </Tag>
           )}
         </div>
-        {(departmentName || teamName || projectName) && (
+        {(departmentName || teamName || (projectName && projectName !== agentName)) && (
           <div className='flex flex-wrap gap-4px'>
             {departmentName && <Tag size='small'>{departmentName}</Tag>}
             {teamName && <Tag size='small'>{teamName}</Tag>}
-            {projectName && <Tag size='small'>{projectName}</Tag>}
+            {projectName && projectName !== agentName && <Tag size='small'>{projectName}</Tag>}
           </div>
         )}
         {!isCeoChat && (onOpenKnowledge || onEditTeammate) && (

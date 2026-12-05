@@ -42,6 +42,13 @@ export function initApplicationBridgeCore(): void {
     if (safeSource === safeTarget) {
       return { success: true, movedCount: 0 };
     }
+    const isInside = (parent: string, child: string) => {
+      const relative = path.relative(parent, child);
+      return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    };
+    if (isInside(safeSource, safeTarget) || isInside(safeTarget, safeSource)) {
+      throw new Error('The source and destination workspace folders overlap.');
+    }
 
     if (!fs.existsSync(safeSource)) {
       return { success: true, movedCount: 0 };
@@ -64,11 +71,17 @@ export function initApplicationBridgeCore(): void {
         await fs.promises.copyFile(srcItem, destItem);
       }
       movedCount++;
+    }
 
-      if (operation === 'move') {
+    // Keep every source entry until all destination entries are copied.
+    let cleanupFailed = false;
+    if (operation === 'move') {
+      for (const entry of entries) {
+        const srcItem = path.join(safeSource, entry.name);
         try {
           await fs.promises.rm(srcItem, { recursive: true, force: true });
         } catch (err) {
+          cleanupFailed = true;
           console.warn(`Failed to remove source item ${srcItem}:`, err);
         }
       }
@@ -85,7 +98,7 @@ export function initApplicationBridgeCore(): void {
       }
     }
 
-    return { success: true, movedCount };
+    return { success: !cleanupFailed, movedCount };
   });
 
   // application.systemInfo is served by the backend via HTTP; updateSystemInfo

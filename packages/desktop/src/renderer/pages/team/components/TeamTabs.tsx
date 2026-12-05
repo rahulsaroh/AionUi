@@ -219,11 +219,13 @@ const TeamTabView: React.FC<TeamTabViewProps> = React.memo(
                 )
               }
             />
-            <KnowledgeChip
-              memberKey={`team:${team_id}:${slot_id}`}
-              memberName={assistant_name}
-              onClick={() => onAssignRepos?.(slot_id)}
-            />
+            {onAssignRepos && (
+              <KnowledgeChip
+                memberKey={`team:${team_id}:${slot_id}`}
+                memberName={assistant_name}
+                onClick={() => onAssignRepos(slot_id)}
+              />
+            )}
           </div>
         )}
         {/* hover 时胶囊变宽、露出操作按钮；失焦则收起（胶囊变窄，只剩头像+文字）。拖拽期间冻结，避免布局跳动。 */}
@@ -476,6 +478,7 @@ const TeamMembersDropdown: React.FC<TeamMembersDropdownProps> = ({
 };
 
 type TeamTabsProps = {
+  organizationTeam?: boolean;
   onTabClick?: (slot_id: string) => void;
   /** Pending permission confirmation counts per assistant slot ID */
   pendingCounts?: Map<string, number>;
@@ -497,6 +500,7 @@ const TeamTabs: React.FC<TeamTabsProps> = ({
   warmingUp = false,
   failedSlotIds,
   rightSlot,
+  organizationTeam = true,
 }) => {
   const { t } = useTranslation();
   const {
@@ -754,8 +758,8 @@ const TeamTabs: React.FC<TeamTabsProps> = ({
                         onSwitch={handleTabSwitch}
                         onRename={handleTabRename}
                         onRemove={handleTabRemove}
-                        onAssignRepos={handleTabAssignRepos}
-                        onOpenHandbook={handleTabOpenHandbook}
+                        onAssignRepos={organizationTeam ? handleTabAssignRepos : undefined}
+                        onOpenHandbook={organizationTeam ? handleTabOpenHandbook : undefined}
                       />
                     );
                   })
@@ -875,18 +879,19 @@ const TeamTabs: React.FC<TeamTabsProps> = ({
             </div>
           ) : null}
 
-          {/* Knowledge Repos Button */}
-          <div className='flex items-center shrink-0 border-s border-solid border-[color:var(--border-base)] ms-6px ps-6px'>
-            <Button
-              type='text'
-              size='small'
-              icon={<Github theme='outline' size='14' />}
-              onClick={() => setIsKnowledgeModalOpen(true)}
-              className='h-28px px-8px text-12px font-medium rounded-6px text-[color:var(--text-secondary)] hover:text-[color:var(--brand)] hover:bg-[color:var(--bg-2)]'
-            >
-              {t('team.knowledgeRepos.tabLabel')}
-            </Button>
-          </div>
+          {organizationTeam && (
+            <div className='flex items-center shrink-0 border-s border-solid border-[color:var(--border-base)] ms-6px ps-6px'>
+              <Button
+                type='text'
+                size='small'
+                icon={<Github theme='outline' size='14' />}
+                onClick={() => setIsKnowledgeModalOpen(true)}
+                className='h-28px px-8px text-12px font-medium rounded-6px text-[color:var(--text-secondary)] hover:text-[color:var(--brand)] hover:bg-[color:var(--bg-2)]'
+              >
+                {t('team.knowledgeRepos.tabLabel')}
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* 右侧插槽：单聊 / 单成员时的模型选择、运行重启及全屏切换 */}

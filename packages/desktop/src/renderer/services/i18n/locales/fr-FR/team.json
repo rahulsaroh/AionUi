@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Déplacer vers Workplace",
+  "moveToWorkplacePrompt": "Déplacer l’équipe et ses discussions liées ? Les fichiers resteront dans le dossier actuel.",
+  "moveToWorkplaceFailed": "Impossible de déplacer l’équipe. Vérifiez les discussions liées.",
+  "transferFilesRetained": "Transfert enregistré. Les fichiers d’origine restent dans {{folders}}.",
+  "routeNotFound": "Équipe introuvable.",
+  "pipelineRuns": "Exécutions du pipeline",
+  "pipelineEmpty": "Aucune exécution du pipeline pour le moment.",
+  "pipelineNotFound": "Exécution du pipeline introuvable.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Ã‰quipes",

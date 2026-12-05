@@ -305,7 +305,7 @@ const TeamChatView: React.FC<TeamChatViewProps> = ({
   return (
     <div className='relative flex flex-col flex-1 h-full min-h-0 w-full min-w-0'>
       {/* Active Knowledge Repo chip if member has assigned repos */}
-      {team_id && slot_id && (
+      {organizationTeam && team_id && slot_id && (
         <div className='px-3 empty:hidden'>
           <KnowledgeChip
             memberKey={`team:${team_id}:${slot_id}`}

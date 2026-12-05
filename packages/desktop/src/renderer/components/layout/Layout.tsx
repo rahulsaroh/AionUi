@@ -8,7 +8,7 @@ import { ipcBridge } from '@/common';
 import { TEAM_MODE_ENABLED } from '@/common/config/constants';
 import PwaPullToRefresh from '@/renderer/components/layout/PwaPullToRefresh';
 import Titlebar from '@/renderer/components/layout/Titlebar';
-import { Layout as ArcoLayout, Tooltip } from '@arco-design/web-react';
+import { Layout as ArcoLayout, Modal, Tooltip } from '@arco-design/web-react';
 import classNames from 'classnames';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,6 +42,78 @@ import UpdateMigrationDialog from '@/renderer/components/settings/UpdateMigratio
 import { KeyboardShortcutMapModal } from '@renderer/components/layout/KeyboardShortcutMapModal';
 import { DesktopControlApprovalModal } from '@renderer/components/desktopControl';
 import '@renderer/styles/layout.css';
+
+type OrgApprovalRequest = Parameters<Parameters<typeof ipcBridge.org.onApprovalRequest>[0]>[0] & { expiresAt: number };
+
+const orgApprovalTitles = {
+  shell: 'codex.permissions.titles.command_execution',
+  file_write: 'codex.permissions.titles.file_write',
+  file_read: 'codex.permissions.titles.file_read',
+} as const;
+
+export const OrganizationApprovalModal = () => {
+  const { t } = useTranslation();
+  const [requests, setRequests] = useState<OrgApprovalRequest[]>([]);
+  const active = requests[0];
+
+  useEffect(
+    () =>
+      ipcBridge.org.onApprovalRequest((request) => {
+        const expiresAt = request.expiresAt ?? Date.now() + 120_000;
+        setRequests((queue) => [...queue, { ...request, expiresAt }]);
+      }),
+    []
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(
+      () => setRequests((queue) => queue.filter((request) => request.expiresAt > Date.now())),
+      Math.max(0, active.expiresAt - Date.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [active]);
+
+  const respond = (decision: 'allow' | 'deny') => {
+    if (!active) return;
+    setRequests((queue) => queue.filter((request) => request.requestId !== active.requestId));
+    if (active.expiresAt > Date.now()) {
+      ipcBridge.org.sendApprovalDecision({ requestId: active.requestId, decision });
+    }
+  };
+
+  return (
+    <Modal
+      visible={Boolean(active)}
+      title={active && t(orgApprovalTitles[active.kind])}
+      okText={t('codex.permissions.allow_once')}
+      cancelText={t('codex.permissions.reject_once')}
+      onOk={() => respond('allow')}
+      onCancel={() => respond('deny')}
+      maskClosable={false}
+      autoFocus={false}
+    >
+      {active && (
+        <div className='flex flex-col gap-12px'>
+          <div>{active.reason}</div>
+          {active.command && (
+            <div>
+              <div>{t('codex.permissions.labels.command')}</div>
+              <pre className='m-0 whitespace-pre-wrap break-all'>{active.command}</pre>
+            </div>
+          )}
+          {active.cwd && (
+            <div>
+              <div>{t('codex.permissions.labels.directory')}</div>
+              <div className='break-all'>{active.cwd}</div>
+            </div>
+          )}
+          {active.filePath && <div className='break-all'>{active.filePath}</div>}
+        </div>
+      )}
+    </Modal>
+  );
+};
 
 const SidebarIcon: React.FC<{ size?: number; strokeWidth?: number }> = ({ size = 18, strokeWidth = 4 }) => (
   <svg
@@ -580,6 +652,7 @@ const Layout: React.FC<{
         </div>
         <KeyboardShortcutMapModal />
         <DesktopControlApprovalModal />
+        <OrganizationApprovalModal />
       </NavigationHistoryProvider>
     </LayoutContext.Provider>
   );

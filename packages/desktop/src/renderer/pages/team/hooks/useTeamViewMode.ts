@@ -16,6 +16,15 @@ export type TeamViewMode = 'parallel' | 'single' | 'board';
 
 const storageKey = (team_id: string): string => `team-view-mode-${team_id}`;
 
+/** Restore the default view before remounting a team after a render error. */
+export function resetTeamViewMode(team_id: string): void {
+  try {
+    localStorage.removeItem(storageKey(team_id));
+  } catch {
+    // Unavailable storage already falls back to the default.
+  }
+}
+
 const readViewMode = (team_id: string): TeamViewMode => {
   try {
     const stored = localStorage.getItem(storageKey(team_id));

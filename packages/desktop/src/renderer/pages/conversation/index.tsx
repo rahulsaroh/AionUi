@@ -1,8 +1,8 @@
 import { ipcBridge } from '@/common';
-import { Message, Spin } from '@arco-design/web-react';
+import { Button, Message, Spin } from '@arco-design/web-react';
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import useSWR from 'swr';
 import ChatConversation from './components/ChatConversation';
 import { usePreviewContext } from '@/renderer/pages/conversation/Preview';
@@ -12,6 +12,12 @@ import { setCurrentConversation } from '@/renderer/pages/conversation/explorer/c
 import { useAutoTitle } from '@/renderer/hooks/chat/useAutoTitle';
 import { getConversationOrNull } from '@/renderer/pages/conversation/utils/conversationCache';
 import {
+  getOrganizationBackendTeamIds,
+  isOrganizationBackendConversation,
+  useOrgStore,
+} from '@/renderer/pages/organization/store/useOrgStore';
+import { rememberWorkplaceRoute } from '@/renderer/utils/navigation';
+import {
   getSnapshotConversation,
   getSnapshotConversationProjectId,
 } from '@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync';
@@ -20,13 +26,19 @@ const ChatConversationIndex: React.FC = () => {
   const { id } = useParams();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { activeScope, setActiveScope } = useOrgStore();
   const { closePreviewIfScopeChanged } = usePreviewContext();
   const { syncTitleFromHistory } = useAutoTitle();
   const notFoundHandledIdRef = useRef<string | undefined>(undefined);
   const defaultConversationTitle = t('conversation.welcome.newConversation');
 
   const snapshotConversation = id ? getSnapshotConversation(id) : undefined;
-  const { data, isLoading, mutate } = useSWR(
+  const {
+    data: record,
+    isLoading,
+    mutate,
+  } = useSWR(
     id ? `conversation/${id}` : null,
     () => {
       return getConversationOrNull(id!);
@@ -35,6 +47,31 @@ const ChatConversationIndex: React.FC = () => {
       fallbackData: snapshotConversation,
     }
   );
+  const extra = record?.extra as { mode?: 'workplace' | 'organization'; team_id?: string; teamId?: string } | undefined;
+  const teamId = extra?.team_id || extra?.teamId;
+  const {
+    data: owningTeam,
+    error: ownerError,
+    mutate: retryOwner,
+  } = useSWR(teamId ? `team/${teamId}` : null, () => ipcBridge.team.get.invoke({ id: teamId! }), {
+    shouldRetryOnError: false,
+  });
+  const waitingForOwner = Boolean(teamId && owningTeam === undefined);
+  const linkedToOrganization = Boolean(
+    (teamId && getOrganizationBackendTeamIds().has(teamId)) || (id && isOrganizationBackendConversation(id))
+  );
+  const mode =
+    record && !waitingForOwner
+      ? (owningTeam?.mode ?? extra?.mode ?? (linkedToOrganization ? 'organization' : 'workplace'))
+      : undefined;
+  const wrongReturn = mode === 'organization' && location.state?.requestedMode === 'workplace';
+  const data = mode === activeScope && !wrongReturn ? record : undefined;
+
+  useLayoutEffect(() => {
+    if (!mode || wrongReturn) return;
+    setActiveScope(mode);
+    if (mode === 'workplace') rememberWorkplaceRoute(`${location.pathname}${location.search}${location.hash}`);
+  }, [mode, wrongReturn, location.pathname, location.search, location.hash, setActiveScope]);
 
   // Close preview only when the isolation scope changes, not on every
   // conversation switch. Same-scope conversations keep the preview open. The
@@ -57,9 +94,8 @@ const ChatConversationIndex: React.FC = () => {
   // (brand-new / not yet in the snapshot) publishes null — an empty placeholder,
   // never a stale project. Runs before paint (layout effect) so no stale frame.
   useLayoutEffect(() => {
-    if (!id) return;
-    setCurrentProject(getSnapshotConversationProjectId(id) ?? null);
-  }, [id]);
+    setCurrentProject(data && id ? (getSnapshotConversationProjectId(id) ?? data.project_id ?? null) : null);
+  }, [id, data]);
 
   // Post-resolve authoritative correction: once `conversation.get` lands, publish
   // its project_id (also the backfill path — a workspace conversation's
@@ -110,12 +146,15 @@ const ChatConversationIndex: React.FC = () => {
   // browser history): show a toast and replace the route with home, so we
   // don't render an empty skeleton. Fire at most once per id.
   useEffect(() => {
-    if (!id || isLoading || data || notFoundHandledIdRef.current === id) return;
+    if (!id || isLoading || record || notFoundHandledIdRef.current === id) return;
     notFoundHandledIdRef.current = id;
     Message.warning(t('conversation.notFound'));
     navigate('/', { replace: true });
-  }, [id, isLoading, data, navigate, t]);
+  }, [id, isLoading, record, navigate, t]);
 
+  if (wrongReturn) return <Navigate to='/guid' replace />;
+  if (waitingForOwner && ownerError) return <Button onClick={() => void retryOwner()}>{t('common.retry')}</Button>;
+  if (record && !data) return <Spin loading />;
   if (isLoading && !data) return <Spin loading></Spin>;
   return <ChatConversation conversation={data ?? undefined}></ChatConversation>;
 };

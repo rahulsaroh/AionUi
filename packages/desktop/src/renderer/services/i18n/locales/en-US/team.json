@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Move to Workplace",
+  "moveToWorkplacePrompt": "Move this team and its linked native chats to Workplace? The files will stay in their current folder.",
+  "moveToWorkplaceFailed": "Could not move this team to Workplace. Check its linked chat history and try again.",
+  "transferFilesRetained": "The transfer was saved. Original files remain in {{folders}}.",
+  "routeNotFound": "Team not found.",
+  "pipelineRuns": "Pipeline runs",
+  "pipelineEmpty": "No pipeline runs yet.",
+  "pipelineNotFound": "Pipeline run not found.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "orgCheckpointSkipped": "Automatic checkpoint skipped for the cloud or network workspace.",
   "sider": {
@@ -263,6 +271,7 @@
     "executing": "Executing…",
     "ready": "Ready",
     "newProjectChat": "New Project Chat",
+    "messageProjectPlaceholder": "Message {{name}}...",
     "newTeamChat": "New Team Chat",
     "newMessage": "New Message",
     "newDirective": "New Directive",

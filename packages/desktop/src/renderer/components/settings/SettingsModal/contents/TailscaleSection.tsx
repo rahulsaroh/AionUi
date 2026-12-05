@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Switch, Button, Tooltip, Message } from '@arco-design/web-react';
 import { useTranslation } from 'react-i18next';
-import { Copy, Refresh, Link, Unlock, Lock, Download, Wifi, WifiOff, Setting } from '@icon-park/react';
+import { Copy, Refresh, Link, Unlock, Lock, Download, Wifi, CloseWifi, Setting } from '@icon-park/react';
 
 import { tailscale } from '@/common/adapter/ipcBridge';
 import type { ITailscaleStatus, ITailscalePeer } from '@/common/adapter/ipcBridge';
@@ -210,7 +210,7 @@ const TailscaleSection: React.FC = () => {
       {!status?.installed && (
         <div className='space-y-8px'>
           <div className='text-14px text-t-tertiary text-center'>{t('settings.webui.tailscale.notInstalled')}</div>
-          <Button type='primary' size='large' block loading={installing} onClick={handleInstall}>
+          <Button type='primary' size='large' long loading={installing} onClick={handleInstall}>
             {installing ? t('settings.webui.tailscale.installing') : t('settings.webui.tailscale.install')}
           </Button>
         </div>
@@ -222,7 +222,7 @@ const TailscaleSection: React.FC = () => {
         <div className='space-y-8px'>
           <div className='text-14px text-warning text-center'>{t('settings.webui.tailscale.requireAuth')}</div>
           <div className='text-12px text-t-tertiary text-center'>{t('settings.webui.tailscale.requireAuthDesc')}</div>
-          <Button type='primary' size='large' block loading={connecting} onClick={handleOpenAuth}>
+          <Button type='primary' size='large' long loading={connecting} onClick={handleOpenAuth}>
             {connecting ? t('settings.webui.tailscale.connecting') : t('settings.webui.tailscale.authUrl')}
           </Button>
         </div>
@@ -234,7 +234,7 @@ const TailscaleSection: React.FC = () => {
         <div className='space-y-8px'>
           <div className='text-14px text-warning text-center'>{t('settings.webui.tailscale.requireAuth')}</div>
           <div className='text-12px text-t-tertiary text-center'>{t('settings.webui.tailscale.requireAuthDesc')}</div>
-          <Button type='primary' size='large' block loading={connecting} onClick={handleOpenAuth}>
+          <Button type='primary' size='large' long loading={connecting} onClick={handleOpenAuth}>
             {connecting ? t('settings.webui.tailscale.connecting') : t('settings.webui.tailscale.authUrl')}
           </Button>
         </div>
@@ -269,8 +269,8 @@ const TailscaleSection: React.FC = () => {
             </div>
           )}
           <div className='pt-8px'>
-            <Button type='secondary' size='small' block onClick={handleDisconnect}>
-              <WifiOff size={14} className='mr-6px' />
+            <Button type='secondary' size='small' long onClick={handleDisconnect}>
+              <CloseWifi size={14} className='mr-6px' />
               {t('settings.webui.tailscale.disconnect')}
             </Button>
           </div>

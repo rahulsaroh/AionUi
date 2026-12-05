@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Çalışma alanına taşı",
+  "moveToWorkplacePrompt": "Ekip ve bağlı sohbetler taşınsın mı? Dosyalar mevcut klasörde kalacak.",
+  "moveToWorkplaceFailed": "Ekip taşınamadı. Bağlı sohbetleri kontrol edin.",
+  "transferFilesRetained": "Aktarım kaydedildi. Özgün dosyalar {{folders}} konumunda kaldı.",
+  "routeNotFound": "Ekip bulunamadı.",
+  "pipelineRuns": "İş akışı çalıştırmaları",
+  "pipelineEmpty": "Henüz iş akışı çalıştırması yok.",
+  "pipelineNotFound": "İş akışı çalıştırması bulunamadı.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Teams",

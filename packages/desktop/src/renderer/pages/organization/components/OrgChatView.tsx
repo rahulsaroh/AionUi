@@ -70,14 +70,13 @@ import {
 import { onOrgPermissionRequested, type OrgPermissionRequest } from '../utils/orgDelegationEngine';
 import { useModelProviderList } from '@/renderer/hooks/agent/useModelProviderList';
 import { computeAutoTitle } from '../utils/orgCoherence';
-import { listProjectTeamMembers, teamRoster } from '../utils/orgRoster';
+import { teamRoster } from '../utils/orgRoster';
 import type {
   OrgConversation,
   OrgConversationMessage,
   OrgAgentModelConfig,
   OrgCreatedEntityRef,
   OrgAgentMember,
-  OrgTeamNode,
 } from '@/types/organization';
 
 export interface OrgChatErrorPanelProps {
@@ -150,7 +149,6 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
   const {
     hierarchy,
     projects,
-    members: storeMembers = [],
     conversations,
     activeScope,
     selectedConversationId,
@@ -470,84 +468,21 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
 
   const isCeoChat = activeChatTarget.type === 'ceo';
 
-  const allAgentMembers = useMemo(() => {
-    const membersList: OrgAgentMember[] = [];
-    if (hierarchy.rootCeo.ceoAgent) membersList.push(hierarchy.rootCeo.ceoAgent);
-    if (hierarchy.rootCeo.chiefOfStaffAgent) membersList.push(hierarchy.rootCeo.chiefOfStaffAgent);
-    for (const department of hierarchy.departments) {
-      if (department.departmentCeoAgent) membersList.push(department.departmentCeoAgent);
-      if (department.pmAgent) membersList.push(department.pmAgent);
-      for (const team of department.teams) membersList.push(...teamRoster(team));
-    }
-    const seenIds = new Set(membersList.map((m) => m.id));
-    for (const m of storeMembers || []) {
-      if (!seenIds.has(m.id)) {
-        seenIds.add(m.id);
-        membersList.push(m);
-      }
-    }
-    return membersList;
-  }, [hierarchy, storeMembers]);
-
-  const effectiveTeam = useMemo<OrgTeamNode | undefined>(() => {
-    if (!activeProject) return activeTeam;
-    if (activeProject) {
-      const lead = activeProjectHead || {
-        id: `lead-${activeProject.id}`,
-        canonicalAgentId: `canonical-lead-${activeProject.id}`,
-        name: 'Project Lead',
-        role: 'project_manager',
-        assignedTeamIds: [],
-        lastActiveAt: null,
-        status: 'idle',
-      };
-      return {
-        id: activeProject.id,
-        departmentId: activeProject.departmentId,
-        name: activeProject.name,
-        teamLeadAgent: lead,
-        specialistMembers: [],
-        status: 'idle',
-        lastActiveAt: null,
-        workspacePath: activeProject.workspacePath,
-      };
-    }
-    return undefined;
-  }, [activeTeam, activeProject, activeProjectHead]);
-
   const teamMembers = useMemo<OrgAgentMember[]>(() => {
-    if (!effectiveTeam && !activeProject) return [];
-    const membersList: OrgAgentMember[] = [];
-    const seenIds = new Set<string>();
-
-    if (effectiveTeam?.teamLeadAgent) {
-      membersList.push({ ...effectiveTeam.teamLeadAgent, role: effectiveTeam.teamLeadAgent.role || 'lead' });
-      seenIds.add(effectiveTeam.teamLeadAgent.id);
+    if (!activeTeam) return [];
+    const members = [{ ...activeTeam.teamLeadAgent, role: activeTeam.teamLeadAgent.role || 'lead' }];
+    if (activeTeam.hrCoordinatorAgent) {
+      members.push({ ...activeTeam.hrCoordinatorAgent, role: activeTeam.hrCoordinatorAgent.role || 'hr' });
     }
-    if (effectiveTeam?.hrCoordinatorAgent) {
-      membersList.push({ ...effectiveTeam.hrCoordinatorAgent, role: effectiveTeam.hrCoordinatorAgent.role || 'hr' });
-      seenIds.add(effectiveTeam.hrCoordinatorAgent.id);
-    }
-    if (effectiveTeam?.specialistMembers) {
-      for (const spec of teamRoster(effectiveTeam)) {
-        if (!seenIds.has(spec.id)) {
-          membersList.push({ ...spec, role: spec.role || 'specialist' });
-          seenIds.add(spec.id);
-        }
+    const seenIds = new Set(members.map((member) => member.id));
+    for (const member of teamRoster(activeTeam)) {
+      if (!seenIds.has(member.id)) {
+        members.push({ ...member, role: member.role || 'specialist' });
+        seenIds.add(member.id);
       }
     }
-
-    if (activeProject) {
-      const projMembers = listProjectTeamMembers(activeProject, activeDept, allAgentMembers);
-      for (const m of projMembers) {
-        if (!seenIds.has(m.id)) {
-          membersList.push({ ...m, role: m.role || 'specialist' });
-          seenIds.add(m.id);
-        }
-      }
-    }
-    return membersList;
-  }, [effectiveTeam, activeProject, activeDept, allAgentMembers]);
+    return members;
+  }, [activeTeam]);
 
   const [teamViewMode, setTeamViewModeState] = useState<OrgTeamChatViewMode>('parallel');
   const [activeMemberId, setActiveMemberId] = useState<string>('');
@@ -560,35 +495,35 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
   const memberSlotRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
-    if (!effectiveTeam) return;
+    if (!activeTeam) return;
     if (teamMembers.length <= 1) {
       setTeamViewModeState('single');
       return;
     }
     try {
-      const stored = localStorage.getItem(`org-team-view-mode-${effectiveTeam.id}`);
+      const stored = localStorage.getItem(`org-team-view-mode-${activeTeam.id}`);
       if (stored === 'single') setTeamViewModeState('single');
       else setTeamViewModeState('parallel');
     } catch {
       setTeamViewModeState('parallel');
     }
-  }, [effectiveTeam?.id, teamMembers.length]);
+  }, [activeTeam?.id, teamMembers.length]);
 
   const setTeamViewMode = useCallback(
     (mode: OrgTeamChatViewMode) => {
       setTeamViewModeState(mode);
-      if (effectiveTeam) {
+      if (activeTeam) {
         try {
-          localStorage.setItem(`org-team-view-mode-${effectiveTeam.id}`, mode);
+          localStorage.setItem(`org-team-view-mode-${activeTeam.id}`, mode);
         } catch {}
       }
     },
-    [effectiveTeam]
+    [activeTeam]
   );
 
   const memberSelectionContextRef = useRef('');
   useEffect(() => {
-    const context = `${effectiveTeam?.id}:${activeConversation?.id}:${activeTargetAgent?.id}`;
+    const context = `${activeTeam?.id}:${activeConversation?.id}:${activeTargetAgent?.id}`;
     const contextChanged = memberSelectionContextRef.current !== context;
     memberSelectionContextRef.current = context;
     setActiveMemberId((previous) => {
@@ -601,7 +536,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
       }
       return teamMembers.some((m) => m.id === previous) ? previous : teamMembers[0]?.id || '';
     });
-  }, [effectiveTeam?.id, activeConversation?.id, activeTargetAgent?.id, teamMembers]);
+  }, [activeTeam?.id, activeConversation?.id, activeTargetAgent?.id, teamMembers]);
 
   const activeMemberIdx = teamMembers.findIndex((m) => m.id === activeMemberId);
   const currentMember = teamMembers[activeMemberIdx] || teamMembers[0];
@@ -655,7 +590,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
   }, [teamViewMode, teamMembers.length, checkParallelScroll]);
 
   useEffect(() => {
-    if (!effectiveTeam || teamMembers.length <= 1) return;
+    if (!activeTeam || teamMembers.length <= 1) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -698,7 +633,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
       }
 
       if (activeConversation && activeConversation.type === 'team_execution') {
-        if (effectiveTeam && member.id === effectiveTeam.teamLeadAgent.id) {
+        if (activeTeam && member.id === activeTeam.teamLeadAgent.id) {
           return activeConversation;
         }
         const sessionScopedId = `conv-${activeConversation.id}-${member.id}`;
@@ -709,9 +644,9 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
           id: sessionScopedId,
           title: `${member.name} - Chat`,
           type: 'agent_direct',
-          sourceNodeId: effectiveTeam?.id || 'root-ceo',
+          sourceNodeId: activeTeam?.id || 'root-ceo',
           targetNodeId: member.id,
-          teamId: effectiveTeam?.id,
+          teamId: activeTeam?.id,
           projectId: activeConversation.projectId,
           targetAgentId: member.id,
           targetRole: member.role,
@@ -727,17 +662,17 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
         (c) =>
           c.targetAgentId === member.id &&
           (activeProject ? c.projectId === activeProject.id : true) &&
-          (effectiveTeam ? c.teamId === effectiveTeam.id || c.sourceNodeId === effectiveTeam.id : true)
+          (activeTeam ? c.teamId === activeTeam.id || c.sourceNodeId === activeTeam.id : true)
       );
       if (match) return match;
 
       return {
-        id: `conv-${effectiveTeam?.id || activeProject?.id || 'team'}-${member.id}`,
+        id: `conv-${activeTeam?.id || activeProject?.id || 'team'}-${member.id}`,
         title: `${member.name} - Chat`,
         type: 'agent_direct',
-        sourceNodeId: effectiveTeam?.id || activeProject?.id || 'root-ceo',
+        sourceNodeId: activeTeam?.id || activeProject?.id || 'root-ceo',
         targetNodeId: member.id,
-        teamId: effectiveTeam?.id,
+        teamId: activeTeam?.id,
         projectId: activeProject?.id,
         targetAgentId: member.id,
         targetRole: member.role,
@@ -748,7 +683,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
         messages: [],
       };
     },
-    [activeConversation, conversations, effectiveTeam, activeProject]
+    [activeConversation, conversations, activeTeam, activeProject]
   );
 
   const handleSendMemberMessage = useCallback(
@@ -1661,7 +1596,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
   };
 
   const handleNewConversation = () => {
-    if (!isCeoChat && activeConversation?.type === 'agent_direct' && activeTargetAgent) {
+    if (!activeProject && !isCeoChat && activeConversation?.type === 'agent_direct' && activeTargetAgent) {
       const isDeptHead = Boolean(activeDept && activeDept.departmentCeoAgent?.id === activeTargetAgent.id);
       const newConvId = isDeptHead
         ? `conv-dept-${activeDept!.id}-${Date.now()}`
@@ -1766,7 +1701,10 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
   const placeholderText = isCeoChat
     ? t('team.organization.tellRootCeoPlaceholder', { defaultValue: 'Tell your Root CEO what you want done...' })
     : activeProject
-      ? `Message ${activeProjectHead?.name ? (/^aion(\s*|-)?cli$/i.test(activeProjectHead.name.trim()) ? 'Shiraj CLI' : activeProjectHead.name) : 'Project Lead'} about ${activeProject.name} (${currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model'})...`
+      ? t('team.organization.messageProjectPlaceholder', {
+          defaultValue: 'Message {{name}}...',
+          name: activeProject.name,
+        })
       : activeTeam
         ? `Message ${/^aion(\s*|-)?cli$/i.test(activeTeam.teamLeadAgent.name.trim()) ? 'Shiraj CLI' : activeTeam.teamLeadAgent.name} for ${activeTeam.name} (${currentAgentModel?.modelName || currentAgentModel?.modelId || 'Default Model'})...`
         : activeTargetAgent
@@ -1818,15 +1756,15 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
     };
   }, []);
 
-  const isTeamChat = !isCeoChat && Boolean(effectiveTeam) && teamMembers.length > 1;
+  const isTeamChat = !isCeoChat && Boolean(activeTeam) && teamMembers.length > 1;
 
-  if (isTeamChat && effectiveTeam) {
+  if (isTeamChat && activeTeam) {
     return (
       <div className={teamChatStyles.workspaceShell}>
         <OrgChatErrorPanel error={openChatError} onDismiss={clearOpenChatError} />
 
         <OrgTeamChatHeader
-          team={effectiveTeam}
+          team={activeTeam}
           departmentName={activeDept?.name}
           members={teamMembers}
           activeMemberId={currentMember?.id || teamMembers[0].id}
@@ -1863,8 +1801,8 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
 
               {teamMembers.map((member) => {
                 const isCurrent = member.id === currentMember?.id;
-                const isLeader = member.id === effectiveTeam.teamLeadAgent.id;
-                const isHr = member.id === effectiveTeam.hrCoordinatorAgent?.id;
+                const isLeader = member.id === activeTeam.teamLeadAgent.id;
+                const isHr = member.id === activeTeam.hrCoordinatorAgent?.id;
                 const conv = getMemberConversation(member);
 
                 return (
@@ -1875,7 +1813,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                   >
                     <OrgTeamChatSlot
                       member={member}
-                      team={effectiveTeam}
+                      team={activeTeam}
                       workspacePath={activeWorkspacePath}
                       departmentName={activeDept?.name}
                       conversation={conv}
@@ -1938,8 +1876,8 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                 style={{ scrollSnapType: 'x proximity' }}
               >
                 {teamMembers.map((member, index) => {
-                  const isLeader = member.id === effectiveTeam.teamLeadAgent.id;
-                  const isHr = member.id === effectiveTeam.hrCoordinatorAgent?.id;
+                  const isLeader = member.id === activeTeam.teamLeadAgent.id;
+                  const isHr = member.id === activeTeam.hrCoordinatorAgent?.id;
                   const isLast = index === teamMembers.length - 1;
                   const conv = getMemberConversation(member);
 
@@ -1962,7 +1900,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                     >
                       <OrgTeamChatSlot
                         member={member}
-                        team={effectiveTeam}
+                        team={activeTeam}
                         workspacePath={activeWorkspacePath}
                         departmentName={activeDept?.name}
                         conversation={conv}
@@ -2008,10 +1946,10 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
             collapsed={rightSiderCollapsed}
             onToggle={() => dispatchWorkspaceToggleEvent()}
             workspacePath={activeWorkspacePath}
-            agentName={currentMember?.name || effectiveTeam.name}
+            agentName={currentMember?.name || activeTeam.name}
             agentRole={currentMember?.title || currentMember?.role}
             departmentName={activeDept?.name}
-            teamName={effectiveTeam.name}
+            teamName={activeTeam.name}
             projectName={activeProject?.name}
             isCeoChat={false}
             onOpenWorkspaceFolder={() => void handleOpenWorkspaceFolder()}
@@ -2029,7 +1967,7 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
             data={editingMember}
             context={{
               departmentId: activeDept?.id,
-              teamId: activeTeam?.id || effectiveTeam?.id,
+              teamId: activeTeam.id,
               projectId: activeProject?.id,
             }}
             onClose={() => setEditingMember(null)}
@@ -2053,16 +1991,33 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
     <div className={teamChatStyles.directShell}>
       <div className={classNames(teamChatStyles.slot, 'flex-1 select-text')}>
         {/* Header */}
-        <div className={classNames(teamChatStyles.slotHeader, 'flex !items-center shrink-0 select-none')}>
+        <div
+          className={classNames(teamChatStyles.slotHeader, 'flex !items-center shrink-0 select-none', {
+            'flex-wrap': Boolean(activeProject),
+          })}
+        >
           <div className='flex items-center gap-12px min-w-0'>
             <span className='size-34px rounded-10px bg-amber-500/15 text-amber-300 flex items-center justify-center text-18px shadow-sm shrink-0'>
-              {isCeoChat ? '👑' : <Robot size={18} theme='outline' className='text-primary' />}
+              {activeProject ? (
+                <FolderClose size={18} theme='outline' />
+              ) : isCeoChat ? (
+                '👑'
+              ) : (
+                <Robot size={18} theme='outline' className='text-primary' />
+              )}
             </span>
             <div className='flex flex-col min-w-0 gap-2px'>
+              {activeProject && (
+                <h2 className='m-0 truncate text-14px font-bold text-t-primary' title={activeProject.name}>
+                  {activeProject.name}
+                </h2>
+              )}
               <div className='flex items-center gap-8px min-w-0'>
-                <span className='font-bold text-14px text-t-primary truncate' title={currentTargetAgent.name}>
-                  {currentTargetAgent.name}
-                </span>
+                {activeProject?.name !== currentTargetAgent.name && (
+                  <span className='font-bold text-14px text-t-primary truncate' title={currentTargetAgent.name}>
+                    {currentTargetAgent.name}
+                  </span>
+                )}
                 <span className='text-12px text-t-secondary px-6px py-0.5px rounded-full bg-fill-2 border border-[var(--color-border-2)] truncate'>
                   {currentTargetAgent.title || currentTargetAgent.role}
                 </span>
@@ -2168,125 +2123,109 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
           </div>
 
           <div className='flex items-center gap-8px shrink-0'>
-            <Dropdown
-              trigger='click'
-              position='br'
-              droplist={
-                <Menu>
-                  <Menu.Item key='new-ceo-chat' onClick={handleNewConversation}>
-                    {t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
-                  </Menu.Item>
-                  {activeProject && (
-                    <Menu.Item
-                      key='new-project-chat'
-                      onClick={() => {
-                        const newConvId = `conv-proj-${activeProject!.id}-${Date.now()}`;
-                        addOrgConversation({
-                          id: newConvId,
-                          title: `${activeProject!.name} - Chat`,
-                          type: 'team_execution',
-                          sourceNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
-                          targetNodeId: activeProject!.teamIds?.[0] || activeDept?.id || 'root-ceo',
-                          projectId: activeProject!.id,
-                          teamId: activeProject!.teamIds?.[0],
-                          timestamp: Date.now(),
-                          summary: '',
-                          messages: [],
-                        });
-                        selectConversationInView(newConvId);
-                        setInputPrompt('');
-                      }}
-                    >
-                      {t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })}
-                    </Menu.Item>
-                  )}
-                  {activeTeam && (
-                    <Menu.Item
-                      key='new-team-chat'
-                      onClick={() => {
-                        const newConvId = `conv-team-${activeTeam!.id}-${Date.now()}`;
-                        addOrgConversation({
-                          id: newConvId,
-                          title: `${activeTeam!.name} - Chat`,
-                          type: 'team_execution',
-                          sourceNodeId: activeTeam!.id,
-                          targetNodeId: activeTeam!.id,
-                          teamId: activeTeam!.id,
-                          timestamp: Date.now(),
-                          summary: '',
-                          messages: [],
-                        });
-                        selectConversationInView(newConvId);
-                        setInputPrompt('');
-                      }}
-                    >
-                      {t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })}
-                    </Menu.Item>
-                  )}
-                  {!isCeoChat && activeTargetAgent && (
-                    <Menu.Item
-                      key='new-direct-chat'
-                      onClick={() => {
-                        const isDeptHead = Boolean(
-                          activeDept && activeDept.departmentCeoAgent?.id === currentTargetAgent.id
-                        );
-                        const newConvId = isDeptHead
-                          ? `conv-dept-${activeDept!.id}-${Date.now()}`
-                          : `conv-direct-${currentTargetAgent.id}-${Date.now()}`;
-                        addOrgConversation({
-                          id: newConvId,
-                          title: t('team.organization.newDirectChat', {
-                            defaultValue: 'Chat with {{name}}',
-                            name: currentTargetAgent.name,
-                          }),
-                          type: 'agent_direct',
-                          departmentId: activeDept?.id,
-                          sourceNodeId: activeDept?.id || 'root-ceo',
-                          targetNodeId: isDeptHead ? activeDept!.id : currentTargetAgent.id,
-                          targetAgentId: currentTargetAgent.id,
-                          targetRole: currentTargetAgent.role,
-                          targetAgentName: currentTargetAgent.name,
-                          targetAgentModel: currentTargetAgent.model,
-                          timestamp: Date.now(),
-                          summary: '',
-                          messages: [],
-                        });
-                        selectConversationInView(newConvId);
-                        setInputPrompt('');
-                      }}
-                    >
-                      {t('team.organization.newMessage', { defaultValue: 'New Message' })}
-                    </Menu.Item>
-                  )}
-                </Menu>
-              }
-            >
+            {activeProject ? (
               <Button
                 size='small'
                 type='secondary'
                 icon={<Plus size={13} theme='outline' />}
                 onClick={handleNewConversation}
                 className='!rounded-8px !text-12px'
-                title={
-                  activeProject
-                    ? t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })
-                    : activeTeam
+              >
+                {t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })}
+              </Button>
+            ) : (
+              <Dropdown
+                trigger='click'
+                position='br'
+                droplist={
+                  <Menu>
+                    <Menu.Item key='new-ceo-chat' onClick={handleNewConversation}>
+                      {t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })}
+                    </Menu.Item>
+                    {activeTeam && (
+                      <Menu.Item
+                        key='new-team-chat'
+                        onClick={() => {
+                          const newConvId = `conv-team-${activeTeam!.id}-${Date.now()}`;
+                          addOrgConversation({
+                            id: newConvId,
+                            title: `${activeTeam!.name} - Chat`,
+                            type: 'team_execution',
+                            sourceNodeId: activeTeam!.id,
+                            targetNodeId: activeTeam!.id,
+                            teamId: activeTeam!.id,
+                            timestamp: Date.now(),
+                            summary: '',
+                            messages: [],
+                          });
+                          selectConversationInView(newConvId);
+                          setInputPrompt('');
+                        }}
+                      >
+                        {t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })}
+                      </Menu.Item>
+                    )}
+                    {!isCeoChat && activeTargetAgent && (
+                      <Menu.Item
+                        key='new-direct-chat'
+                        onClick={() => {
+                          const isDeptHead = Boolean(
+                            activeDept && activeDept.departmentCeoAgent?.id === currentTargetAgent.id
+                          );
+                          const newConvId = isDeptHead
+                            ? `conv-dept-${activeDept!.id}-${Date.now()}`
+                            : `conv-direct-${currentTargetAgent.id}-${Date.now()}`;
+                          addOrgConversation({
+                            id: newConvId,
+                            title: t('team.organization.newDirectChat', {
+                              defaultValue: 'Chat with {{name}}',
+                              name: currentTargetAgent.name,
+                            }),
+                            type: 'agent_direct',
+                            departmentId: activeDept?.id,
+                            sourceNodeId: activeDept?.id || 'root-ceo',
+                            targetNodeId: isDeptHead ? activeDept!.id : currentTargetAgent.id,
+                            targetAgentId: currentTargetAgent.id,
+                            targetRole: currentTargetAgent.role,
+                            targetAgentName: currentTargetAgent.name,
+                            targetAgentModel: currentTargetAgent.model,
+                            timestamp: Date.now(),
+                            summary: '',
+                            messages: [],
+                          });
+                          selectConversationInView(newConvId);
+                          setInputPrompt('');
+                        }}
+                      >
+                        {t('team.organization.newMessage', { defaultValue: 'New Message' })}
+                      </Menu.Item>
+                    )}
+                  </Menu>
+                }
+              >
+                <Button
+                  size='small'
+                  type='secondary'
+                  icon={<Plus size={13} theme='outline' />}
+                  onClick={handleNewConversation}
+                  className='!rounded-8px !text-12px'
+                  title={
+                    activeTeam
                       ? t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })
                       : !isCeoChat && activeTargetAgent
                         ? t('team.organization.newMessage', { defaultValue: 'New Message' })
                         : t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })
-                }
-                aria-label={
-                  activeProject
-                    ? t('team.organization.newProjectChat', { defaultValue: 'New Project Chat' })
-                    : activeTeam
+                  }
+                  aria-label={
+                    activeTeam
                       ? t('team.organization.newTeamChat', { defaultValue: 'New Team Chat' })
                       : !isCeoChat && activeTargetAgent
                         ? t('team.organization.newMessage', { defaultValue: 'New Message' })
                         : t('team.organization.newCeoChat', { defaultValue: 'New CEO Chat' })
-                }
-              />
-            </Dropdown>
+                  }
+                />
+              </Dropdown>
+            )}
 
             <OrgChatHistoryPopover
               conversations={
@@ -2384,7 +2323,9 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                 aria-label={t('team.organization.autoApprovePermissionsTitle', {
                   defaultValue: 'Auto-approve agent tool permissions',
                 })}
-              />
+              >
+                {activeProject && t('agentMode.permission', { defaultValue: 'Permission' })}
+              </Button>
             </Popover>
 
             <Button

@@ -13,6 +13,7 @@ import { extensions as extensionsIpc, type IExtensionSettingsTab } from '@/commo
 // flooding the backend. We share a single in-flight request and a single cached
 // result, refreshed only when extensions.state-changed fires.
 let cachedTabs: IExtensionSettingsTab[] | null = null;
+let tabsError = false;
 let inflight: Promise<IExtensionSettingsTab[]> | null = null;
 const subscribers = new Set<(tabs: IExtensionSettingsTab[]) => void>();
 let stateChangedUnsubscribe: (() => void) | null = null;
@@ -29,13 +30,16 @@ function fetchTabs(): Promise<IExtensionSettingsTab[]> {
   inflight = extensionsIpc.getSettingsTabs
     .invoke()
     .then((tabs) => {
+      tabsError = false;
       const result = tabs ?? [];
       notifySubscribers(result);
       return result;
     })
     .catch((err) => {
       console.error('[useExtensionSettingsTabs] Failed to load tabs:', err);
-      const result: IExtensionSettingsTab[] = cachedTabs ?? [];
+      tabsError = true;
+      const result = cachedTabs ?? [];
+      notifySubscribers(result);
       return result;
     })
     .finally(() => {
@@ -56,10 +60,15 @@ function ensureStateListener(): void {
  * One request per session, cached across all consumers, refreshed on
  * extensions.state-changed events.
  */
-export function useExtensionSettingsTabs(): IExtensionSettingsTab[] {
-  const [tabs, setTabs] = useState<IExtensionSettingsTab[]>(() => cachedTabs ?? []);
+export function useExtensionSettingsTabsState() {
+  const [state, setState] = useState(() => ({
+    tabs: cachedTabs ?? [],
+    loading: cachedTabs === null,
+    error: tabsError,
+  }));
 
   useEffect(() => {
+    const setTabs = (tabs: IExtensionSettingsTab[]) => setState({ tabs, loading: false, error: tabsError });
     subscribers.add(setTabs);
     ensureStateListener();
 
@@ -75,5 +84,9 @@ export function useExtensionSettingsTabs(): IExtensionSettingsTab[] {
     };
   }, []);
 
-  return tabs;
+  return { ...state, retry: fetchTabs };
+}
+
+export function useExtensionSettingsTabs(): IExtensionSettingsTab[] {
+  return useExtensionSettingsTabsState().tabs;
 }

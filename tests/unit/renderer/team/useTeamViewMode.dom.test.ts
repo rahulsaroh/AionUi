@@ -5,7 +5,7 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, test } from 'vitest';
-import { useTeamViewMode } from '@/renderer/pages/team/hooks/useTeamViewMode';
+import { resetTeamViewMode, useTeamViewMode } from '@/renderer/pages/team/hooks/useTeamViewMode';
 
 beforeEach(() => localStorage.clear());
 
@@ -19,4 +19,15 @@ test('persists board selection', () => {
   const { result } = renderHook(() => useTeamViewMode('t1'));
   act(() => result.current[1]('board'));
   expect(localStorage.getItem('team-view-mode-t1')).toBe('board');
+});
+
+test('reopens only the failed team in parallel mode after a retry', () => {
+  localStorage.setItem('team-view-mode-t1', 'single');
+  localStorage.setItem('team-view-mode-t2', 'board');
+
+  resetTeamViewMode('t1');
+
+  const { result } = renderHook(() => useTeamViewMode('t1'));
+  expect(result.current[0]).toBe('parallel');
+  expect(localStorage.getItem('team-view-mode-t2')).toBe('board');
 });

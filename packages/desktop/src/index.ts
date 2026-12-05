@@ -852,6 +852,23 @@ const handleAppReady = async (): Promise<void> => {
     console.error('[DesktopControl] Failed to start bridge:', error);
   }
 
+  // Start authenticated localhost bridge for Organization MCP before backend startup
+  // so aioncore and spawned CLI agents inherit the live port and bearer token.
+  try {
+    const { startOrgBridgeServer, stopOrgBridgeServer } =
+      await import('./process/resources/builtinMcp/orgBridgeServer');
+    const orgBridge = await startOrgBridgeServer();
+    process.env.AIONUI_ORG_BRIDGE_PORT = String(orgBridge.port);
+    process.env.AIONUI_ORG_BRIDGE_TOKEN = orgBridge.token;
+    console.log(`[OrgBridge] Bridge listening on 127.0.0.1:${orgBridge.port} (token required)`);
+    app.once('will-quit', () => {
+      void stopOrgBridgeServer();
+    });
+    mark('orgBridge');
+  } catch (error) {
+    console.error('[OrgBridge] Failed to start bridge:', error);
+  }
+
   const debugBackendStartupFailure = resolveDebugBackendStartupFailure();
   if (debugBackendStartupFailure) {
     applyDebugBackendStartupFailure(debugBackendStartupFailure);

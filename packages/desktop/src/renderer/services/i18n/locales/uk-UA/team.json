@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Перенести в робочу область",
+  "moveToWorkplacePrompt": "Перенести команду та пов’язані чати? Файли залишаться в поточній папці.",
+  "moveToWorkplaceFailed": "Не вдалося перенести команду. Перевірте пов’язані чати.",
+  "transferFilesRetained": "Перенесення збережено. Вихідні файли залишилися в {{folders}}.",
+  "routeNotFound": "Команду не знайдено.",
+  "pipelineRuns": "Запуски конвеєра",
+  "pipelineEmpty": "Запусків конвеєра ще немає.",
+  "pipelineNotFound": "Запуск конвеєра не знайдено.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "ÐšÐ¾Ð¼Ð°Ð½Ð´Ð¸",

@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "ワークプレイスに移動",
+  "moveToWorkplacePrompt": "このチームと関連チャットを移動しますか？ファイルは現在のフォルダーに残ります。",
+  "moveToWorkplaceFailed": "チームを移動できませんでした。関連チャットを確認してください。",
+  "transferFilesRetained": "移動を保存しました。元のファイルは {{folders}} に残っています。",
+  "routeNotFound": "チームが見つかりません。",
+  "pipelineRuns": "パイプライン実行",
+  "pipelineEmpty": "パイプラインの実行履歴はありません。",
+  "pipelineNotFound": "パイプラインの実行が見つかりません。",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Teams",

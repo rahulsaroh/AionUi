@@ -19,7 +19,7 @@ import type {
   OrgTeamNode,
 } from '@/types/organization';
 import { createProjectBackendTeam } from './orgBackendTeam';
-import { commitOrganizationImport, getOrgStoreSnapshot } from './useOrgStore';
+import { commitOrganizationImport, getOrganizationProject, getOrgStoreSnapshot } from './useOrgStore';
 import { addProjectMemberSource, createDepartmentShell, normalizeOrgProject } from '../utils/orgCoherence';
 import { getDefaultDeptPath, joinOrgPath, sanitizeFolderName, validateOrgFolder } from '../utils/orgPathUtils';
 
@@ -58,8 +58,48 @@ export type MoveToOrgResult = {
   movedConversationIds: string[];
   workspacePath?: string | null;
   status: 'active' | 'dormant';
+  pendingFileMoves?: string[];
 };
 
+type WorkspaceMove = { sourcePath: string; targetPath: string };
+
+async function finishFileMoves(moves: WorkspaceMove[]): Promise<string[]> {
+  const pending: string[] = [];
+  for (const move of moves) {
+    try {
+      const result = await ipcBridge.fs.transferWorkspaceFiles.invoke({ ...move, operation: 'move' });
+      if (result?.success === false) pending.push(move.sourcePath);
+    } catch (error) {
+      console.warn('[moveWorkplaceToOrg] Files were copied, but the original folder could not be cleaned up:', error);
+      pending.push(move.sourcePath);
+    }
+  }
+  return pending;
+}
+
+function stableTransferId(source: string): string {
+  const path = source.trim().replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < path.length; i++) hash = Math.imul(hash ^ path.charCodeAt(i), 16777619);
+  return (hash >>> 0).toString(36);
+}
+
+async function loadFullConversationHistory(id: string): Promise<TMessage[]> {
+  const pages: TMessage[][] = [];
+  const cursors = new Set<string>();
+  let before: string | undefined;
+  for (;;) {
+    const page = await ipcBridge.database.getConversationMessages.invoke({ conversation_id: id, limit: 200, before });
+    if (!page || !Array.isArray(page.items)) throw new Error('Could not read source conversation history.');
+    pages.push(page.items);
+    if (!page.has_more_before) break;
+    const cursor = page.oldest_cursor;
+    if (!cursor || cursors.has(cursor)) throw new Error('The source history cursor did not advance.');
+    cursors.add(cursor);
+    before = cursor;
+  }
+  return pages.reverse().flat();
+}
 function pathsEqual(a: string, b: string): boolean {
   const normA = a
     .trim()
@@ -150,6 +190,7 @@ async function resolveAndTransferWorkspace(params: {
   department: OrgDepartmentNode;
   masterRoot: string | null;
   fileTransferMode: FileTransferChoice;
+  pendingMoves: WorkspaceMove[];
 }): Promise<{ workspacePath: string | null; status: 'active' | 'dormant'; note?: string }> {
   const source = params.sourceWorkspace?.trim() || '';
   const requested = params.requestedWorkspace?.trim() || '';
@@ -177,11 +218,10 @@ async function resolveAndTransferWorkspace(params: {
 
   const finalPath = validation.resolvedPath;
   if (source && !pathsEqual(source, finalPath) && params.fileTransferMode !== 'none') {
-    await ipcBridge.fs.transferWorkspaceFiles.invoke({
-      sourcePath: source,
-      targetPath: finalPath,
-      operation: params.fileTransferMode === 'move' ? 'move' : 'copy',
-    });
+    const move = { sourcePath: source, targetPath: finalPath };
+    const result = await ipcBridge.fs.transferWorkspaceFiles.invoke({ ...move, operation: 'copy' });
+    if (result?.success === false) throw new Error('Could not copy the workspace.');
+    if (params.fileTransferMode === 'move') params.pendingMoves.push(move);
   }
 
   return { workspacePath: finalPath, status: 'active' };
@@ -347,12 +387,14 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
   });
 
   const fileTransferMode: FileTransferChoice = params.fileTransferMode ?? 'copy';
+  const pendingMoves: WorkspaceMove[] = [];
   const workspaceResult = await resolveAndTransferWorkspace({
     sourceWorkspace: params.team.workspace,
     requestedWorkspace: params.targetWorkspace,
     department,
     masterRoot,
     fileTransferMode,
+    pendingMoves,
   });
 
   const allSourceTeams: Array<{ team: TTeam; isRoot: boolean; resolvedWorkspace: string | null }> = [
@@ -379,11 +421,10 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
             sanitizeFolderName(subTeam.name)
           );
           if (fileTransferMode !== 'none') {
-            await ipcBridge.fs.transferWorkspaceFiles.invoke({
-              sourcePath: subTeam.workspace,
-              targetPath: fallbackSubPath,
-              operation: fileTransferMode === 'move' ? 'move' : 'copy',
-            });
+            const move = { sourcePath: subTeam.workspace, targetPath: fallbackSubPath };
+            const result = await ipcBridge.fs.transferWorkspaceFiles.invoke({ ...move, operation: 'copy' });
+            if (result?.success === false) throw new Error('Could not copy the sub-team workspace.');
+            if (fileTransferMode === 'move') pendingMoves.push(move);
           }
           subWorkspace = fallbackSubPath;
         }
@@ -399,18 +440,6 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
   for (const entry of allSourceTeams) {
     const displayName = entry.isRoot ? targetName : entry.team.name;
     const desc = entry.isRoot ? (params.description ?? entry.team.description) : entry.team.description;
-
-    // Update the backend team record so it carries the Organization mode and updated workspace/name.
-    await ipcBridge.team.updateTeam.invoke({
-      id: entry.team.id,
-      ...(displayName !== entry.team.name ? { name: displayName } : {}),
-      ...(entry.resolvedWorkspace && entry.resolvedWorkspace !== entry.team.workspace
-        ? { workspace: entry.resolvedWorkspace }
-        : {}),
-      ...(desc !== undefined && desc !== entry.team.description ? { description: desc } : {}),
-      parent_id: null,
-      mode: 'organization',
-    });
 
     const { orgTeam, members } = buildOrgTeamFromWorkplaceTeam({
       team: entry.team,
@@ -481,12 +510,47 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
     createdProject = normalizeOrgProject(project);
   }
 
-  await commitOrganizationImport({
-    newDepartment: isNew ? department : undefined,
-    addedTeams,
-    addedProjects: createdProject ? [createdProject] : undefined,
-    addedMembers,
-  });
+  const updatedTeams: TTeam[] = [];
+  try {
+    for (const entry of allSourceTeams) {
+      const displayName = entry.isRoot ? targetName : entry.team.name;
+      const desc = entry.isRoot ? (params.description ?? entry.team.description) : entry.team.description;
+      await ipcBridge.team.updateTeam.invoke({
+        id: entry.team.id,
+        ...(displayName !== entry.team.name ? { name: displayName } : {}),
+        ...(entry.resolvedWorkspace && entry.resolvedWorkspace !== entry.team.workspace
+          ? { workspace: entry.resolvedWorkspace }
+          : {}),
+        ...(desc !== undefined && desc !== entry.team.description ? { description: desc } : {}),
+        parent_id: null,
+        mode: 'organization',
+      });
+      updatedTeams.push(entry.team);
+    }
+    await commitOrganizationImport({
+      newDepartment: isNew ? department : undefined,
+      addedTeams,
+      addedProjects: createdProject ? [createdProject] : undefined,
+      addedMembers,
+    });
+  } catch (error) {
+    for (const original of updatedTeams.reverse()) {
+      await ipcBridge.team.updateTeam
+        .invoke({
+          id: original.id,
+          name: original.name,
+          workspace: original.workspace,
+          parent_id: original.parentId ?? null,
+          description: original.description ?? '',
+          mode: original.mode ?? 'workplace',
+        })
+        .catch((rollbackError) =>
+          console.error('[moveWorkplaceToOrg] Could not restore a source team:', rollbackError)
+        );
+    }
+    throw error;
+  }
+  const pendingFileMoves = await finishFileMoves(pendingMoves);
 
   // Best-effort handbook creation for moved members so Organization runtime can inject them cleanly.
   for (const member of addedMembers) {
@@ -506,6 +570,7 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
     orgTeamId: rootOrgTeam.id,
     orgProjectId: createdProject?.id,
     movedTeamIds,
+    pendingFileMoves,
     movedConversationIds: [],
     workspacePath: workspaceResult.workspacePath,
     status: workspaceResult.status,
@@ -529,37 +594,23 @@ export async function moveWorkplaceProjectToOrg(params: MoveWorkplaceProjectPara
   });
 
   const fileTransferMode: FileTransferChoice = params.fileTransferMode ?? 'copy';
+  const pendingMoves: WorkspaceMove[] = [];
   const workspaceResult = await resolveAndTransferWorkspace({
     sourceWorkspace: params.sourceWorkspace,
     requestedWorkspace: params.targetWorkspace,
     department,
     masterRoot,
     fileTransferMode,
+    pendingMoves,
   });
 
-  let backendTeamId: string | undefined;
-  if (workspaceResult.workspacePath && masterRoot) {
-    try {
-      backendTeamId = await createProjectBackendTeam({
-        name: projectName,
-        workspacePath: workspaceResult.workspacePath,
-        description: params.description?.trim() || undefined,
-        masterRoot,
-        userId: params.userId ?? 'system_default_user',
-      });
-    } catch (err) {
-      console.warn('[moveWorkplaceProjectToOrg] Backend team initialization skipped:', err);
-    }
-  }
-
   const now = Date.now();
-  const orgProjectId = `proj-${now}-${Math.random().toString(36).slice(2, 6)}`;
+  const orgProjectId = 'proj-wp-' + stableTransferId(params.sourceWorkspace || projectName);
   const orgProject = normalizeOrgProject({
     id: orgProjectId,
     name: projectName,
     departmentId: department.id,
     teamIds: [],
-    backendTeamId,
     description: params.description?.trim() || undefined,
     goal: params.description?.trim() || undefined,
     path: workspaceResult.workspacePath || undefined,
@@ -581,20 +632,8 @@ export async function moveWorkplaceProjectToOrg(params: MoveWorkplaceProjectPara
   const removeFromWorkplace = params.removeFromWorkplace !== false;
 
   for (const conv of params.conversations) {
-    let messages: OrgConversationMessage[] = [];
-    try {
-      const page = await ipcBridge.database.getConversationMessages.invoke({
-        conversation_id: conv.id,
-        limit: 200,
-      });
-      if (page?.items?.length) {
-        messages = mapMessagesToOrgMessages(page.items, targetAgent.name);
-      }
-    } catch (err) {
-      console.warn('[moveWorkplaceProjectToOrg] Failed to load messages for conversation:', conv.id, err);
-    }
-
-    const orgConvId = `conv-wp-${conv.id}-${now}`;
+    const messages = mapMessagesToOrgMessages(await loadFullConversationHistory(conv.id), targetAgent.name);
+    const orgConvId = 'conv-wp-' + conv.id;
     importedConversations.push({
       id: orgConvId,
       title: conv.name || projectName,
@@ -615,29 +654,56 @@ export async function moveWorkplaceProjectToOrg(params: MoveWorkplaceProjectPara
       createdAt: conv.created_at || now,
       updatedAt: conv.modified_at || now,
     });
+  }
 
-    if (removeFromWorkplace) {
-      await ipcBridge.conversation.update.invoke({
+  const existingProject = getOrganizationProject(orgProjectId);
+  let backendTeamId = existingProject?.backendTeamId;
+  let newBackendTeam = false;
+  if (!backendTeamId && workspaceResult.workspacePath && masterRoot) {
+    try {
+      backendTeamId = await createProjectBackendTeam({
+        name: projectName,
+        workspacePath: workspaceResult.workspacePath,
+        description: params.description?.trim() || undefined,
+        masterRoot,
+        userId: params.userId ?? 'system_default_user',
+      });
+      newBackendTeam = true;
+    } catch (error) {
+      if (removeFromWorkplace) throw error;
+      console.warn('[moveWorkplaceToOrg] The copied project does not have a native runtime:', error);
+    }
+  }
+  try {
+    await commitOrganizationImport({
+      newDepartment: isNew ? department : undefined,
+      addedProjects: [{ ...orgProject, backendTeamId }],
+      addedConversations: importedConversations,
+    });
+  } catch (error) {
+    if (newBackendTeam && backendTeamId) await ipcBridge.team.remove.invoke({ id: backendTeamId }).catch(console.error);
+    throw error;
+  }
+
+  if (removeFromWorkplace) {
+    for (const conv of params.conversations) {
+      const updated = await ipcBridge.conversation.update.invoke({
         id: conv.id,
         updates: {
           extra: {
             mode: 'organization',
-            orgConversationId: orgConvId,
+            orgConversationId: 'conv-wp-' + conv.id,
             ...(workspaceResult.workspacePath ? { workspace: workspaceResult.workspacePath } : {}),
           } as Partial<TChatConversation['extra']>,
-        } as Partial<TChatConversation>,
+        },
         merge_extra: true,
       });
+      if (!updated)
+        throw new Error('The Organization copy was saved, but a source chat could not be moved. Retry the move.');
       movedConversationIds.push(conv.id);
     }
   }
-
-  await commitOrganizationImport({
-    newDepartment: isNew ? department : undefined,
-    addedProjects: [orgProject],
-    addedConversations: importedConversations,
-  });
-
+  const pendingFileMoves = await finishFileMoves(pendingMoves);
   if (removeFromWorkplace && movedConversationIds.length > 0) {
     emitter.emit('chat.history.refresh');
   }
@@ -647,6 +713,7 @@ export async function moveWorkplaceProjectToOrg(params: MoveWorkplaceProjectPara
     orgProjectId: orgProject.id,
     movedTeamIds: [],
     movedConversationIds,
+    pendingFileMoves,
     workspacePath: workspaceResult.workspacePath,
     status: workspaceResult.status,
   };

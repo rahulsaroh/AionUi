@@ -1,11 +1,13 @@
 import React, { Suspense, useEffect } from 'react';
-import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import AppLoader from '@renderer/components/layout/AppLoader';
 import DocumentTitle from '@renderer/components/layout/DocumentTitle';
 import { useCrossSessionRateLimitNotice } from '@/renderer/hooks/system/useCrossSessionRateLimitNotice';
 import { useAuth } from '@renderer/hooks/context/AuthContext';
 import { TEAM_MODE_ENABLED } from '@/common/config/constants';
 import { routeLoaders, scheduleIdleRoutePreloads } from '@/renderer/utils/navigation';
+import { resetTeamViewMode } from '@/renderer/pages/team/hooks/useTeamViewMode';
 const Conversation = React.lazy(routeLoaders.conversation);
 const Guid = React.lazy(routeLoaders.guid);
 const AgentSettings = React.lazy(routeLoaders.settingsAgent);
@@ -36,11 +38,13 @@ const RememberedRulesSettings = React.lazy(routeLoaders.settingsRules);
 
 import { Button } from '@arco-design/web-react';
 
-class RouteErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { hasError: boolean; error: Error | null }
-> {
-  constructor(props: { children: React.ReactNode }) {
+type RouteErrorBoundaryProps = {
+  children: React.ReactNode;
+  retry?: { label: string; prepare: () => void };
+};
+
+class RouteErrorBoundary extends React.Component<RouteErrorBoundaryProps, { hasError: boolean; error: Error | null }> {
+  constructor(props: RouteErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null };
   }
@@ -50,26 +54,40 @@ class RouteErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error('[Router] Uncaught render error in route:', error, errorInfo);
+    console.error('[Router] Uncaught render error in route:', error.stack ?? error.message, errorInfo.componentStack);
   }
 
   render() {
     if (this.state.hasError) {
+      const { retry } = this.props;
       return (
         <div className='flex flex-col items-center justify-center h-full p-24px text-center'>
           <div className='text-18px font-600 mb-8px text-t-primary'>Something went wrong loading this page</div>
           <div className='text-13px text-t-secondary max-w-500px mb-16px font-mono bg-fill-2 p-12px rounded-6px'>
             {this.state.error?.message || 'Unknown error'}
           </div>
-          <Button
-            type='primary'
-            onClick={() => {
-              this.setState({ hasError: false, error: null });
-              window.location.hash = '#/guid';
-            }}
-          >
-            Return to Home
-          </Button>
+          <div className='flex items-center gap-8px'>
+            {retry && (
+              <Button
+                type='primary'
+                onClick={() => {
+                  retry.prepare();
+                  this.setState({ hasError: false, error: null });
+                }}
+              >
+                {retry.label}
+              </Button>
+            )}
+            <Button
+              type={retry ? 'secondary' : 'primary'}
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.hash = '#/guid';
+              }}
+            >
+              Return to Home
+            </Button>
+          </div>
         </div>
       );
     }
@@ -84,6 +102,21 @@ const withRouteFallback = (Component: React.LazyExoticComponent<React.ComponentT
     </Suspense>
   </RouteErrorBoundary>
 );
+
+const TeamRoute: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const { t } = useTranslation();
+  return (
+    <RouteErrorBoundary
+      key={id}
+      retry={id ? { label: t('common.retry'), prepare: () => resetTeamViewMode(id) } : undefined}
+    >
+      <Suspense fallback={<AppLoader />}>
+        <TeamIndex />
+      </Suspense>
+    </RouteErrorBoundary>
+  );
+};
 
 /**
  * Legacy `/settings/capabilities?tab=tools` deep links now map to the standalone
@@ -134,10 +167,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route index element={<Navigate to='/guid' replace />} />
           <Route path='/guid' element={withRouteFallback(Guid)} />
           <Route path='/conversation/:id' element={withRouteFallback(Conversation)} />
-          <Route
-            path='/team/:id'
-            element={TEAM_MODE_ENABLED ? withRouteFallback(TeamIndex) : <Navigate to='/guid' replace />}
-          />
+          <Route path='/team/:id' element={TEAM_MODE_ENABLED ? <TeamRoute /> : <Navigate to='/guid' replace />} />
           <Route
             path='/organization'
             element={TEAM_MODE_ENABLED ? withRouteFallback(OrganizationCanvasView) : <Navigate to='/guid' replace />}
@@ -149,6 +179,7 @@ const PanelRoute: React.FC<{ layout: React.ReactElement }> = ({ layout }) => {
           <Route path='/today' element={withRouteFallback(TodayPage)} />
           <Route path='/settings/rules' element={withRouteFallback(RememberedRulesSettings)} />
           <Route path='/settings/model' element={withRouteFallback(ModeSettings)} />
+          <Route path='/settings/gemini' element={<Navigate to='/settings/agent' replace />} />
           <Route path='/settings/gateway' element={withRouteFallback(GatewaySettings)} />
           <Route path='/assistants' element={withRouteFallback(AssistantSettings)} />
           {/* Assistants moved out of Settings to a top-level entry; keep a redirect

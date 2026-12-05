@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "زبانه تنظیمات افزونه پیدا نشد.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -461,6 +462,7 @@
   "fontFamilyLoading": "در حال بارگذاری فونت‌ها…",
   "fontFamilyError": "دسترسی به فونت‌های سیستم ممکن نشد",
   "fontFamilyNoResults": "فونت منطبقی یافت نشد",
+  "showChatTokenUsage": "نمایش مصرف توکن بالای کادر ورودی گفتگو",
   "fontWeightSystemDefault": "پیش‌فرض سیستم",
   "fontWeightLight": "نازک",
   "fontWeightRegular": "معمولی",

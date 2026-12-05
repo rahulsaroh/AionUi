@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import type { OrgConversation, OrgHierarchy, OrgProject } from '@/types/organization';
 
 const teamBackends = vi.hoisted(() => ({ create: vi.fn(), clone: vi.fn() }));
@@ -352,6 +353,66 @@ describe('useOrgStore.openChat', () => {
       { ...makeConversation(), id: 'workplace-conversation', mode: 'workplace' },
       { ...makeConversation(), mode: 'organization' },
     ]);
+  });
+
+  it('observes a route scope change made before the entering view subscribes', async () => {
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const { useOrgStore } = await import('@/renderer/pages/organization/store/useOrgStore');
+    const { result } = renderHook(() => {
+      const { activeScope, setActiveScope } = useOrgStore();
+      useLayoutEffect(() => setActiveScope('workplace'), [setActiveScope]);
+      return activeScope;
+    });
+    expect(result.current).toBe('workplace');
+  });
+
+  it('keeps a delayed Workplace project out of Organization after switching modes', async () => {
+    localStorage.setItem('aionui:active-scope', 'workplace');
+    const { ipcBridge } = await import('@/common');
+    let finish!: (projects: OrgProject[]) => void;
+    vi.mocked(ipcBridge.org.getProjects).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const { result } = await mountStore();
+    act(() => result.current.setActiveScope('organization'));
+    await act(async () => finish([{ ...makeProject(), id: 'wp-delayed', mode: 'workplace' }]));
+    expect(result.current.activeScope).toBe('organization');
+    expect(result.current.projects.map(({ id }) => id)).not.toContain('wp-delayed');
+  });
+
+  it('resets Organization without overwriting Workplace chat history', async () => {
+    const { ipcBridge } = await import('@/common');
+    vi.mocked(ipcBridge.org.loadData).mockResolvedValue(null);
+    localStorage.setItem('aionui:active-scope', 'organization');
+    localStorage.setItem(
+      STORAGE_KEYS.CONVERSATIONS,
+      JSON.stringify([
+        { ...makeConversation(), mode: 'organization' },
+        { ...makeConversation(), id: 'wp-keep', mode: 'workplace' },
+      ])
+    );
+    const { result } = await mountStore();
+    act(() => result.current.resetToDefault());
+    expect(readStoredConversations().map(({ id }) => id)).toEqual(['wp-keep']);
+  });
+
+  it('preserves a Workplace chat recovered from the database when resetting Organization', async () => {
+    const { ipcBridge } = await import('@/common');
+    const workplaceChat = { ...makeConversation(), id: 'wp-from-db', mode: 'workplace' };
+    vi.mocked(ipcBridge.org.loadData).mockImplementation(async (key) =>
+      key === STORAGE_KEYS.CONVERSATIONS
+        ? JSON.stringify([workplaceChat, { ...makeConversation(), mode: 'organization' }])
+        : null
+    );
+    localStorage.setItem('aionui:active-scope', 'organization');
+    const { result } = await mountStore();
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    act(() => result.current.resetToDefault());
+    expect(readStoredConversations()).toEqual([workplaceChat]);
+    vi.mocked(ipcBridge.org.loadData).mockResolvedValue(null);
   });
 
   it('does not replace populated organization departments with an empty backend shell', async () => {

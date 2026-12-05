@@ -26,6 +26,12 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }
 vi.mock('react-router-dom', () => ({
   useParams: () => ({ id: 'c1' }),
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/conversation/c1', search: '', hash: '' }),
+}));
+vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
+  useOrgStore: () => ({ activeScope: 'workplace', setActiveScope: vi.fn() }),
+  getOrganizationBackendTeamIds: () => new Set(),
+  isOrganizationBackendConversation: () => false,
 }));
 vi.mock('@/renderer/pages/conversation/components/ChatConversation', () => ({
   default: () => <div data-testid='chat' />,

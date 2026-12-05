@@ -1,5 +1,6 @@
 import classNames from 'classnames';
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { getStaticRouteMode, rememberWorkplaceRoute } from '@/renderer/utils/navigation';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePreviewContext } from '@renderer/pages/conversation/Preview/context/PreviewContext';
 import { cleanupSiderTooltips, getSiderTooltipProps } from '@renderer/utils/ui/siderTooltip';
@@ -35,19 +36,16 @@ const Sider: React.FC<SiderProps> = ({ onSessionClick, collapsed = false }) => {
   const { activeScope, setActiveScope } = useOrgStore();
   const [isBatchMode, setIsBatchMode] = useState(false);
   const isSettings = pathname.startsWith('/settings');
-  const isOrganizationRoute =
-    pathname.startsWith('/organization') || pathname.startsWith('/today') || pathname.startsWith('/costs');
+  const routeScope = getStaticRouteMode(pathname);
+  const isOrganizationRoute = (routeScope ?? activeScope) === 'organization';
   const lastNonSettingsPathRef = useRef(activeScope === 'organization' ? '/organization' : '/guid');
   const showLogout =
     typeof window !== 'undefined' && !(window as { electronAPI?: unknown }).electronAPI && status === 'authenticated';
 
-  useEffect(() => {
-    if (pathname.startsWith('/settings')) return;
-    const routeScope = isOrganizationRoute ? 'organization' : pathname.startsWith('/guid') ? 'workplace' : null;
-    if (routeScope && activeScope !== routeScope) {
-      setActiveScope(routeScope);
-    }
-  }, [pathname, activeScope, isOrganizationRoute, setActiveScope]);
+  useLayoutEffect(() => {
+    if (routeScope) setActiveScope(routeScope);
+    if (routeScope === 'workplace') rememberWorkplaceRoute(pathname);
+  }, [pathname, routeScope, setActiveScope]);
 
   useEffect(() => {
     if (!pathname.startsWith('/settings')) {

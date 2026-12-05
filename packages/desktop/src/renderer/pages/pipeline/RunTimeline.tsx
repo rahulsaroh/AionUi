@@ -39,7 +39,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({ run, onResume, onRerun
   }, [run.status, run.steps]);
 
   const handleResume = async () => {
-    if (!onResume || resuming) return;
+    if (!onResume || resuming || rerunningStepIndex !== null) return;
     try {
       setResuming(true);
       await onResume(run.id);
@@ -49,7 +49,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({ run, onResume, onRerun
   };
 
   const handleRerun = async (stepIndex: number) => {
-    if (!onRerunStep || rerunningStepIndex !== null) return;
+    if (!onRerunStep || resuming || rerunningStepIndex !== null) return;
     try {
       setRerunningStepIndex(stepIndex);
       await onRerunStep(run.id, stepIndex);
@@ -134,7 +134,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({ run, onResume, onRerun
             type='primary'
             status='default'
             icon={<Play />}
-            disabled={!canResume}
+            disabled={!onResume || !canResume || rerunningStepIndex !== null}
             loading={resuming}
             onClick={handleResume}
             data-testid='btn-resume-run'
@@ -145,7 +145,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({ run, onResume, onRerun
           <Button
             type='outline'
             icon={<Refresh />}
-            disabled={resuming || rerunningStepIndex !== null}
+            disabled={!onRerunStep || resuming || rerunningStepIndex !== null}
             onClick={() => handleRerun(0)}
             data-testid='btn-rerun-all'
           >
@@ -196,6 +196,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({ run, onResume, onRerun
                           type='secondary'
                           icon={<Refresh />}
                           loading={isCurrentRerun}
+                          disabled={!onRerunStep || resuming || rerunningStepIndex !== null}
                           onClick={() => handleRerun(step.stepIndex)}
                           data-testid={`btn-rerun-step-${step.stepIndex}`}
                         >

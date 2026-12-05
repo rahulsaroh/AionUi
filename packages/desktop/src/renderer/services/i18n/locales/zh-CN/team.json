@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "移至工作区",
+  "moveToWorkplacePrompt": "将此团队及其关联的原生聊天移至工作区？文件将保留在原文件夹中。",
+  "moveToWorkplaceFailed": "无法将团队移至工作区。请检查关联的聊天记录后重试。",
+  "transferFilesRetained": "迁移已保存。原始文件仍位于 {{folders}}。",
+  "routeNotFound": "未找到团队。",
+  "pipelineRuns": "流水线运行记录",
+  "pipelineEmpty": "暂无流水线运行记录。",
+  "pipelineNotFound": "未找到流水线运行记录。",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "团队",

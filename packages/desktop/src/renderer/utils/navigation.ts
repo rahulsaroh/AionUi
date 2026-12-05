@@ -33,6 +33,35 @@ export const globalNavigate = (to: string, options?: NavigateOptions): void => {
   navigateRef(to, options);
 };
 
+/** Mode owned by a static route. Entity routes resolve their own ownership. */
+export function getStaticRouteMode(pathname: string): 'workplace' | 'organization' | undefined {
+  if (pathname === '/guid') return 'workplace';
+  if (pathname === '/organization' || pathname === '/today' || pathname === '/costs') return 'organization';
+  return undefined;
+}
+
+const workplaceRouteKey = 'aion:verified-workplace-path';
+
+/** Save a destination only after its route has verified Workplace ownership. */
+export function rememberWorkplaceRoute(path: string): void {
+  try {
+    sessionStorage.setItem(workplaceRouteKey, path);
+  } catch {
+    // The Workplace home is always available if session storage is disabled.
+  }
+}
+
+/** Read the most recent verified Workplace destination for this window. */
+export function getWorkplaceReturnRoute(): string {
+  try {
+    const stored = sessionStorage.getItem(workplaceRouteKey);
+    if (stored && /^\/(guid(?:[?#]|$)|(?:team|conversation)\/[^/]+)/.test(stored)) return stored;
+  } catch {
+    // Fall back to the Workplace home.
+  }
+  return '/guid';
+}
+
 export const routeLoaders = {
   guid: () => import('@renderer/pages/guid'),
   conversation: () => import('@renderer/pages/conversation'),

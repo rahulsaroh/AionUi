@@ -38,6 +38,7 @@ vi.mock('react-router-dom', () => ({
 const openDevTools = vi.fn(() => Promise.resolve());
 vi.mock('@/common', () => ({
   ipcBridge: {
+    org: { onApprovalRequest: vi.fn(() => () => {}) },
     application: {
       openDevTools: { invoke: () => openDevTools() },
       logStream: { on: () => () => {} },

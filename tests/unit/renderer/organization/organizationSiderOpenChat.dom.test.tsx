@@ -233,9 +233,9 @@ describe('OrganizationSiderContent openChat wiring', () => {
     expect(screen.queryByText('Member')).toBeNull();
   });
 
-  it('opens or starts a new department head chat from the explicit header button and menu', () => {
+  it('opens or starts a new department head chat from the department header and menu', () => {
     renderSider();
-    fireEvent.click(screen.getByLabelText('Talk to Department Head: Engineering'));
+    fireEvent.click(screen.getByLabelText('Open chat with Engineering'));
     expect(openChatMock).toHaveBeenCalledWith({ type: 'department_head', id: 'dept-1' });
 
     openChatMock.mockClear();
@@ -265,6 +265,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
       },
     ];
     renderSider();
+    fireEvent.click(screen.getByLabelText('Expand: Chats'));
     expect(screen.getByText('Q4 Roadmap')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Q4 Roadmap'));
     expect(storeState.setSelectedConversationId).toHaveBeenCalledWith('conv-dept-1');
@@ -283,6 +284,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
       },
     ];
     renderSider();
+    fireEvent.click(screen.getByLabelText('Expand: Chats'));
     fireEvent.click(screen.getByLabelText('team.organization.moreActions'));
     fireEvent.click(screen.getByText('common.delete'));
     expect(storeState.deleteOrgConversation).not.toHaveBeenCalled();
@@ -291,7 +293,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
 
   it('opens the project head chat from the project row and selects the project', () => {
     renderSider();
-    fireEvent.click(screen.getByText('Projects'));
+    fireEvent.click(screen.getByLabelText('Projects'));
     fireEvent.click(screen.getByLabelText('Open chat with Project One'));
     expect(openChatMock).toHaveBeenCalledWith({ type: 'project_head', id: 'proj-1' });
     expect(storeState.setSelectedProject).toHaveBeenCalledWith('proj-1');
@@ -299,7 +301,8 @@ describe('OrganizationSiderContent openChat wiring', () => {
 
   it('shows leads first and lets the user reveal and hide their assistants', () => {
     renderSider();
-    fireEvent.click(screen.getByText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('Expand: Core Team'));
     expect(screen.getByText('Lead')).toBeInTheDocument();
     expect(screen.queryByText('Member')).not.toBeInTheDocument();
     const toggle = screen.getByLabelText('team.organization.memberAssistantsLabel');
@@ -309,7 +312,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(toggle);
     expect(screen.queryByText('Member')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Collapse: Core Team')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Collapse: Core Team')).toBeInTheDocument();
     expect(storeState.openTeamChat).not.toHaveBeenCalled();
   });
 
@@ -327,6 +330,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
       timestamp: index + 1,
     }));
     renderSider();
+    fireEvent.click(screen.getByLabelText('Expand: Chats'));
     expect(screen.getByText('First task')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Second task'));
     expect(storeState.setSelectedConversationId).toHaveBeenCalledWith('chat-1');
@@ -335,7 +339,8 @@ describe('OrganizationSiderContent openChat wiring', () => {
 
   it('shows the team roster without offering a new direct member chat', () => {
     renderSider();
-    fireEvent.click(screen.getByText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('Expand: Core Team'));
     fireEvent.click(screen.getByLabelText('team.organization.memberAssistantsLabel'));
     fireEvent.click(screen.getByText('Member'));
     expect(openChatMock).not.toHaveBeenCalled();
@@ -345,8 +350,8 @@ describe('OrganizationSiderContent openChat wiring', () => {
 
   it('does not open a chat when the expand chevron is clicked', () => {
     renderSider();
-    fireEvent.click(screen.getByText('team.organization.teammates'));
-    fireEvent.click(screen.getByLabelText('Collapse'));
+    fireEvent.click(screen.getByLabelText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('Collapse', { selector: 'span[aria-expanded]' }));
     expect(openChatMock).not.toHaveBeenCalled();
   });
 
@@ -368,9 +373,10 @@ describe('OrganizationSiderContent openChat wiring', () => {
     ];
 
     renderSider();
-    fireEvent.click(screen.getByText('Projects'));
+    fireEvent.click(screen.getByLabelText('Projects'));
     expect(screen.getByText('Project One')).toBeInTheDocument();
     expect(screen.queryByText('Member')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Expand: Project One'));
     expect(screen.getByText('Project Kickoff')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Collapse: Project One'));
@@ -388,12 +394,12 @@ describe('OrganizationSiderContent openChat wiring', () => {
     storeState.projects = [];
 
     renderSider();
-    fireEvent.click(screen.getByText('team.organization.teammates'));
-    fireEvent.click(screen.getByLabelText('Collapse'));
-    expect(screen.queryByText('team.organization.noMatchingTeammates')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('team.organization.teammates'));
+    fireEvent.click(screen.getByLabelText('Collapse', { selector: 'span[aria-expanded]' }));
+    expect(screen.queryByText('No teams in this department yet.')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText('Expand'));
-    expect(screen.getByText('team.organization.noMatchingTeammates')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Expand', { selector: 'span[aria-expanded]' }));
+    expect(screen.getByText('No teams in this department yet.')).toBeInTheDocument();
   });
 
   it('does not open a chat when the row menu button or its items are clicked', () => {
@@ -439,7 +445,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
     expect(storeState.setSelectedDepartment).toHaveBeenCalledWith('dept-1');
   });
 
-  it('shows at most 1 Root CEO chat in the sidebar and displays working/stopped status dot', () => {
+  it('shows recent Root CEO chats and displays working/stopped status', () => {
     storeState.selectedDepartmentId = null;
     storeState.selectedTeamId = null;
     storeState.selectedConversationId = 'conv-ceo-2';
@@ -474,7 +480,7 @@ describe('OrganizationSiderContent openChat wiring', () => {
     );
 
     expect(screen.getByText('Active CEO Chat')).toBeInTheDocument();
-    expect(screen.queryByText('Older CEO Chat')).not.toBeInTheDocument();
+    expect(screen.getByText('Older CEO Chat')).toBeInTheDocument();
     expect(screen.queryByText(/Show all/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('chat-working-dot-conv-ceo-2')).toBeInTheDocument();
     expect(screen.queryByTestId('chat-stopped-dot-conv-ceo-2')).not.toBeInTheDocument();

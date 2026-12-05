@@ -3,7 +3,8 @@
  * Copyright 2025 AionUi (aionui.com)
  * SPDX-License-Identifier: Apache-2.0
  */
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import { configService } from '@/common/config/configService';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
@@ -34,10 +35,33 @@ import ContextUsageIndicator, {
 describe('ContextUsageIndicator', () => {
   beforeEach(() => {
     mockLanguage = 'en-US';
+    configService.reset();
   });
 
   it('renders nothing without usage', () => {
     const { container } = render(<ContextUsageIndicator tokenUsage={null} context_limit={1000} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('hides and restores the row in an open chat as the preference changes', () => {
+    const { container } = render(<ContextUsageIndicator tokenUsage={{ total_tokens: 500 }} context_limit={1000} />);
+    expect(container).not.toBeEmptyDOMElement();
+    act(() => configService.setLocal('ui.showChatTokenUsage', false));
+    expect(container).toBeEmptyDOMElement();
+    act(() => configService.setLocal('ui.showChatTokenUsage', true));
+    expect(container).not.toBeEmptyDOMElement();
+  });
+
+  it('starts hidden when the saved preference is disabled', async () => {
+    const fetchSettings = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ 'ui.showChatTokenUsage': false }));
+    try {
+      await configService.initialize();
+    } finally {
+      fetchSettings.mockRestore();
+    }
+    const { container } = render(<ContextUsageIndicator tokenUsage={{ total_tokens: 500 }} context_limit={1000} />);
     expect(container).toBeEmptyDOMElement();
   });
 

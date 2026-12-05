@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "Вкладка настроек расширения не найдена.",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -466,6 +467,7 @@
   "fontFamilyLoading": "Загрузка шрифтов…",
   "fontFamilyError": "Не удалось получить системные шрифты",
   "fontFamilyNoResults": "Нет подходящих шрифтов",
+  "showChatTokenUsage": "Показывать расход токенов над полем ввода чата",
   "fontWeightSystemDefault": "Системный по умолчанию",
   "fontWeightLight": "Тонкий",
   "fontWeightRegular": "Обычный",

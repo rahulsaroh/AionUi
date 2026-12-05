@@ -286,26 +286,74 @@ export function initApplicationBridge(): void {
     }
   });
 
+  ipcBridge.team.getMetadata.provider(async ({ ids }) => {
+    const db = await openBackendDb();
+    if (!db) throw new Error('Team database is unavailable.');
+    try {
+      if (!db.get("SELECT 1 FROM sqlite_master WHERE name = 'aionui_team_metadata'")) return {};
+      const rows = db.get<{ metadata: string }>(
+        "SELECT json_group_object(team_id, json_object('mode', mode, 'parentId', parent_id, 'departmentRole', department_role, 'description', description)) AS metadata FROM aionui_team_metadata WHERE team_id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(ids)
+      );
+      const parsed = JSON.parse(rows?.metadata ?? '{}') as Record<
+        string,
+        {
+          mode: 'organization' | 'workplace' | null;
+          parentId: string | null;
+          departmentRole: string | null;
+          description: string | null;
+        }
+      >;
+      return Object.fromEntries(
+        Object.entries(parsed).map(([id, value]) => [
+          id,
+          {
+            ...(value.mode ? { mode: value.mode } : {}),
+            ...(value.parentId !== null ? { parentId: value.parentId || null } : {}),
+            ...(value.departmentRole !== null ? { departmentRole: value.departmentRole } : {}),
+            ...(value.description !== null ? { description: value.description } : {}),
+          },
+        ])
+      );
+    } finally {
+      db.close();
+    }
+  });
   ipcBridge.team.updateTeam.provider(
     async ({ id, name, workspace, leader_assistant_id, parent_id, department_role, description, mode }) => {
       const db = await openBackendDb();
       if (!db) {
-        if (workspace !== undefined) throw new Error('Team workspace database is unavailable.');
-        return;
+        throw new Error('Team database is unavailable.');
       }
+      let inTransaction = false;
       try {
+        db.run('BEGIN IMMEDIATE');
+        inTransaction = true;
         const now = Date.now();
         const teamRow = db.get<{ folder_id?: string; agents?: string; lead_agent_id?: string }>(
           'SELECT folder_id, agents, lead_agent_id FROM teams WHERE id = ?',
           id
         );
-        if (!teamRow) {
-          if (workspace !== undefined) throw new Error(`Team "${id}" is unavailable for a workspace update.`);
-          return;
-        }
+        if (!teamRow) throw new Error('Team is unavailable.');
 
-        // Note: teams.parent_id and teams.department_role do not exist in the pinned AionCore SQLite schema.
-        // Department links and roles are maintained in the Organization store.
+        if (
+          mode !== undefined ||
+          parent_id !== undefined ||
+          department_role !== undefined ||
+          description !== undefined
+        ) {
+          db.run(
+            'CREATE TABLE IF NOT EXISTS aionui_team_metadata (team_id TEXT PRIMARY KEY, mode TEXT, parent_id TEXT, department_role TEXT, description TEXT)'
+          );
+          db.run('INSERT OR IGNORE INTO aionui_team_metadata (team_id) VALUES (?)', id);
+          if (mode !== undefined) db.run('UPDATE aionui_team_metadata SET mode = ? WHERE team_id = ?', mode, id);
+          if (parent_id !== undefined)
+            db.run('UPDATE aionui_team_metadata SET parent_id = ? WHERE team_id = ?', parent_id ?? '', id);
+          if (department_role !== undefined)
+            db.run('UPDATE aionui_team_metadata SET department_role = ? WHERE team_id = ?', department_role, id);
+          if (description !== undefined)
+            db.run('UPDATE aionui_team_metadata SET description = ? WHERE team_id = ?', description.trim(), id);
+        }
 
         if (mode === 'workplace' || mode === 'organization') {
           const hasTeamModeCol = db.get<{ name: string }>(
@@ -338,10 +386,6 @@ export function initApplicationBridge(): void {
               id
             );
           }
-        }
-
-        if (description !== undefined) {
-          db.run('UPDATE teams SET description = ?, updated_at = ? WHERE id = ?', description.trim(), now, id);
         }
 
         if (workspace !== undefined) {
@@ -418,9 +462,11 @@ export function initApplicationBridge(): void {
             id
           );
         }
+        db.run('COMMIT');
+        inTransaction = false;
       } catch (err) {
-        console.error('[TeamBridge] Failed to update team in database:', err);
-        if (workspace !== undefined) throw err;
+        if (inTransaction) db.run('ROLLBACK');
+        throw err;
       } finally {
         db.close();
       }

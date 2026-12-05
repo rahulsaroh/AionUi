@@ -3,6 +3,7 @@ import type { Theme } from '@/common/theme/types';
 export type ConfigKeyMap = {
   language: string;
   'ui.zoomFactor': number | undefined;
+  'ui.showChatTokenUsage': boolean | undefined;
   'ui.fontSize.app': number | undefined;
   'ui.fontSize.chat': number | undefined;
   'ui.fontSize.markdown': number | undefined;

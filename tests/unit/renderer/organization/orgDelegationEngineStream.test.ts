@@ -55,6 +55,62 @@ describe('OrgDelegationEngine responseStream handling', () => {
     vi.spyOn(ipcBridge.database.getConversationMessages, 'invoke').mockResolvedValue({ items: [], total: 0 } as any);
   });
 
+  it.each([
+    { grantAllowsWorkspace: true, succeeds: true },
+    { grantAllowsWorkspace: false, succeeds: false },
+  ])(
+    'uses the project department scope when the main process allows it ($succeeds)',
+    async ({ grantAllowsWorkspace, succeeds }) => {
+      const masterRoot = 'G:\\My Drive\\Life';
+      const departmentRoot = 'C:\\Organization\\App Development';
+      const workspacePath = `${departmentRoot}\\CurrentlyWorking\\AI Browser`;
+      hierarchy.rootCeo.workspacePath = masterRoot;
+      hierarchy.departments = [
+        {
+          id: 'app-development',
+          name: 'App Development',
+          parentDepartmentId: null,
+          departmentCeoAgent: hierarchy.rootCeo.ceoAgent,
+          teams: [],
+          linkedProjects: [],
+          status: 'idle',
+          lastActiveAt: null,
+          workspacePath: departmentRoot,
+        },
+      ];
+      engine = new OrgDelegationEngine(hierarchy, undefined, undefined, undefined, {
+        projects: [
+          {
+            id: 'project-1',
+            name: 'AI Browser',
+            departmentId: 'app-development',
+            teamIds: [],
+            status: 'active',
+            workspacePath,
+          },
+        ],
+      });
+      vi.spyOn(ipcBridge.org, 'assertWithinScope').mockImplementation(async (target, root) => ({
+        allowed: grantAllowsWorkspace && root === departmentRoot,
+        resolved: target,
+      }));
+
+      const reply = engine.runOrgAgentStep({
+        agent: testAgent,
+        userDirective: 'What is the project folder?',
+        workspacePath,
+        workspaceExplicit: true,
+        projectId: 'project-1',
+      });
+
+      if (succeeds) {
+        await expect(reply).resolves.toContain(`in ${workspacePath}`);
+      } else {
+        await expect(reply).rejects.toThrow('outside the organization root');
+      }
+    }
+  );
+
   it('starts a cloud workspace assignment without taking a blocking checkpoint', async () => {
     hierarchy.rootCeo.workspacePath = '';
     const checkpoint = vi.spyOn(ipcBridge.org, 'createCheckpoint');

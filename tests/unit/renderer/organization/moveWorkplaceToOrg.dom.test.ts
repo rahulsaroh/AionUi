@@ -65,6 +65,7 @@ vi.mock('@/common', () => ({
       getMasterRoot: getMasterRootMock,
       assertWithinScope: assertWithinScopeMock,
       saveProjects: saveProjectsMock,
+      saveFullBundle: vi.fn(async () => true),
       saveData: saveDataMock,
       loadData: vi.fn(async () => null),
       getProjects: vi.fn(async () => []),
@@ -298,27 +299,35 @@ describe('moveWorkplaceToOrg', () => {
   });
 
   describe('moveWorkplaceProjectToOrg', () => {
-    it('moves a Workplace project and its conversation history into an Organization department', async () => {
-      getConversationMessagesMock.mockResolvedValueOnce({
-        items: [
-          {
-            id: 'm1',
-            conversation_id: 'conv-1',
-            type: 'text',
-            position: 'right',
-            content: { content: 'Build the billing module' },
-            created_at: 1001,
-          },
-          {
-            id: 'm2',
-            conversation_id: 'conv-1',
-            type: 'text',
-            position: 'left',
-            content: { content: 'Done! All tests pass.' },
-            created_at: 1002,
-          },
-        ],
-      } as never);
+    it('moves every page of Workplace conversation history into an Organization department', async () => {
+      getConversationMessagesMock
+        .mockResolvedValueOnce({
+          items: [
+            {
+              id: 'm2',
+              conversation_id: 'conv-1',
+              type: 'text',
+              position: 'left',
+              content: { content: 'Done! All tests pass.' },
+              created_at: 1002,
+            },
+          ],
+          has_more_before: true,
+          oldest_cursor: 'older-page',
+        } as never)
+        .mockResolvedValueOnce({
+          items: [
+            {
+              id: 'm1',
+              conversation_id: 'conv-1',
+              type: 'text',
+              position: 'right',
+              content: { content: 'Build the billing module' },
+              created_at: 1001,
+            },
+          ],
+          has_more_before: false,
+        } as never);
 
       const conversations = [
         {
@@ -343,6 +352,11 @@ describe('moveWorkplaceToOrg', () => {
 
       expect(result.departmentId).toBe('dept-eng');
       expect(result.movedConversationIds).toEqual(['conv-1']);
+      expect(getConversationMessagesMock).toHaveBeenNthCalledWith(2, {
+        conversation_id: 'conv-1',
+        limit: 200,
+        before: 'older-page',
+      });
       expect(transferWorkspaceFilesMock).toHaveBeenCalledWith({
         sourcePath: '/workplace/billing-app',
         targetPath: '/company/hq/departments/engineering/billing-app',
@@ -370,6 +384,36 @@ describe('moveWorkplaceToOrg', () => {
       expect(storedConvs).toHaveLength(1);
       expect(storedConvs[0].messages).toHaveLength(2);
       expect(storedConvs[0].projectId).toBe(result.orgProjectId);
+    });
+
+    it('reuses the saved destination after a source chat could not be moved', async () => {
+      conversationUpdateMock.mockResolvedValueOnce(false);
+      const transfer = {
+        projectName: 'Retry App',
+        sourceWorkspace: '/workplace/retry-app',
+        conversations: [
+          {
+            id: 'conv-retry',
+            name: 'Retry Thread',
+            type: 'aionrs',
+            created_at: 1000,
+            modified_at: 2000,
+            extra: { workspace: '/workplace/retry-app' },
+          } as TChatConversation,
+        ],
+        departmentId: 'dept-eng',
+        targetWorkspace: '/company/hq/departments/engineering/retry-app',
+        fileTransferMode: 'move' as const,
+      };
+
+      await expect(moveWorkplaceProjectToOrg(transfer)).rejects.toThrow(/retry the move/i);
+      expect(transferWorkspaceFilesMock).toHaveBeenCalledTimes(1);
+      expect(transferWorkspaceFilesMock).toHaveBeenCalledWith(expect.objectContaining({ operation: 'copy' }));
+
+      const retried = await moveWorkplaceProjectToOrg(transfer);
+      expect(retried.movedConversationIds).toEqual(['conv-retry']);
+      expect(teamCreateMock).toHaveBeenCalledTimes(1);
+      expect(transferWorkspaceFilesMock).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'move' }));
     });
 
     it('keeps Workplace copy intact and still succeeds if backend team creation fails', async () => {

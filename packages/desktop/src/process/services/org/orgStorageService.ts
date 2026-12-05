@@ -726,9 +726,15 @@ export class OrgStorageService {
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
         );
         stmtState.run('root_ceo', JSON.stringify(bundle.hierarchy.rootCeo), now);
+        stmtState.run('aionui:org-hierarchy', JSON.stringify(bundle.hierarchy), now);
+        stmtState.run('aionui:org-members', JSON.stringify(bundle.members), now);
         stmtState.run('cron_jobs', JSON.stringify(bundle.cronJobs || []), now);
         if (bundle.conversations) {
-          stmtState.run('conversations', JSON.stringify(bundle.conversations), now);
+          const conversations = JSON.stringify(bundle.conversations);
+          if (Buffer.byteLength(conversations, 'utf8') > MAX_STORAGE_VALUE_BYTES)
+            throw new Error('Conversation data exceeds the storage limit.');
+          stmtState.run('conversations', conversations, now);
+          stmtState.run('aionui:org-conversations', conversations, now);
         }
         if (bundle.activeScope) {
           stmtState.run('active_scope', bundle.activeScope, now);

@@ -1402,6 +1402,20 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                   const isTeamSelected = selectedTeamId === team.id;
                                   const isTeamExpanded = expandedTeamIds.has(team.id);
                                   const teamMembers = teamRoster(team).filter(memberVisible);
+                                  const assistants = teamMembers.filter((member) => member.role === 'specialist');
+                                  const leads = teamMembers.filter((member) => member.role !== 'specialist');
+                                  const assistantsKey = `${team.id}:assistants`;
+                                  const showAssistants = expandedMemberIds.has(assistantsKey) || Boolean(query);
+                                  const renderTeamMember = (member: OrgAgentMember) =>
+                                    renderMemberThread(
+                                      member,
+                                      chatsWithMember(conversations, member, allAgentMembers, {
+                                        departments: hierarchy.departments,
+                                      }).filter(
+                                        (chat) => chat.messages.length > 0 || chat.id === selectedConversationId
+                                      ),
+                                      team.id
+                                    );
                                   return (
                                     <div key={team.id} className='flex flex-col'>
                                       <SiderTeamRow
@@ -1455,16 +1469,25 @@ export const OrganizationSiderContent: React.FC<OrganizationSiderContentProps> =
                                             </div>
                                           ) : (
                                             <div className='flex flex-col gap-0.5px pl-16px pr-4px py-1px border-l border-[var(--color-border-2)]/20 ml-10px'>
-                                              {teamMembers.map((member) =>
-                                                renderMemberThread(
-                                                  member,
-                                                  chatsWithMember(conversations, member, allAgentMembers, {
-                                                    departments: hierarchy.departments,
-                                                  }).filter(
-                                                    (c) => c.messages.length > 0 || c.id === selectedConversationId
-                                                  ),
-                                                  team.id
-                                                )
+                                              {leads.map(renderTeamMember)}
+                                              {assistants.length > 0 && (
+                                                <>
+                                                  <Button
+                                                    type='text'
+                                                    size='mini'
+                                                    className='self-start'
+                                                    aria-expanded={showAssistants}
+                                                    aria-label={t('team.organization.memberAssistantsLabel', {
+                                                      name: team.teamLeadAgent.name,
+                                                    })}
+                                                    onClick={() => toggleMemberCollapse(assistantsKey)}
+                                                  >
+                                                    {t('team.organization.memberAssistants', {
+                                                      total: assistants.length,
+                                                    })}
+                                                  </Button>
+                                                  {showAssistants && assistants.map(renderTeamMember)}
+                                                </>
                                               )}
                                             </div>
                                           )}

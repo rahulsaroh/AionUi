@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Mover a Workplace",
+  "moveToWorkplacePrompt": "¿Mover el equipo y sus chats vinculados? Los archivos permanecerán en la carpeta actual.",
+  "moveToWorkplaceFailed": "No se pudo mover el equipo. Comprueba los chats vinculados.",
+  "transferFilesRetained": "Transferencia guardada. Los archivos originales siguen en {{folders}}.",
+  "routeNotFound": "No se encontró el equipo.",
+  "pipelineRuns": "Ejecuciones del flujo",
+  "pipelineEmpty": "Aún no hay ejecuciones del flujo.",
+  "pipelineNotFound": "No se encontró la ejecución del flujo.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Equipos",

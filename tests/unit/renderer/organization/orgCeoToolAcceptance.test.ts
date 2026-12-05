@@ -411,6 +411,10 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
       folder: path.join(tempMasterRoot, 'App Builder', 'flutter_app1'),
     });
 
+    const { OrgDelegationEngine } = await import('@/renderer/pages/organization/utils/orgDelegationEngine');
+    const dispatch = vi
+      .spyOn(OrgDelegationEngine.prototype, 'executeDirectMessage')
+      .mockResolvedValueOnce('Task accepted');
     // CEO assigns task targeting the project
     const taskResult = await callTool('assign_task', {
       target: 'App Builder',
@@ -423,6 +427,7 @@ describe('Root CEO Tools Acceptance Tests (Steps 1-7)', () => {
     expect(taskResult.result.dispatched).toBe(true);
     expect(taskResult.result.task).toBe('Add a splash screen to flutter_app1');
     expect(taskResult.result.projectId).toBe(projRes.result.id);
+    expect(dispatch).toHaveBeenCalledOnce();
   });
 
   it('Acceptance Criteria 5: Restarting the app keeps everything created (persistence test)', async () => {

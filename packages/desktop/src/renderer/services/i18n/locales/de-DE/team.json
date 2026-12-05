@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "Nach Workplace verschieben",
+  "moveToWorkplacePrompt": "Team und verknüpfte Chats verschieben? Die Dateien bleiben im aktuellen Ordner.",
+  "moveToWorkplaceFailed": "Das Team konnte nicht verschoben werden. Prüfen Sie die verknüpften Chats.",
+  "transferFilesRetained": "Übertragung gespeichert. Die Originaldateien bleiben in {{folders}}.",
+  "routeNotFound": "Team nicht gefunden.",
+  "pipelineRuns": "Pipeline-Ausführungen",
+  "pipelineEmpty": "Noch keine Pipeline-Ausführungen.",
+  "pipelineNotFound": "Pipeline-Ausführung nicht gefunden.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "Teams",

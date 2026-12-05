@@ -1,4 +1,5 @@
 {
+  "loadFailed": "Unable to load this screen.",
   "send": "Send",
   "cancel": "Cancel",
   "save": "Save",

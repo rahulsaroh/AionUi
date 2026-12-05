@@ -287,7 +287,11 @@ export const MoveToOrgModal: React.FC<MoveToOrgModalProps> = ({ visible, target,
         });
       }
 
-      Message.success(t('team.organization.moveToOrg.success'));
+      if (result.pendingFileMoves?.length) {
+        Message.warning(t('team.transferFilesRetained', { folders: result.pendingFileMoves.join(', ') }));
+      } else {
+        Message.success(t('team.organization.moveToOrg.success'));
+      }
 
       if (openInOrg) {
         setActiveScope('organization');

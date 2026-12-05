@@ -252,7 +252,7 @@ describe('Auto-approve permissions & Queue in OrgChatView', () => {
 
       const settingBtn = screen.getByTitle('Auto-approve agent tool permissions');
       expect(settingBtn).toBeInTheDocument();
-      expect(settingBtn).toHaveTextContent('Permissions');
+      expect(settingBtn).toHaveAccessibleName('Auto-approve agent tool permissions');
 
       // Click to open popover
       act(() => {

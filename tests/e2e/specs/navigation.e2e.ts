@@ -41,7 +41,7 @@ test.describe('Guid Page', () => {
 
 test.describe('Settings Pages', () => {
   const tabs: { tab: SettingsTab; name: string }[] = [
-    { tab: 'gemini', name: 'Gemini Settings' },
+    { tab: 'gemini', name: 'Legacy Gemini Settings redirect' },
     { tab: 'model', name: 'Model Settings' },
     { tab: 'agent', name: 'Agent/ACP Settings' },
     { tab: 'tools', name: 'Tools/MCP Settings' },
@@ -54,7 +54,7 @@ test.describe('Settings Pages', () => {
   for (const { tab, name } of tabs) {
     test(`${name} loads`, async ({ page }) => {
       await goToSettings(page, tab);
-      await expectUrlContains(page, tab);
+      await expectUrlContains(page, tab === 'gemini' ? 'agent' : tab === 'display' ? 'appearance' : tab);
       const body = await page.locator('body').textContent();
       expect(body!.length).toBeGreaterThan(10);
     });

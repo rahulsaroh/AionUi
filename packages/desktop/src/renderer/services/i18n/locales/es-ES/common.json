@@ -1,4 +1,5 @@
 {
+  "loadFailed": "No se pudo cargar esta pantalla.",
   "send": "Enviar",
   "cancel": "Cancelar",
   "save": "Guardar",

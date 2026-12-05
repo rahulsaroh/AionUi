@@ -4,7 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  getOrganizationBackendTeamIds,
+  isOrganizationBackendConversation,
+  useOrgStore,
+} from '@/renderer/pages/organization/store/useOrgStore';
 import { ipcBridge } from '@/common';
+import type { TChatConversation } from '@/common/config/storage';
 import type { IMessageSearchItem } from '@/common/types/team/database';
 import AionModal from '@/renderer/components/base/AionModal';
 import { AionSearchInput } from '@/renderer/components/base';
@@ -305,6 +311,23 @@ const renderQuickJumpIcon = (kind: QuickJumpKind, path: string) => {
   return <MessageOne theme='outline' size='16' className='shrink-0 text-t-secondary' />;
 };
 
+type SearchScope = 'workplace' | 'organization';
+
+function belongsToSearchMode(
+  conversation: TChatConversation,
+  scope: SearchScope,
+  teamModes: ReadonlyMap<string, SearchScope>
+) {
+  const extra = conversation.extra as
+    | { mode?: 'workplace' | 'organization'; team_id?: string; teamId?: string }
+    | undefined;
+  const teamId = extra?.team_id ?? extra?.teamId;
+  if (teamId && teamModes.has(teamId)) return teamModes.get(teamId) === scope;
+  if (extra?.mode) return extra.mode === scope;
+  if (isOrganizationBackendConversation(conversation.id)) return scope === 'organization';
+  return !teamId && scope === 'workplace';
+}
+
 const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
   onSessionClick,
   onConversationSelect,
@@ -315,6 +338,7 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
   renderTrigger,
 }) => {
   const { t, i18n } = useTranslation();
+  const { activeScope } = useOrgStore();
   const navigate = useNavigate();
   const [visible, setVisible] = useState(false);
   const [keyword, setKeyword] = useState('');
@@ -327,7 +351,11 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
   const [recentKeywords, setRecentKeywords] = useState<string[]>([]);
   const [platformFilter, setPlatformFilter] = useState<'all' | 'aionrs' | 'acp' | 'codex'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | '1d' | '7d' | '30d'>('all');
-  const [dynamicTargets, setDynamicTargets] = useState<QuickJumpTarget[]>([]);
+  const [quickTargets, setQuickTargets] = useState<{
+    scope: SearchScope;
+    targets: QuickJumpTarget[];
+    teamModes: Map<string, SearchScope>;
+  }>();
   const [activeQuickIndex, setActiveQuickIndex] = useState(0);
 
   const handleOpen = useCallback(() => {
@@ -528,12 +556,17 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
 
     const loadQuickTargets = async () => {
       const collected: QuickJumpTarget[] = [];
+      const organizationIds = getOrganizationBackendTeamIds();
+      const teamModes = new Map<string, SearchScope>([...organizationIds].map((id) => [id, 'organization']));
 
       try {
         const teams = await ipcBridge.team?.list?.invoke?.({ user_id: 'system_default_user' });
         if (Array.isArray(teams)) {
           for (const team of teams) {
-            if (team?.id && team?.name) {
+            if (!team?.id) continue;
+            const mode = team.mode ?? (organizationIds.has(team.id) ? 'organization' : 'workplace');
+            teamModes.set(team.id, mode);
+            if (team.name && mode === activeScope) {
               collected.push({
                 id: `team:${team.id}`,
                 kind: 'team',
@@ -556,7 +589,8 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
           const seenWorkspaces = new Set<string>();
           for (const conv of list) {
             const workspace = (conv?.extra as { workspace?: string } | undefined)?.workspace;
-            if (!workspace || seenWorkspaces.has(workspace)) continue;
+            if (!workspace || seenWorkspaces.has(workspace) || !belongsToSearchMode(conv, activeScope, teamModes))
+              continue;
             seenWorkspaces.add(workspace);
             const folderName = workspace.split(/[\\/]/).filter(Boolean).pop() || workspace;
             collected.push({
@@ -574,7 +608,7 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
       }
 
       if (!cancelled) {
-        setDynamicTargets(collected);
+        setQuickTargets({ scope: activeScope, targets: collected, teamModes });
       }
     };
 
@@ -582,9 +616,10 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [visible]);
+  }, [visible, activeScope]);
 
   const quickJumpResults = useMemo(() => {
+    const dynamicTargets = quickTargets?.scope === activeScope ? quickTargets.targets : [];
     const allTargets = [...dynamicTargets, ...STATIC_QUICK_JUMP_TARGETS];
     const query = keyword.trim().toLowerCase();
     if (!query) {
@@ -610,7 +645,7 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
           item.keywords.toLowerCase().includes(query)
       )
       .slice(0, 8);
-  }, [dynamicTargets, keyword]);
+  }, [activeScope, quickTargets, keyword]);
 
   useEffect(() => {
     setActiveQuickIndex(0);
@@ -652,7 +687,9 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
   }, [activeQuickIndex, handleQuickJumpClick, keyword, quickJumpResults, visible]);
 
   const displayedItems = useMemo(() => {
+    const teamModes = quickTargets?.scope === activeScope ? quickTargets.teamModes : new Map<string, SearchScope>();
     return items.filter((item) => {
+      if (!belongsToSearchMode(item.conversation, activeScope, teamModes)) return false;
       if (platformFilter !== 'all') {
         const pType = (item.conversation.type || '').toLowerCase();
         if (!pType.includes(platformFilter)) {
@@ -669,7 +706,7 @@ const ConversationSearchPopover: React.FC<ConversationSearchPopoverProps> = ({
       }
       return true;
     });
-  }, [items, platformFilter, dateFilter]);
+  }, [items, platformFilter, dateFilter, activeScope, quickTargets]);
 
   const resultContent = useMemo(() => {
     const quickJumpSection =

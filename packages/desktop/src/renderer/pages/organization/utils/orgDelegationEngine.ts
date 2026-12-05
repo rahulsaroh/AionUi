@@ -841,15 +841,24 @@ export class OrgDelegationEngine {
     const rawWorkspace = opts.workspacePath || this.hierarchy.rootCeo.workspacePath;
     let effectiveWorkspace = rawWorkspace && rawWorkspace !== 'workspace' ? rawWorkspace : '';
 
-    // Path Guard Enforcement: when an organization root is bound, never run an agent
-    // outside it. If the check throws, fail closed (treat as not allowed).
-    // Choice: abort with a clear error for explicitly requested out-of-scope paths
-    // (user/step asked to run there); fall back to allowedRoot only when the path
-    // was inherited/empty so routine work can still proceed inside the org root.
+    // The main process validates the master root and any department folder grant.
+    // An implicit workspace can fall back to the master root when validation fails.
     const allowedRoot = this.hierarchy.rootCeo.workspacePath;
     if (allowedRoot && effectiveWorkspace && effectiveWorkspace !== 'workspace') {
       try {
-        const scopeCheck = await ipcBridge.org.assertWithinScope(effectiveWorkspace, allowedRoot);
+        let scopeCheck = await ipcBridge.org.assertWithinScope(effectiveWorkspace, allowedRoot);
+        if (!scopeCheck.allowed) {
+          const departmentId = this.resolveDepartmentForAgent(opts.agent, opts.projectId);
+          const department = this.hierarchy.departments.find((item) => item.id === departmentId);
+          for (const root of [department?.workspacePath, ...(department?.retainedWorkspacePaths ?? [])]) {
+            if (!root || root === allowedRoot) continue;
+            const departmentCheck = await ipcBridge.org.assertWithinScope(effectiveWorkspace, root);
+            if (departmentCheck.allowed) {
+              scopeCheck = departmentCheck;
+              break;
+            }
+          }
+        }
         if (!scopeCheck.allowed) {
           const reason = scopeCheck.reason || 'path outside allowed root';
           console.warn(

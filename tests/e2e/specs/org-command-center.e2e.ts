@@ -6,6 +6,68 @@
  */
 import { test, expect } from '../fixtures';
 import { createErrorCollector, waitForSettle } from '../helpers';
+import { mkdir } from 'node:fs/promises';
+
+test('Organization shell commands can be allowed once or rejected from the app', async ({
+  electronApp,
+  page,
+}, testInfo) => {
+  const workspace = testInfo.outputPath('workspace');
+  await mkdir(workspace, { recursive: true });
+  await waitForSettle(page);
+  await electronApp.evaluate(({ dialog }, target) => {
+    const showOpenDialog = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = showOpenDialog;
+      return { canceled: false, filePaths: [target] };
+    };
+  }, workspace);
+  const root = await page.evaluate(() => window.electronAPI?.orgPickMasterRoot?.());
+  expect(root).toMatchObject({ success: true });
+
+  const session = await page.evaluate(async (deptWorkspacePath) => {
+    return (await window.electronAPI?.orgGetSessionMcpServer?.({
+      role: 'project_head',
+      deptWorkspacePath,
+      approvalPolicy: 'auto_edit',
+    })) as { transport: { env: Record<string, string> } } | undefined;
+  }, workspace);
+  if (!session) throw new Error('Organization MCP server was unavailable');
+  const { AIONUI_ORG_BRIDGE_PORT: port, AIONUI_ORG_BRIDGE_TOKEN: token } = session.transport.env;
+
+  const runShell = async (command: string) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/org-tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        tool: 'run_shell',
+        args: { command },
+        role: 'project_head',
+        projectFolder: workspace,
+        approvalPolicy: 'auto_edit',
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    return response.json();
+  };
+
+  const dialog = page.getByRole('dialog', { name: 'Command Execution Permission' });
+  const allowed = runShell('echo approved-shell');
+  await expect(dialog.getByText('echo approved-shell', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Allow Once' }).click();
+  await expect(allowed).resolves.toMatchObject({
+    success: true,
+    result: { stdout: expect.stringContaining('approved-shell') },
+  });
+
+  const rejected = runShell('echo rejected-shell');
+  await expect(dialog.getByText('echo rejected-shell', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Reject Once' }).click();
+  await expect(rejected).resolves.toMatchObject({
+    success: false,
+    error: expect.stringContaining('Command requires approval'),
+  });
+});
 
 test.describe('Organization Command Center', () => {
   test('creates goal, tasks, verifies daily/weekly counts, and persists across reload', async ({ page }) => {

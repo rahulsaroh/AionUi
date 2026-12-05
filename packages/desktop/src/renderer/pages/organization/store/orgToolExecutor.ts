@@ -1941,6 +1941,7 @@ export async function executeOrgToolInStore(
             dispatched: succeeded,
             target: agent.id,
             targetName: agent.name,
+            task: enrichedText,
             projectId: matchedProj.id,
             ...(succeeded ? { response, status: 'completed' } : { error: response, status: 'error' }),
           };

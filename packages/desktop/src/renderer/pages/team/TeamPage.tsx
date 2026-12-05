@@ -46,7 +46,6 @@ import TeamActivityView from './activity/TeamActivityView';
 import TeamWarmupOverlay from './components/TeamWarmupOverlay';
 import { useTeamViewMode } from './hooks/useTeamViewMode';
 import { useTeamList } from './hooks/useTeamList';
-import TeamCreateModal from './components/TeamCreateModal';
 import type { ChatFileRef } from '@/common/types/chatFile';
 import { TeamWatchdogToggle, useTeamWatchdog } from './watchdog';
 import { useTeamWarmup, type TeamWarmupMemberState, type TeamWarmupPhase } from './hooks/useTeamWarmup';
@@ -64,7 +63,11 @@ import { setCurrentProject } from '@/renderer/pages/conversation/explorer/curren
 import { setCurrentConversation } from '@/renderer/pages/conversation/explorer/currentConversationStore';
 import { getSnapshotConversationProjectId } from '@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync';
 import { isBackendHttpError } from '@/common/adapter/httpBridge';
-import { getOrganizationBackendTeamIds, useOrgStore } from '@/renderer/pages/organization/store/useOrgStore';
+import {
+  getOrganizationBackendTeamIds,
+  moveOrganizationTeamToWorkplace,
+  useOrgStore,
+} from '@/renderer/pages/organization/store/useOrgStore';
 import { getDescendantTeamIds } from './utils/teamStorage';
 
 const MoveToOrgModal = React.lazy(() => import('@/renderer/pages/organization/move/MoveToOrgModal'));
@@ -507,12 +510,15 @@ const TeamAgentControls: React.FC<{
       )}
       {onToggleFullscreen && (
         <Tooltip content={isFullscreen ? t('team.view.parallel') : t('team.view.single')} position='bottom'>
-          <div
+          <Button
+            type='text'
+            size='mini'
+            aria-label={t(isFullscreen ? 'team.view.parallel' : 'team.view.single')}
             className='shrink-0 flex items-center justify-center leading-none cursor-pointer hover:bg-[var(--fill-3)] p-4px rd-4px text-[color:var(--color-text-3)] hover:text-[color:var(--color-text-1)] transition-colors'
             onClick={() => onToggleFullscreen()}
           >
             {isFullscreen ? <OffScreen size='16' fill='currentColor' /> : <FullScreen size='16' fill='currentColor' />}
-          </div>
+          </Button>
         </Tooltip>
       )}
     </div>
@@ -527,7 +533,6 @@ const AssistantChatSlot: React.FC<{
   organizationTeam: boolean;
   /** 成员身份色（列头名字 / 列身淡底）。 */
   color: string;
-  isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   teamRunView: TeamRunViewState;
   onTeamRunAck: ReturnType<typeof useTeamRunView>['applyAck'];
@@ -549,7 +554,6 @@ const AssistantChatSlot: React.FC<{
     isLeader,
     organizationTeam,
     color,
-    isFullscreen = false,
     onToggleFullscreen,
     teamRunView,
     onTeamRunAck,
@@ -598,7 +602,6 @@ const AssistantChatSlot: React.FC<{
               assistant={assistant}
               team_id={team_id}
               isLeader={isLeader}
-              isFullscreen={isFullscreen}
               onToggleFullscreen={onToggleFullscreen}
               teamRunView={teamRunView}
               onRunStateStale={onRunStateStale}
@@ -654,12 +657,16 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
   const navigate = useNavigate();
   const { mutate: globalMutate } = useSWRConfig();
   const { teams: allTeams, mutate: mutateTeams } = useTeamList();
-  const { activeScope: orgActiveScope, hierarchy: orgHierarchy, projects: orgStoreProjects } = useOrgStore();
-  const [isCreateSubTeamVisible, setIsCreateSubTeamVisible] = useState(false);
+  const {
+    activeScope: orgActiveScope,
+    hierarchy: orgHierarchy,
+    projects: orgStoreProjects,
+    selectedProjectId,
+  } = useOrgStore();
   const [isMoveToOrgVisible, setIsMoveToOrgVisible] = useState(false);
   const isWorkplaceTeam = useMemo(() => {
+    if (team.mode) return team.mode === 'workplace';
     if (orgActiveScope === 'organization') return false;
-    if (team.mode === 'organization') return false;
     return !getOrganizationBackendTeamIds().has(team.id);
   }, [orgActiveScope, team.id, team.mode, orgHierarchy, orgStoreProjects]);
   const descendantSubTeams = useMemo(() => {
@@ -687,7 +694,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
   const activeAssistant = assistants.find((assistant) => assistant.slot_id === activeSlotId);
   const leadAssistant = assistants.find((assistant) => assistant.role === 'leader');
   const teamRun = useTeamRunView(team.id);
-  const watchdog = useTeamWatchdog({ team_id: team.id, teamRun, statusMap, assistants });
+  const watchdog = useTeamWatchdog({ team_id: team.id, teamRun, statusMap, assistants, enabled: !isWorkplaceTeam });
 
   // 进团队 warmup：以团队会话整体就绪为闸门（ensureSession resolve = 全员成功）。遮罩覆盖对话区。
   // runtimeStatus 是各成员逐个的真实唤醒信号，用于遮罩头像的「唤醒中→点亮」及失败态定位。
@@ -822,7 +829,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
 
   useEffect(() => {
     const container = scrollContainerRef.current;
-    if (!container) {
+    if (isSingleView || !container) {
       setShowLeftArrow(false);
       setShowRightArrow(false);
       return;
@@ -837,9 +844,9 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
       window.removeEventListener('resize', updateScrollArrows);
       observer.disconnect();
     };
-    // The parallel viewport is replaced when changing views; adding/removing
-    // slots changes its scroll width without necessarily resizing the viewport.
-  }, [updateScrollArrows, viewMode, assistants.length, team.id]);
+    // The board replaces the chat viewport. Adding or removing slots can
+    // change scroll width without resizing it.
+  }, [updateScrollArrows, isSingleView, viewMode, assistants.length, team.id]);
 
   const handleTabClick = useCallback(
     (slot_id: string) => {
@@ -880,8 +887,6 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
     if (assistants[target]) handleTabClick(assistants[target].slot_id);
   }, [assistants, activeSlotId, handleTabClick]);
 
-  const handleExitFullscreen = useCallback(() => setViewMode('parallel'), [setViewMode]);
-
   // Keyboard navigation: Alt+Left / Alt+Right to cycle through members
   useEffect(() => {
     if (assistants.length <= 1) return;
@@ -905,7 +910,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
 
   // Every time the page mounts, scroll + flash the active tab
   useEffect(() => {
-    if (activeSlotId && assistants.length > 0) {
+    if (!isSingleView && activeSlotId && assistants.length > 0) {
       const timer = setTimeout(() => {
         const el = assistantRefs.current[activeSlotId];
         if (el) {
@@ -960,9 +965,13 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
   }, [warmupPhase, warmupRuntimeStatus]);
 
   const isSingle = isSingleView || assistants.length === 1;
-  const currentAssistant =
-    assistants.find((candidate) => candidate.slot_id === activeSlotId) ?? leadAssistant ?? assistants[0];
+  const currentAssistant = activeAssistant ?? leadAssistant ?? assistants[0];
   const isCurrentLeader = currentAssistant ? currentAssistant.slot_id === leadAssistant?.slot_id : false;
+  const currentAssistantIndex = currentAssistant ? assistants.indexOf(currentAssistant) : -1;
+  const showPreviousMember = isSingleView ? currentAssistantIndex > 0 : showLeftArrow;
+  const showNextMember = isSingleView
+    ? currentAssistantIndex >= 0 && currentAssistantIndex < assistants.length - 1
+    : showRightArrow;
 
   const rightControls =
     isSingle && currentAssistant ? (
@@ -989,11 +998,12 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
         onTabClick={handleTabClick}
         pendingCounts={slotPendingCounts}
         warmingUp={isWarmingUp}
+        organizationTeam={!isWorkplaceTeam}
         failedSlotIds={warmupFailedSlotIds}
         rightSlot={rightControls}
       />
     ),
-    [handleTabClick, slotPendingCounts, isWarmingUp, warmupFailedSlotIds, rightControls]
+    [handleTabClick, slotPendingCounts, isWarmingUp, isWorkplaceTeam, warmupFailedSlotIds, rightControls]
   );
 
   const activeMembersSlot = useMemo(
@@ -1037,37 +1047,38 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
           headerExtra={
             <div className='flex items-center gap-10px'>
               {/* Today's Spend Badge */}
-              {(() => {
-                const todaySpend = getSpendToday(team.id);
-                const spendLabel = todaySpend.hasUnknown
-                  ? `Today: ~${formatCost(todaySpend.totalSpend)}*`
-                  : `Today: ${formatCost(todaySpend.totalSpend)}`;
-                return (
-                  <Tooltip
-                    content={
-                      todaySpend.hasUnknown
-                        ? t('costs.todayTooltipUnknown', {
-                            defaultValue: "Today's estimated spend for this team (*includes unknown CLI agent calls)",
-                          })
-                        : t('costs.todayTooltip', { defaultValue: "Today's total spend for this team" })
-                    }
-                    position='bottom'
-                  >
-                    <Tag
-                      color='arcoblue'
-                      size='small'
-                      icon={<Finance size={12} theme='outline' />}
-                      className='cursor-pointer font-medium'
-                      onClick={() => navigate('/costs')}
+              {!isWorkplaceTeam &&
+                (() => {
+                  const todaySpend = getSpendToday(team.id);
+                  const spendLabel = todaySpend.hasUnknown
+                    ? `Today: ~${formatCost(todaySpend.totalSpend)}*`
+                    : `Today: ${formatCost(todaySpend.totalSpend)}`;
+                  return (
+                    <Tooltip
+                      content={
+                        todaySpend.hasUnknown
+                          ? t('costs.todayTooltipUnknown', {
+                              defaultValue: "Today's estimated spend for this team (*includes unknown CLI agent calls)",
+                            })
+                          : t('costs.todayTooltip', { defaultValue: "Today's total spend for this team" })
+                      }
+                      position='bottom'
                     >
-                      {spendLabel}
-                    </Tag>
-                  </Tooltip>
-                );
-              })()}
+                      <Tag
+                        color='arcoblue'
+                        size='small'
+                        icon={<Finance size={12} theme='outline' />}
+                        className='cursor-pointer font-medium'
+                        onClick={() => navigate('/costs')}
+                      >
+                        {spendLabel}
+                      </Tag>
+                    </Tooltip>
+                  );
+                })()}
 
               {/* Raise budget and resume button when watchdog hard-paused */}
-              {watchdog.budgetState.isBudgetPaused && (
+              {!isWorkplaceTeam && watchdog.budgetState.isBudgetPaused && (
                 <Button
                   size='small'
                   type='primary'
@@ -1080,13 +1091,15 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
               )}
 
               {assistants.length > 1 ? <TeamViewToggle value={viewMode} onChange={setViewMode} /> : undefined}
-              <TeamWatchdogToggle
-                intervalMs={watchdog.intervalMs}
-                onChangeInterval={watchdog.setIntervalMs}
-                onCheckAndRetryNow={watchdog.checkAndRetryNow}
-                isMonitoring={watchdog.isMonitoring}
-                isRecovering={watchdog.isRecovering}
-              />
+              {!isWorkplaceTeam && (
+                <TeamWatchdogToggle
+                  intervalMs={watchdog.intervalMs}
+                  onChangeInterval={watchdog.setIntervalMs}
+                  onCheckAndRetryNow={watchdog.checkAndRetryNow}
+                  isMonitoring={watchdog.isMonitoring}
+                  isRecovering={watchdog.isRecovering}
+                />
+              )}
               <Tooltip content={t('conversation.browser.title', 'Browser')} position='bottom'>
                 <Button
                   size='small'
@@ -1095,21 +1108,6 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                   onClick={() => setIsBrowserOpen((prev) => !prev)}
                 />
               </Tooltip>
-              {isWorkplaceTeam && (
-                <Tooltip
-                  content={t('team.subTeam.add', { defaultValue: 'Add Sub-Team / Department' })}
-                  position='bottom'
-                >
-                  <Button
-                    size='small'
-                    icon={<Plus theme='outline' size='14' />}
-                    onClick={() => setIsCreateSubTeamVisible(true)}
-                    data-testid='team-header-add-subteam-btn'
-                  >
-                    {t('team.subTeam.btn', { defaultValue: 'Sub-Team' })}
-                  </Button>
-                </Tooltip>
-              )}
               {isWorkplaceTeam && (
                 <Tooltip
                   content={t('team.sider.moveToOrg', { defaultValue: 'Move to Organization' })}
@@ -1124,6 +1122,30 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                     {t('team.sider.moveToOrgShort', { defaultValue: 'Move to Org' })}
                   </Button>
                 </Tooltip>
+              )}
+              {!isWorkplaceTeam && (
+                <Button
+                  size='small'
+                  onClick={() =>
+                    Modal.confirm({
+                      title: t('team.moveToWorkplace'),
+                      content: t('team.moveToWorkplacePrompt'),
+                      onOk: async () => {
+                        try {
+                          await moveOrganizationTeamToWorkplace(team.id, selectedProjectId ?? undefined);
+                          await Promise.all([mutateTeams(), globalMutate('team/' + team.id)]);
+                          navigate('/team/' + team.id);
+                        } catch (error) {
+                          console.error('[TeamPage] Workplace transfer failed:', error);
+                          Message.error(t('team.moveToWorkplaceFailed'));
+                          throw error;
+                        }
+                      },
+                    })
+                  }
+                >
+                  {t('team.moveToWorkplace')}
+                </Button>
               )}
               {onNewChat ? (
                 <Button type='text' size='small' icon={<Plus />} onClick={onNewChat}>
@@ -1182,103 +1204,13 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                 <div className='flex-1 h-full min-w-0'>
                   <TeamActivityView team={team} />
                 </div>
-              ) : isSingleView ? (
-                // 单聊视图：全屏显示当前选中成员（activeSlotId），找不到时回退到 Leader。
-                // 左右导航箭头让用户在多个成员之间切换，解决单聊视图下成员不可见的问题。
-                (() => {
-                  const activeIdx = assistants.findIndex((a) => a.slot_id === activeSlotId);
-                  const hasPrev = assistants.length > 1 && activeIdx > 0;
-                  const hasNext = assistants.length > 1 && activeIdx < assistants.length - 1;
-                  const currentSlotId = currentAssistant?.slot_id ?? activeSlotId;
-                  return (
-                    <div className='flex-1 h-full w-full min-w-0 relative'>
-                      {/* Prev member arrow — single view */}
-                      {hasPrev && (
-                        <Tooltip content={`${t('team.prevMember')} (Alt+←)`} position='right'>
-                          <div
-                            className='absolute start-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
-                            style={{ background: 'linear-gradient(90deg, var(--color-bg-1) 40%, transparent)' }}
-                            onClick={scrollToPrev}
-                          >
-                            <div
-                              className='w-32px h-32px rd-full flex items-center justify-center transition-transform duration-150 group-hover:scale-110'
-                              style={{
-                                background: 'var(--color-bg-3)',
-                                border: '1.5px solid var(--color-border-2)',
-                                lineHeight: 0,
-                              }}
-                            >
-                              <Left size='18' fill='currentColor' style={{ color: 'var(--color-text-1)' }} />
-                            </div>
-                          </div>
-                        </Tooltip>
-                      )}
-                      {assistants.map((assistant) => {
-                        const isCurrentSlot = assistant.slot_id === currentSlotId;
-                        const isLeaderSlot = assistant.slot_id === leadAssistant?.slot_id;
-                        return (
-                          <div
-                            key={`${assistant.slot_id}-${taskEpoch}`}
-                            className='h-full w-full flex flex-col min-w-0'
-                            style={{ display: isCurrentSlot ? 'flex' : 'none' }}
-                          >
-                            <AssistantChatSlot
-                              assistant={assistant}
-                              team_id={team.id}
-                              organizationTeam={!isWorkplaceTeam}
-                              isLeader={isLeaderSlot}
-                              color={colorOf(assistant.slot_id)}
-                              isFullscreen
-                              onToggleFullscreen={handleExitFullscreen}
-                              teamRunView={teamRun.state}
-                              onTeamRunAck={teamRun.applyAck}
-                              onTeamSlotPaused={teamRun.applyLocalPause}
-                              onRunStateStale={teamRun.reconcile}
-                              warmupStatus={warmupRuntimeStatus.get(assistant.slot_id)?.status}
-                              fallbackAvailability={
-                                isLeaderSlot
-                                  ? teamWarmupPhaseAvailability(warmupPhase)
-                                  : assistant.context_reset.availability
-                              }
-                              warmupDisabled={isWarmingUp}
-                              showHeader={false}
-                              onPromptSent={(payload) => {
-                                watchdog.recordSentPrompt(payload);
-                                onChatPromptSent?.(payload.input);
-                              }}
-                            />
-                          </div>
-                        );
-                      })}
-                      {/* Next member arrow — single view */}
-                      {hasNext && (
-                        <Tooltip content={`${t('team.nextMember')} (Alt+→)`} position='left'>
-                          <div
-                            className='absolute end-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
-                            style={{ background: 'linear-gradient(270deg, var(--color-bg-1) 40%, transparent)' }}
-                            onClick={scrollToNext}
-                          >
-                            <div
-                              className='w-32px h-32px rd-full flex items-center justify-center transition-transform duration-150 group-hover:scale-110'
-                              style={{
-                                background: 'var(--color-bg-3)',
-                                border: '1.5px solid var(--color-border-2)',
-                                lineHeight: 0,
-                              }}
-                            >
-                              <Right size='18' fill='currentColor' style={{ color: 'var(--color-text-1)' }} />
-                            </div>
-                          </div>
-                        </Tooltip>
-                      )}
-                    </div>
-                  );
-                })()
               ) : (
                 <>
-                  {showLeftArrow && (
+                  {showPreviousMember && (
                     <Tooltip content={`${t('team.prevMember')} (Alt+←)`} position='right'>
-                      <div
+                      <Button
+                        type='text'
+                        aria-label={t('team.prevMember')}
                         data-testid='team-columns-previous'
                         className='absolute start-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
                         style={{ background: 'linear-gradient(90deg, var(--color-bg-1) 40%, transparent)' }}
@@ -1294,15 +1226,19 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                         >
                           <Left size='18' fill='currentColor' style={{ color: 'var(--color-text-1)' }} />
                         </div>
-                      </div>
+                      </Button>
                     </Tooltip>
                   )}
                   <div
                     ref={scrollContainerRef}
                     data-testid='team-columns-scroll'
-                    className='flex h-full w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none]'
-                    style={{ scrollSnapType: 'x proximity' }}
+                    className={classNames(
+                      'flex h-full w-full overflow-y-hidden',
+                      isSingleView ? 'overflow-x-hidden' : 'overflow-x-auto [scrollbar-width:none]'
+                    )}
+                    style={{ scrollSnapType: isSingleView ? undefined : 'x proximity' }}
                   >
+                    {/* Keep each chat mounted while changing how its pane is displayed. */}
                     {assistants.map((assistant, index) => {
                       const isSingleCol = assistants.length <= 2;
                       const isLeaderSlot = assistant.slot_id === leadAssistant?.slot_id;
@@ -1311,8 +1247,8 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                         <ResizableChatPane
                           key={`${assistant.slot_id}-${taskEpoch}`}
                           initialWidth={400}
-                          minWidth={isSingleCol ? 240 : 400}
-                          resizable={!isLastColumn}
+                          minWidth={isSingleView ? 0 : isSingleCol ? 240 : 400}
+                          resizable={!isSingleView && !isLastColumn}
                           paneRef={(el) => {
                             assistantRefs.current[assistant.slot_id] = el;
                           }}
@@ -1320,14 +1256,19 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                           data-role={isLeaderSlot ? 'leader' : 'member'}
                           // 列间灰色隔离线：除最后一列外，右侧加一条分隔线，避免多列浅底粘连看不清边界。
                           className={`relative h-full ${isLastColumn ? '' : 'border-e border-solid border-[color:var(--border-base)]'}`}
-                          style={{
+                          style={
                             // Always flex-grow to fill available space; each slot starts at 400px
                             // basis so the layout is stable, but spare room is distributed evenly
                             // instead of leaving empty gaps to the right. When the team is wider
                             // than the viewport we preserve the 400px floor (prevents shrinking
                             // into unreadable cards) so horizontal scroll kicks in naturally.
-                            scrollSnapAlign: 'start',
-                          }}
+                            isSingleView
+                              ? {
+                                  display: assistant.slot_id === currentAssistant?.slot_id ? 'flex' : 'none',
+                                  flex: '1 1 0',
+                                }
+                              : { scrollSnapAlign: 'start' }
+                          }
                         >
                           <AssistantChatSlot
                             assistant={assistant}
@@ -1350,7 +1291,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                                 : assistant.context_reset.availability
                             }
                             warmupDisabled={isWarmingUp}
-                            showHeader={assistants.length > 1}
+                            showHeader={!isSingleView && assistants.length > 1}
                             onPromptSent={(payload) => {
                               watchdog.recordSentPrompt(payload);
                               onChatPromptSent?.(payload.input);
@@ -1360,9 +1301,11 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                       );
                     })}
                   </div>
-                  {showRightArrow && (
+                  {showNextMember && (
                     <Tooltip content={`${t('team.nextMember')} (Alt+→)`} position='left'>
-                      <div
+                      <Button
+                        type='text'
+                        aria-label={t('team.nextMember')}
                         data-testid='team-columns-next'
                         className='absolute end-0 top-0 bottom-0 w-48px z-20 flex items-center justify-center cursor-pointer group'
                         style={{ background: 'linear-gradient(270deg, var(--color-bg-1) 40%, transparent)' }}
@@ -1378,7 +1321,7 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
                         >
                           <Right size='18' fill='currentColor' style={{ color: 'var(--color-text-1)' }} />
                         </div>
-                      </div>
+                      </Button>
                     </Tooltip>
                   )}
                 </>
@@ -1407,18 +1350,6 @@ const TeamPageContent: React.FC<TeamPageContentProps> = ({
             </div>
           </div>
         </ChatLayout>
-        {isCreateSubTeamVisible && (
-          <TeamCreateModal
-            visible={isCreateSubTeamVisible}
-            defaultParentId={team.id}
-            onClose={() => setIsCreateSubTeamVisible(false)}
-            onCreated={(newSubTeam) => {
-              setIsCreateSubTeamVisible(false);
-              Message.success(t('team.subTeam.created', { defaultValue: 'Sub-team created successfully' }));
-              navigate(`/team/${newSubTeam.id}`);
-            }}
-          />
-        )}
         {isMoveToOrgVisible && (
           <Suspense fallback={null}>
             <MoveToOrgModal

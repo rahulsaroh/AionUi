@@ -5,11 +5,12 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@arco-design/web-react';
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { extensions as extensionsIpc, type IExtensionSettingsTab } from '@/common/adapter/ipcBridge';
 import { useExtI18n } from '@/renderer/hooks/system/useExtI18n';
-import { useExtensionSettingsTabs } from '@/renderer/hooks/system/useExtensionSettingsTabs';
+import { useExtensionSettingsTabsState } from '@/renderer/hooks/system/useExtensionSettingsTabs';
 import WebviewHost from '@/renderer/components/media/WebviewHost';
 import { resolveExtensionAssetUrl } from '@/renderer/utils/platform';
 import SettingsPageWrapper from './components/SettingsPageWrapper';
@@ -22,27 +23,27 @@ const isExternalSettingsUrl = (url?: string): boolean => /^https?:\/\//i.test(ur
  */
 const ExtensionSettingsPage: React.FC = () => {
   const { tabId } = useParams<{ tabId: string }>();
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const { resolveExtTabName } = useExtI18n();
-  const extensionTabs = useExtensionSettingsTabs();
+  const { tabs: extensionTabs, loading: loadingTabs, error: tabsError, retry } = useExtensionSettingsTabsState();
   const [loading, setLoading] = useState(true);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const { tab, error } = useMemo<{ tab: IExtensionSettingsTab | null; error: string | null }>(() => {
     if (!tabId) {
-      return { tab: null, error: 'No tab ID provided' };
+      return { tab: null, error: t('settings.extensionTabNotFound') };
     }
     // While shared cache is still warming up (empty on first mount), defer
     // the "not found" error so a freshly-loaded tab list can resolve it.
-    if (extensionTabs.length === 0) {
+    if (loadingTabs) {
       return { tab: null, error: null };
     }
     const found = extensionTabs.find((t) => t.id === tabId);
     if (found) {
       return { tab: found, error: null };
     }
-    return { tab: null, error: `Settings tab "${tabId}" not found` };
-  }, [tabId, extensionTabs]);
+    return { tab: null, error: t(tabsError ? 'common.loadFailed' : 'settings.extensionTabNotFound') };
+  }, [tabId, extensionTabs, loadingTabs, tabsError, t]);
 
   const resolvedUrl = resolveExtensionAssetUrl(tab?.url) ?? tab?.url;
   const isExternalTab = isExternalSettingsUrl(resolvedUrl);
@@ -109,7 +110,12 @@ const ExtensionSettingsPage: React.FC = () => {
             <span className='animate-pulse'>Loading…</span>
           </div>
         )}
-        {error && <div className='flex items-center justify-center h-full text-t-secondary text-14px'>{error}</div>}
+        {error && (
+          <div className='flex flex-col items-center justify-center gap-8px h-full text-t-secondary text-14px'>
+            {error}
+            {tabsError && <Button onClick={() => void retry()}>{t('common.retry')}</Button>}
+          </div>
+        )}
         {tab &&
           (isExternalTab ? (
             <WebviewHost

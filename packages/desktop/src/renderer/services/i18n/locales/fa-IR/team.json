@@ -1,4 +1,12 @@
 {
+  "moveToWorkplace": "انتقال به محیط کار",
+  "moveToWorkplacePrompt": "تیم و گفت‌وگوهای مرتبط منتقل شوند؟ فایل‌ها در پوشه فعلی باقی می‌مانند.",
+  "moveToWorkplaceFailed": "تیم منتقل نشد. گفت‌وگوهای مرتبط را بررسی کنید.",
+  "transferFilesRetained": "انتقال ذخیره شد. فایل‌های اصلی در {{folders}} باقی مانده‌اند.",
+  "routeNotFound": "تیم پیدا نشد.",
+  "pipelineRuns": "اجراهای خط لوله",
+  "pipelineEmpty": "هنوز خط لوله‌ای اجرا نشده است.",
+  "pipelineNotFound": "اجرای خط لوله پیدا نشد.",
   "orgToolsUnavailable": "Organization tools are unavailable: {{detail}}",
   "sider": {
     "title": "ØªÛŒÙ…â€ŒÙ‡Ø§",

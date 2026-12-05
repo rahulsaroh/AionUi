@@ -183,11 +183,12 @@ export async function getTailscalePeers(): Promise<Array<{ ip: string; name: str
   if (result.exitCode !== 0) return [];
 
   try {
-    const status = JSON.parse(result.stdout);
-    return Object.values(status.Peer || {}).map((peer: any) => ({
+    const status: { Peer?: Record<string, { TailscaleIPs?: string[]; HostName?: string; Online?: boolean }> } =
+      JSON.parse(result.stdout);
+    return Object.values(status.Peer ?? {}).map((peer) => ({
       ip: peer.TailscaleIPs?.[0] || '',
       name: peer.HostName || '',
-      peer,
+      online: peer.Online === true,
     }));
   } catch {
     return [];

@@ -83,7 +83,7 @@ export async function navigateTo(page: Page, hash: string): Promise<void> {
     // Target is non-settings (guid, conversation, etc.)
     if (isOnSettings) {
       // Click the sider back button to leave settings
-      const siderBtn = page.locator('.sider-footer div').first();
+      const siderBtn = page.locator('.sider-footer button').first();
       await siderBtn.waitFor({ state: 'visible', timeout: 10_000 });
       await siderBtn.click();
       // Wait for hash to change away from settings
@@ -105,7 +105,7 @@ export async function navigateTo(page: Page, hash: string): Promise<void> {
     // Target is a settings sub-page
     if (!isOnSettings) {
       // Click sider settings button to enter settings
-      const siderBtn = page.locator('.sider-footer div').first();
+      const siderBtn = page.locator('.sider-footer button').first();
       await siderBtn.waitFor({ state: 'visible', timeout: 10_000 });
       await siderBtn.click();
       await page
@@ -168,6 +168,14 @@ export async function resetGuidLastSelectedAgent(page: Page, _agentKey = 'aionrs
 
 /** Navigate to a settings tab. */
 export async function goToSettings(page: Page, tab: SettingsTab): Promise<void> {
+  if (tab === 'gemini') {
+    await ensureRendererReady(page);
+    await page.evaluate((hash) => {
+      window.location.hash = hash;
+    }, ROUTES.settings.gemini);
+    await page.waitForURL((url) => url.hash === ROUTES.settings.agent);
+    return;
+  }
   await navigateWithRetry(page, ROUTES.settings[tab]);
 }
 

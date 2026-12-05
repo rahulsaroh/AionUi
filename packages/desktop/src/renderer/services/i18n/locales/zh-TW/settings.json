@@ -1,4 +1,5 @@
 {
+  "extensionTabNotFound": "找不到擴充功能設定分頁。",
   "orgAgentTimeout": "Organization agent inactivity timeout",
   "orgAgentTimeoutDesc": "Seconds without agent activity before stopping an Organization agent. Set to 0 to disable. The first response is allowed at least 120 seconds. Applies to new runs.",
   "addMultipleApiKeys": "Add multiple API keys",
@@ -461,6 +462,7 @@
   "fontFamilyLoading": "正在取得字型…",
   "fontFamilyError": "無法取得系統字型",
   "fontFamilyNoResults": "沒有符合的字型",
+  "showChatTokenUsage": "在聊天輸入框上方顯示 Token 用量",
   "fontWeightSystemDefault": "系統預設",
   "fontWeightLight": "細體",
   "fontWeightRegular": "標準",

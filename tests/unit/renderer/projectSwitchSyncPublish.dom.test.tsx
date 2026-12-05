@@ -21,7 +21,7 @@
  */
 
 import React from 'react';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,7 +29,27 @@ import type { TChatConversation } from '@/common/config/storage';
 
 let currentId = 'c1';
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
-vi.mock('react-router-dom', () => ({ useParams: () => ({ id: currentId }), useNavigate: () => vi.fn() }));
+vi.mock('react-router-dom', () => ({
+  useParams: () => ({ id: currentId }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/conversation/' + currentId, search: '', hash: '' }),
+}));
+vi.mock('@/renderer/pages/organization/store/useOrgStore', () => ({
+  useOrgStore: () => ({ activeScope: 'workplace', setActiveScope: vi.fn() }),
+  getOrganizationBackendTeamIds: () => new Set(),
+  isOrganizationBackendConversation: () => false,
+}));
+vi.mock('@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync', async (importOriginal) => {
+  const sync =
+    await importOriginal<typeof import('@/renderer/pages/conversation/GroupedHistory/hooks/useConversationListSync')>();
+  return {
+    ...sync,
+    getSnapshotConversation: (id: string) => {
+      const project_id = sync.getSnapshotConversationProjectId(id);
+      return project_id === undefined ? undefined : ({ id, project_id, name: id } as TChatConversation);
+    },
+  };
+});
 vi.mock('@/renderer/pages/conversation/components/ChatConversation', () => ({
   default: () => <div data-testid='chat' />,
 }));
@@ -77,10 +97,10 @@ afterEach(() => {
 });
 
 describe('conversation route — synchronous project publish from list snapshot (①②)', () => {
-  it('publishes the known conversation project id synchronously (fetch never resolves)', () => {
+  it('publishes the known conversation project id synchronously (fetch never resolves)', async () => {
     renderIndex();
-    expect(getConversationOrNull).toHaveBeenCalled(); // fetch started…
-    expect(getCurrentProject()).toBe('p1'); // …but project already published, sync
+    expect(getCurrentProject()).toBe('p1');
+    await waitFor(() => expect(getConversationOrNull).toHaveBeenCalled());
   });
 
   it('publishes a cold (never-opened) conversation project on switch', () => {
