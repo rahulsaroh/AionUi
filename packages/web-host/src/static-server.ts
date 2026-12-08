@@ -18,6 +18,7 @@ import serveHandler from 'serve-handler';
 export type StaticServerOptions = {
   staticDir: string;
   backendPort: number;
+  orgRemotePort?: number;
   port?: number;
   allowRemote?: boolean;
   bindAddress?: string;
@@ -192,6 +193,17 @@ export async function startStaticServer(opts: StaticServerOptions): Promise<Stat
     try {
       if (!req.url || !req.method) {
         res.writeHead(400).end();
+        return;
+      }
+
+      // /api/org-remote/* — reverse proxy to Electron Main Process Org Remote Server
+      if (req.url.startsWith('/api/org-remote/') || req.url.startsWith('/api/org-remote?')) {
+        if (!opts.orgRemotePort) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'ORG_REMOTE_UNAVAILABLE', message: 'Organization remote server is not active.' }));
+          return;
+        }
+        forwardToBackend(req, res, opts.orgRemotePort);
         return;
       }
 

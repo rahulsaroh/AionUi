@@ -3314,9 +3314,9 @@ export async function moveOrganizationTeamToWorkplace(backendTeamId: string, pro
       )
         throw new Error('Could not persist the Workplace transfer.');
     } catch (error) {
-      for (const id of revertedTeams.reverse())
+      for (const id of revertedTeams.toReversed())
         await ipcBridge.team.updateTeam.invoke({ id, mode: 'organization' }).catch(console.error);
-      for (const { id, orgConversationId } of revertedChats.reverse())
+      for (const { id, orgConversationId } of revertedChats.toReversed())
         await ipcBridge.conversation.update
           .invoke({
             id,

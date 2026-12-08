@@ -51,6 +51,21 @@ const QUICK_PROVIDERS: QuickProviderCard[] = [
     logo: buildLogoAssetUrl('ai-major/openai.svg'),
   },
   {
+    id: 'kilocode',
+    name: 'Kilo Code',
+    platform: 'kilocode',
+    desc: 'Free Coding Models · Browser OAuth & Gateway',
+    logo: buildLogoAssetUrl('ai-cloud/openrouter.svg'),
+    badge: 'Free Models',
+  },
+  {
+    id: 'github_copilot',
+    name: 'GitHub Copilot',
+    platform: 'github_copilot',
+    desc: 'GPT-4o · Claude 3.7 · o3-mini · GitHub OAuth',
+    logo: buildLogoAssetUrl('ai-major/openai.svg'),
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     platform: 'deepseek',

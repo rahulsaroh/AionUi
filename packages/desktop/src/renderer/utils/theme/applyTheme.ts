@@ -49,8 +49,9 @@ async function publishThemeToElectron(theme: Theme): Promise<void> {
  * `arco-theme` write — defer it to DOMContentLoaded so the two attributes still
  * converge once the body is parsed.
  */
-function applyAppearanceAttributes(root: Document, appearance: Theme['appearance']): void {
+function applyAppearanceAttributes(root: Document, appearance: Theme['appearance'], themeId: string): void {
   root.documentElement.setAttribute('data-theme', appearance);
+  root.documentElement.setAttribute('data-theme-id', themeId);
   if (root.body) {
     root.body.setAttribute('arco-theme', appearance);
     return;
@@ -66,7 +67,7 @@ function applyAppearanceAttributes(root: Document, appearance: Theme['appearance
 
 /** Apply a resolved theme to a document. Used by every app-chrome surface. */
 export function applyTheme(theme: Theme, root: Document = document): void {
-  applyAppearanceAttributes(root, theme.appearance);
+  applyAppearanceAttributes(root, theme.appearance, theme.id);
   upsertStyle(TOKENS_STYLE_ID, tokensToCss(theme.tokens), root);
   upsertStyle(DECORATION_STYLE_ID, theme.css ? processCustomCss(theme.css) : null, root);
 }

@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Message } from '@arco-design/web-react';
-import { Checklist, DashboardOne, FolderOpen, NetworkTree, Peoples, Target } from '@icon-park/react';
+import { Checklist, DashboardOne, FolderOpen, Lock, NetworkTree, Peoples, Target } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { OrgProject, OrgTeamNode } from '@/types/organization';
 import type { OrgCommandCenterTab, OrgTask, OrgTaskViewPreset } from '@/types/orgTasks';
@@ -17,6 +17,7 @@ import { OrgGoalsView } from './OrgGoalsView';
 import { OrgProjectsView } from './OrgProjectsView';
 import { OrgTasksView } from './OrgTasksView';
 import { OrgTeamsView } from './OrgTeamsView';
+import { OrgAccessView } from './OrgAccessView';
 import styles from './CommandCenter.module.css';
 
 export const OrgCommandCenter: React.FC = () => {
@@ -151,6 +152,11 @@ export const OrgCommandCenter: React.FC = () => {
       label: t('team.organization.commandCenter.nav.teams', { defaultValue: 'Teams' }),
       icon: <Peoples size={14} />,
     },
+    {
+      key: 'access',
+      label: t('team.organization.commandCenter.nav.access', { defaultValue: 'Team Access' }),
+      icon: <Lock size={14} />,
+    },
   ];
 
   return (
@@ -223,6 +229,7 @@ export const OrgCommandCenter: React.FC = () => {
           />
         )}
         {commandCenterTab === 'teams' && <OrgTeamsView onOpenTeamChat={handleOpenTeamChat} />}
+        {commandCenterTab === 'access' && <OrgAccessView />}
       </div>
     </div>
   );

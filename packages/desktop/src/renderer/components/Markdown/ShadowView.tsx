@@ -377,6 +377,9 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
     const applyCss = (t: { css?: string } | null) => {
       if (!mounted) return;
       setCustomCss(t?.css ? addImportantToAll(t.css) : '');
+      if (root) {
+        updateStylesRef.current?.(root);
+      }
     };
     ipcBridge.theme.requestCurrent
       .invoke()
@@ -387,7 +390,9 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
       mounted = false;
       off?.();
     };
-  }, []);
+  }, [root]);
+
+  const updateStylesRef = React.useRef<((shadowRoot: ShadowRoot) => void) | null>(null);
 
   // Update CSS variables and custom styles in Shadow DOM
   const updateStyles = React.useCallback(
@@ -395,14 +400,19 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
       const computedStyle = getComputedStyle(document.documentElement);
       const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
       const cssVars = {
+        '--bg-base': computedStyle.getPropertyValue('--bg-base'),
         '--bg-1': computedStyle.getPropertyValue('--bg-1'),
         '--bg-2': computedStyle.getPropertyValue('--bg-2'),
         '--bg-3': computedStyle.getPropertyValue('--bg-3'),
+        '--border-base': computedStyle.getPropertyValue('--border-base'),
+        '--border-light': computedStyle.getPropertyValue('--border-light'),
+        '--primary': computedStyle.getPropertyValue('--primary'),
         '--color-text-1': computedStyle.getPropertyValue('--color-text-1'),
         '--color-text-2': computedStyle.getPropertyValue('--color-text-2'),
         '--color-text-3': computedStyle.getPropertyValue('--color-text-3'),
         '--text-primary': computedStyle.getPropertyValue('--text-primary'),
         '--text-secondary': computedStyle.getPropertyValue('--text-secondary'),
+        '--text-disabled': computedStyle.getPropertyValue('--text-disabled'),
         '--chat-font-size': computedStyle.getPropertyValue('--chat-font-size'),
         '--code-font-size': computedStyle.getPropertyValue('--code-font-size'),
       };
@@ -425,6 +435,8 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
     [customCss, isMobile]
   );
 
+  updateStylesRef.current = updateStyles;
+
   React.useEffect(() => {
     if (!root) return;
 
@@ -435,14 +447,14 @@ const ShadowView = ({ children }: { children: React.ReactNode }) => {
   React.useEffect(() => {
     if (!root) return;
 
-    // Listen for theme changes
+    // Listen for theme changes (including data-theme-id for same-appearance switches)
     const observer = new MutationObserver(() => {
       updateStyles(root);
     });
 
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'class', 'style'],
+      attributeFilter: ['data-theme', 'data-theme-id', 'class', 'style'],
     });
 
     return () => observer.disconnect();

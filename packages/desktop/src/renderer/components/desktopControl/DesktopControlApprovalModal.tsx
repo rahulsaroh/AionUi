@@ -5,7 +5,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Message, Modal, Space, Tag, Typography } from '@arco-design/web-react';
+import { Button, Message, Modal, Space, Tag, Typography } from '@arco-design/web-react';
 import { Shield } from '@icon-park/react';
 import { useTranslation } from 'react-i18next';
 import type { DesktopApprovalRequest } from '@/common/desktopControl';
@@ -35,10 +35,10 @@ export const DesktopControlApprovalModal: React.FC = () => {
   const active = queue[0] ?? null;
 
   const handleDecision = useCallback(
-    async (approved: boolean) => {
+    async (approved: boolean, alwaysAllow = false) => {
       if (!active) return;
       setQueue((prev) => prev.slice(1));
-      await window.electronAPI?.desktopControlRespondApproval?.({ id: active.id, approved });
+      await window.electronAPI?.desktopControlRespondApproval?.({ id: active.id, approved, alwaysAllow });
     },
     [active]
   );
@@ -52,11 +52,19 @@ export const DesktopControlApprovalModal: React.FC = () => {
           <span>{t('settings.desktopControlSettings.approvalModalTitle')}</span>
         </Space>
       }
-      okText={t('settings.desktopControlSettings.approvalAllow')}
-      cancelText={t('settings.desktopControlSettings.approvalDeny')}
-      onOk={() => void handleDecision(true)}
       onCancel={() => void handleDecision(false)}
       maskClosable={false}
+      footer={
+        <div className='flex items-center justify-end gap-8px'>
+          <Button onClick={() => void handleDecision(false)}>
+            {t('settings.desktopControlSettings.approvalDeny')}
+          </Button>
+          <Button onClick={() => void handleDecision(true, true)}>{t('codex.permissions.allow_always')}</Button>
+          <Button type='primary' onClick={() => void handleDecision(true)}>
+            {t('settings.desktopControlSettings.approvalAllow')}
+          </Button>
+        </div>
+      }
     >
       {active && (
         <div className='flex flex-col gap-12px'>

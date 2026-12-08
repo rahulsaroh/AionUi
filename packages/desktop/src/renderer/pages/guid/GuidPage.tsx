@@ -31,6 +31,7 @@ import { useTypewriterPlaceholder } from './hooks/useTypewriterPlaceholder';
 import { ensureBackendMcpCatalog } from '@/renderer/hooks/mcp/catalog';
 import { resolveGuidAssistantDefaults } from './utils/assistantDefaults';
 import SpeechInputButton from '@/renderer/components/chat/SpeechInputButton';
+import JarvisVoiceButton from '@/renderer/components/chat/JarvisVoiceButton';
 import { chatFileRefPath, uploadFileRef } from '@/common/types/chatFile';
 import { useOpenFileSelector } from '@/renderer/hooks/file/useOpenFileSelector';
 import { appendSpeechTranscript } from '@/renderer/hooks/system/useSpeechInput';
@@ -614,6 +615,26 @@ const GuidPage: React.FC = () => {
   );
   const { handleLiveTranscript } = useLiveTranscriptInsertion(guidInput.setInput);
 
+  const pendingJarvisPromptRef = useRef<string | null>(null);
+  const handleJarvisVoicePrompt = useCallback(
+    (prompt: string) => {
+      pendingJarvisPromptRef.current = prompt;
+      guidInput.setInput(prompt);
+    },
+    [guidInput.setInput]
+  );
+
+  useEffect(() => {
+    if (
+      pendingJarvisPromptRef.current !== null &&
+      guidInput.input === pendingJarvisPromptRef.current &&
+      !send.isButtonDisabled
+    ) {
+      pendingJarvisPromptRef.current = null;
+      send.sendMessageHandler();
+    }
+  }, [guidInput.input, send.isButtonDisabled, send.sendMessageHandler]);
+
   // Build the action row
   const actionRowNode = (
     <GuidActionRow
@@ -642,7 +663,10 @@ const GuidPage: React.FC = () => {
       selectedMcpServerIds={guidSelectedMcpServerIds ?? []}
       onToggleMcpServer={handleToggleMcpServer}
       speechInputNode={
-        <SpeechInputButton onLiveTranscript={handleLiveTranscript} onTranscript={handleSpeechTranscript} />
+        <div className='flex items-center gap-1'>
+          <JarvisVoiceButton onSendPrompt={handleJarvisVoicePrompt} />
+          <SpeechInputButton onLiveTranscript={handleLiveTranscript} onTranscript={handleSpeechTranscript} />
+        </div>
       }
       loading={guidInput.loading}
       isButtonDisabled={send.isButtonDisabled}

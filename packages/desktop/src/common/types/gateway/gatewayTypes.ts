@@ -4,7 +4,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type GatewayPlatform = 'gemini' | 'anthropic' | 'openai' | 'groq' | 'deepseek' | 'openrouter' | 'custom';
+export type GatewayPlatform =
+  | 'gemini'
+  | 'anthropic'
+  | 'openai'
+  | 'kilocode'
+  | 'github_copilot'
+  | 'groq'
+  | 'deepseek'
+  | 'openrouter'
+  | 'custom';
+
+export type GatewayOAuthProvider = 'google' | 'openai' | 'anthropic' | 'kilocode' | 'github_copilot';
+
+export type GatewayOAuthMetadata = {
+  provider: GatewayOAuthProvider;
+  refreshToken?: string;
+  expiresAt?: number;
+  email?: string;
+  accountId?: string;
+};
 
 export type GatewayAccount = {
   id: string;
@@ -12,6 +31,8 @@ export type GatewayAccount = {
   platform: GatewayPlatform;
   baseUrl: string;
   apiKey: string;
+  authType?: 'apiKey' | 'oauth';
+  oauth?: GatewayOAuthMetadata;
   models: string[];
   enabled: boolean;
   quotaLimit?: {

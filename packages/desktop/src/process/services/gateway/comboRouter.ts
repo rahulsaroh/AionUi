@@ -10,6 +10,9 @@ import type { GatewayStore } from './gatewayStore';
 import type { QuotaMonitor } from './quotaMonitor';
 import { isAnthropicNative, convertOpenAiToAnthropicPayload } from './anthropicAdapter';
 import { KeyPool } from './keyPool';
+import { refreshOpenAIToken } from '../oauth/openaiOAuthService';
+import { refreshClaudeToken } from '../oauth/claudeOAuthService';
+import { COPILOT_HEADERS, refreshCopilotSessionToken } from '../oauth/copilotOAuthService';
 
 type FallbackRecord = {
   accountId: string;
@@ -164,6 +167,8 @@ export class ComboRouter {
       }
 
       try {
+        await this.ensureFreshOAuthToken(account);
+
         const isAnthropic = isAnthropicNative(account.baseUrl, account.platform);
         const upstreamUrl = this.buildUpstreamUrl(account.baseUrl, account.platform);
         const headers: Record<string, string> = {
@@ -173,20 +178,37 @@ export class ComboRouter {
         if (isAnthropic) {
           headers['anthropic-version'] = '2023-06-01';
         }
+        if (account.oauth?.provider === 'openai' && account.oauth.accountId) {
+          headers['ChatGPT-Account-Id'] = account.oauth.accountId;
+        }
+        if (account.platform === 'github_copilot' || account.oauth?.provider === 'github_copilot') {
+          Object.assign(headers, COPILOT_HEADERS);
+        }
 
         const payload = isAnthropic ? convertOpenAiToAnthropicPayload(reqBody, model) : { ...reqBody, model };
 
         // oxlint-disable-next-line eslint/no-await-in-loop
-        const res = await this.keyPool.execute(account.id, account.apiKey, (key) =>
-          fetch(upstreamUrl, {
+        const res = await this.keyPool.execute(account.id, account.apiKey, (key) => {
+          const isAnthropicOAuth =
+            isAnthropic && (account.oauth?.provider === 'anthropic' || key.startsWith('sk-ant-oat'));
+          const authHeaders: Record<string, string> = isAnthropicOAuth
+            ? {
+                Authorization: `Bearer ${key}`,
+                'anthropic-beta': 'oauth-2025-04-20',
+              }
+            : isAnthropic
+              ? { 'x-api-key': key }
+              : { Authorization: `Bearer ${key}` };
+
+          return fetch(upstreamUrl, {
             method: 'POST',
             headers: {
               ...headers,
-              ...(isAnthropic ? { 'x-api-key': key } : { Authorization: `Bearer ${key}` }),
+              ...authHeaders,
             },
             body: JSON.stringify(payload),
-          })
-        );
+          });
+        });
 
         // Record headers for quota tracking
         const resHeaders: Record<string, string> = {};
@@ -314,6 +336,35 @@ export class ComboRouter {
     this.broadcastLog(log);
   }
 
+  private async ensureFreshOAuthToken(account: GatewayAccount): Promise<void> {
+    const oauth = account.oauth;
+    if (!oauth?.refreshToken || !oauth.expiresAt) return;
+    if (oauth.expiresAt - Date.now() > 60_000) return;
+
+    try {
+      const refreshed =
+        oauth.provider === 'openai'
+          ? await refreshOpenAIToken(oauth.refreshToken)
+          : oauth.provider === 'anthropic'
+            ? await refreshClaudeToken(oauth.refreshToken)
+            : oauth.provider === 'github_copilot'
+              ? await refreshCopilotSessionToken(oauth.refreshToken)
+              : null;
+      if (!refreshed) return;
+
+      account.apiKey = refreshed.accessToken;
+      account.oauth = {
+        ...oauth,
+        refreshToken: refreshed.refreshToken ?? oauth.refreshToken,
+        expiresAt: refreshed.expiresAt ?? oauth.expiresAt,
+      };
+      this.store.saveAccount(account);
+      this.keyPool.reset(account.id);
+    } catch (err) {
+      console.warn(`[Gateway] OAuth token refresh failed for ${account.name}:`, err);
+    }
+  }
+
   private buildUpstreamUrl(baseUrl: string, platform: string): string {
     let clean = baseUrl.trim().replace(/\/+$/, '');
     if (isAnthropicNative(baseUrl, platform)) {
@@ -330,6 +381,9 @@ export class ComboRouter {
         clean = `${clean}/chat/completions`;
       }
       return clean;
+    }
+    if (platform === 'github_copilot') {
+      return clean.endsWith('/chat/completions') ? clean : `${clean}/chat/completions`;
     }
     if (!clean.endsWith('/chat/completions')) {
       if (clean.endsWith('/v1')) {

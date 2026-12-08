@@ -9,19 +9,19 @@
         box-sizing: border-box;
       }
 
-      /* Light theme (default) */
+      /* Light / token-aware theme (default, also adapts to Warm Notebook via theme-tokens) */
       :root {
-        --card-bg: #ffffff;
+        --card-bg: var(--dialog-fill-0, #ffffff);
         /* Soft layered shadow — gentle falloff, clearly visible on white backgrounds.
            Matches clawd-on-desk's bubble shadow intensity. */
         --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
-        --card-border: rgba(0, 0, 0, 0.08);
+        --card-border: var(--border-base, rgba(0, 0, 0, 0.08));
         --text-primary: #1d2129;
         --text-secondary: #86909c;
-        --border: #e5e6eb;
+        --border: var(--border-base, #e5e6eb);
         --bg-hover: #f3f4f6;
-        --shortcut-bg: rgba(229, 230, 235, 0.6);
-        --shortcut-text: #86909c;
+        --shortcut-bg: var(--bg-3, rgba(229, 230, 235, 0.6));
+        --shortcut-text: var(--text-secondary, #86909c);
       }
 
       /* Dark theme */

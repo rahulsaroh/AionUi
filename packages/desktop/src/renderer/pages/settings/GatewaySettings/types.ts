@@ -8,6 +8,8 @@ export type {
   GatewayAccount,
   GatewayCombo,
   GatewayComboTarget,
+  GatewayOAuthMetadata,
+  GatewayOAuthProvider,
   GatewayPlatform,
   GatewayStatus,
   GatewayTelemetryLog,
@@ -36,6 +38,23 @@ export const GATEWAY_PLATFORM_OPTIONS: Array<{
     label: 'OpenAI',
     defaultUrl: 'https://api.openai.com/v1',
     defaultModels: ['gpt-4o', 'gpt-4o-mini', 'o1', 'o3-mini'],
+  },
+  {
+    value: 'kilocode',
+    label: 'Kilo Code',
+    defaultUrl: 'https://ai-gateway.kilo.ai/api/v1',
+    defaultModels: [
+      'kilo/auto-free',
+      'deepseek/deepseek-r1:free',
+      'qwen/qwen3-coder:free',
+      'minimax/minimax-m2.1:free',
+    ],
+  },
+  {
+    value: 'github_copilot',
+    label: 'GitHub Copilot',
+    defaultUrl: 'https://api.githubcopilot.com',
+    defaultModels: ['gpt-4o', 'gpt-4.1', 'claude-3.5-sonnet', 'claude-3.7-sonnet', 'o3-mini'],
   },
   {
     value: 'deepseek',

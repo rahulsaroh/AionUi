@@ -98,7 +98,7 @@ async function loadFullConversationHistory(id: string): Promise<TMessage[]> {
     cursors.add(cursor);
     before = cursor;
   }
-  return pages.reverse().flat();
+  return pages.toReversed().flat();
 }
 function pathsEqual(a: string, b: string): boolean {
   const normA = a
@@ -534,7 +534,7 @@ export async function moveWorkplaceTeamToOrg(params: MoveWorkplaceTeamParams): P
       addedMembers,
     });
   } catch (error) {
-    for (const original of updatedTeams.reverse()) {
+    for (const original of updatedTeams.toReversed()) {
       await ipcBridge.team.updateTeam
         .invoke({
           id: original.id,

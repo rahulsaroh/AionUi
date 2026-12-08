@@ -16,10 +16,12 @@ import type { Theme } from '@/common/theme/types';
 import { useCallback, useEffect, useState } from 'react';
 
 const APPEARANCE_CACHE_KEY = '__aionui_theme';
+const THEME_ID_CACHE_KEY = '__aionui_theme_id';
 
 function cacheAppearance(theme: Theme): void {
   try {
     localStorage.setItem(APPEARANCE_CACHE_KEY, theme.appearance);
+    localStorage.setItem(THEME_ID_CACHE_KEY, theme.id);
   } catch {
     /* noop */
   }

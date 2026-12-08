@@ -219,4 +219,4 @@ export type OrgDashboardReport = {
   byEmployee: OrgReportBreakdownRow[];
 };
 
-export type OrgCommandCenterTab = 'dashboard' | 'tasks' | 'goals' | 'projects' | 'teams' | 'canvas';
+export type OrgCommandCenterTab = 'dashboard' | 'tasks' | 'goals' | 'projects' | 'teams' | 'access' | 'canvas';

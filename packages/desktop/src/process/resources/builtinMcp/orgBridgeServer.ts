@@ -129,14 +129,17 @@ const pendingCalls = new Map<
 let ipcRegistered = false;
 
 // Pending approval requests awaiting a renderer decision (org:approval-decision).
-const pendingApprovals = new Map<string, { senderId: number; finish: (decision: 'allow' | 'deny') => void }>();
+const pendingApprovals = new Map<
+  string,
+  { senderId: number; finish: (decision: 'allow' | 'allow_always' | 'deny') => void }
+>();
 
 /**
  * Approval broker for process-side shell/file execution. Forwards the request to the
  * renderer (which shows a blocking approval card) and resolves with the user's decision.
  * Fails closed (deny) if no window is available or the request times out.
  */
-async function rendererApprovalBroker(req: ApprovalRequest): Promise<'allow' | 'deny'> {
+async function rendererApprovalBroker(req: ApprovalRequest): Promise<'allow' | 'allow_always' | 'deny'> {
   ensureIpcRegistered();
   let targetWindow: BrowserWindow | null = null;
   try {
@@ -152,8 +155,8 @@ async function rendererApprovalBroker(req: ApprovalRequest): Promise<'allow' | '
   const requestId = crypto.randomUUID();
   const timeoutMs = 120000;
   const expiresAt = Date.now() + timeoutMs;
-  return new Promise<'allow' | 'deny'>((resolve) => {
-    const finish = (decision: 'allow' | 'deny') => {
+  return new Promise<'allow' | 'allow_always' | 'deny'>((resolve) => {
+    const finish = (decision: 'allow' | 'allow_always' | 'deny') => {
       clearTimeout(timer);
       sender.removeListener('destroyed', onDestroyed);
       pendingApprovals.delete(requestId);
@@ -194,12 +197,17 @@ function ensureIpcRegistered(): void {
       }
     );
 
-    ipcMain.on('org:approval-decision', (event, payload: { requestId: string; decision: 'allow' | 'deny' }) => {
-      const pending = pendingApprovals.get(payload?.requestId);
-      if (pending?.senderId === event.sender.id) {
-        pending.finish(payload.decision === 'allow' ? 'allow' : 'deny');
+    ipcMain.on(
+      'org:approval-decision',
+      (event, payload: { requestId: string; decision: 'allow' | 'allow_always' | 'deny' }) => {
+        const pending = pendingApprovals.get(payload?.requestId);
+        if (pending?.senderId === event.sender.id) {
+          const decision =
+            payload.decision === 'allow_always' ? 'allow_always' : payload.decision === 'allow' ? 'allow' : 'deny';
+          pending.finish(decision);
+        }
       }
-    });
+    );
   } catch {
     // ipcMain might not be available in non-electron test environments
   }

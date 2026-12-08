@@ -35,9 +35,39 @@ export interface ApprovalRequest {
   filePath?: string;
 }
 
-export type ApprovalBroker = (req: ApprovalRequest) => Promise<'allow' | 'deny'>;
+export type ApprovalDecisionChoice = 'allow' | 'allow_always' | 'deny';
+
+export type ApprovalBroker = (req: ApprovalRequest) => Promise<ApprovalDecisionChoice>;
 
 let globalBroker: ApprovalBroker | null = null;
+const alwaysAllowedScopes = new Set<string>();
+
+function getAlwaysAllowKey(projectId: string, kind: ApprovalKind): string {
+  return `${projectId || 'unknown'}:${kind}`;
+}
+
+export function clearOrgAlwaysAllowedScopes(): void {
+  alwaysAllowedScopes.clear();
+}
+
+async function requestApprovalWithRemember(
+  broker: ApprovalBroker,
+  req: ApprovalRequest,
+  allowRemember: boolean
+): Promise<'allow' | 'deny'> {
+  const key = getAlwaysAllowKey(req.projectId, req.kind);
+  if (allowRemember && alwaysAllowedScopes.has(key)) {
+    return 'allow';
+  }
+  const decision = await broker(req);
+  if (decision === 'allow_always') {
+    if (allowRemember) {
+      alwaysAllowedScopes.add(key);
+    }
+    return 'allow';
+  }
+  return decision === 'allow' ? 'allow' : 'deny';
+}
 
 /** Register the process-wide approval broker (production: forwards to renderer UI). */
 export function setOrgBashApprovalBroker(broker: ApprovalBroker | null): void {
@@ -187,12 +217,16 @@ export async function executeReadFile(
       if (e?.needsApproval) {
         // Sensitive file: require approval.
         const broker = opts.broker ?? globalBroker ?? defaultBroker;
-        const decision = await broker({
-          kind: 'file_read',
-          projectId: ctx.projectId,
-          reason: e.reason || 'Sensitive file read',
-          filePath: target,
-        });
+        const decision = await requestApprovalWithRemember(
+          broker,
+          {
+            kind: 'file_read',
+            projectId: ctx.projectId,
+            reason: e.reason || 'Sensitive file read',
+            filePath: target,
+          },
+          true
+        );
         audit(opts.masterRoot ?? null, {
           kind: 'approval',
           summary: `Sensitive file read ${decision === 'allow' ? 'approved' : 'rejected'}`,
@@ -246,12 +280,16 @@ export async function executeWriteFile(
     const decision = evaluateApproval({ policy: ctx.policy, toolKind: 'write', inFolder });
     if (decision.decision === 'ask') {
       const broker = opts.broker ?? globalBroker ?? defaultBroker;
-      const appr = await broker({
-        kind: 'file_write',
-        projectId: ctx.projectId,
-        reason: decision.reason,
-        filePath: target,
-      });
+      const appr = await requestApprovalWithRemember(
+        broker,
+        {
+          kind: 'file_write',
+          projectId: ctx.projectId,
+          reason: decision.reason,
+          filePath: target,
+        },
+        true
+      );
       audit(opts.masterRoot ?? null, {
         kind: 'approval',
         summary: `File write ${appr === 'allow' ? 'approved' : 'rejected'}: ${path.basename(target)}`,
@@ -328,13 +366,17 @@ export async function executeRunShell(
 
     if (decision.decision === 'ask') {
       const broker = opts.broker ?? globalBroker ?? defaultBroker;
-      const appr = await broker({
-        kind: 'shell',
-        projectId: ctx.projectId,
-        reason: decision.reason,
-        command: args.command,
-        cwd,
-      });
+      const appr = await requestApprovalWithRemember(
+        broker,
+        {
+          kind: 'shell',
+          projectId: ctx.projectId,
+          reason: decision.reason,
+          command: args.command,
+          cwd,
+        },
+        !alwaysAsk && inFolder
+      );
       audit(opts.masterRoot ?? null, {
         kind: 'approval',
         summary: `Shell ${appr === 'allow' ? 'approved' : 'rejected'}: ${args.command.slice(0, 120)}`,

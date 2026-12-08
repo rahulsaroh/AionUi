@@ -14,6 +14,7 @@ import {
   executeWriteFile,
   executeRunShell,
   setOrgBashApprovalBroker,
+  clearOrgAlwaysAllowedScopes,
 } from '../../../packages/desktop/src/process/services/org/orgExecution';
 import { setMasterRoot, resetMasterRoot } from '../../../packages/desktop/src/process/services/org/orgScope';
 import { _resetApprovalTokens } from '../../../packages/desktop/src/process/services/org/orgApproval';
@@ -34,12 +35,14 @@ describe('orgExecution: jailed shell/file tools with policy + audit', () => {
     setMasterRoot(path.join(tempRoot, 'org'));
     _resetApprovalTokens();
     setOrgBashApprovalBroker(null);
+    clearOrgAlwaysAllowedScopes();
   });
 
   afterEach(() => {
     resetMasterRoot();
     _resetApprovalTokens();
     setOrgBashApprovalBroker(null);
+    clearOrgAlwaysAllowedScopes();
     try {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     } catch {}
@@ -211,5 +214,19 @@ describe('orgExecution: jailed shell/file tools with policy + audit', () => {
     const shellRes = await executeRunShell({ command: 'echo hi', cwd: worktreeDir }, ctxFull(), { masterRoot });
     expect(shellRes.success).toBe(false);
     expect(shellRes.error).toMatch(/outside the project folder/);
+  });
+
+  it('remembers allow_always for subsequent in-folder shell commands under auto_edit', async () => {
+    const masterRoot = path.join(tempRoot, 'org');
+    const broker = vi.fn().mockResolvedValueOnce('allow_always');
+    setOrgBashApprovalBroker(broker);
+
+    const first = await executeRunShell({ command: 'echo first' }, ctxAuto(), { masterRoot });
+    expect(first.success).toBe(true);
+    expect(broker).toHaveBeenCalledTimes(1);
+
+    const second = await executeRunShell({ command: 'echo second' }, ctxAuto(), { masterRoot });
+    expect(second.success).toBe(true);
+    expect(broker).toHaveBeenCalledTimes(1);
   });
 });

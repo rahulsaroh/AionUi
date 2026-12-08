@@ -144,3 +144,28 @@
   --fill-white-to-black: #050807; /* 白到黑填充色 */
   --border-special: #00e676; /* 特殊高亮翡翠绿边框 */
 }
+
+/* Warm Notebook Mode (off-white, warm paper, reduced blue light) */
+[data-color-scheme='default'][data-theme-id='notebook'] {
+  --aou-1: #f9efe2;
+  --aou-2: #f4e4d2;
+  --aou-3: #e8cbb0;
+  --aou-4: #d8ac84;
+  --aou-5: #c6864d;
+  --aou-6: #b35917;
+  --aou-7: #964810;
+  --aou-8: #78380b;
+  --aou-9: #592807;
+  --aou-10: #3d1b04;
+
+  --bg-4: #d4c4aa;
+  --bg-5: #bfab8c;
+  --bg-8: #5c4e3e;
+  --bg-9: #3c3125;
+  --bg-10: #2b231a;
+
+  --color-text-1: #2b231a;
+  --color-guid-agent-bar: #efe4d2;
+  --fill-white-to-black: #faf5eb;
+  --text-0: #2b231a;
+}

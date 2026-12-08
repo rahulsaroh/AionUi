@@ -7,7 +7,114 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Form, Input, InputNumber, Message, Modal, Select, Tag } from '@arco-design/web-react';
-import { GATEWAY_PLATFORM_OPTIONS, type GatewayAccount, type GatewayPlatform } from './types';
+import {
+  GATEWAY_PLATFORM_OPTIONS,
+  type GatewayAccount,
+  type GatewayOAuthMetadata,
+  type GatewayOAuthProvider,
+  type GatewayPlatform,
+} from './types';
+
+type OAuthLoginResult = {
+  success: boolean;
+  email?: string;
+  name?: string;
+  accountId?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  models?: string[];
+  error?: string;
+};
+
+type OAuthPlatformConfig = {
+  provider: GatewayOAuthProvider;
+  providerLabel: string;
+  accountPrefix: string;
+  titleKey:
+    | 'settings.gatewayOAuth.googleTitle'
+    | 'settings.gatewayOAuth.openaiTitle'
+    | 'settings.gatewayOAuth.claudeTitle'
+    | 'settings.gatewayOAuth.kiloTitle'
+    | 'settings.gatewayOAuth.copilotTitle';
+  descKey:
+    | 'settings.gatewayOAuth.googleDesc'
+    | 'settings.gatewayOAuth.openaiDesc'
+    | 'settings.gatewayOAuth.claudeDesc'
+    | 'settings.gatewayOAuth.kiloDesc'
+    | 'settings.gatewayOAuth.copilotDesc';
+  buttonKey:
+    | 'settings.gatewayOAuth.googleButton'
+    | 'settings.gatewayOAuth.openaiButton'
+    | 'settings.gatewayOAuth.claudeButton'
+    | 'settings.gatewayOAuth.kiloButton'
+    | 'settings.gatewayOAuth.copilotButton';
+  defaultModels: string[];
+  invokeLogin: () => Promise<OAuthLoginResult> | undefined;
+};
+
+const OAUTH_PLATFORM_CONFIG: Partial<Record<GatewayPlatform, OAuthPlatformConfig>> = {
+  gemini: {
+    provider: 'google',
+    providerLabel: 'Google',
+    accountPrefix: 'Google Account',
+    titleKey: 'settings.gatewayOAuth.googleTitle',
+    descKey: 'settings.gatewayOAuth.googleDesc',
+    buttonKey: 'settings.gatewayOAuth.googleButton',
+    defaultModels: [
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+      'antigravity/claude-sonnet-4-6',
+      'antigravity/gemini-3.8-flash-tiered',
+    ],
+    invokeLogin: () => window.electronAPI?.gatewayGoogleOAuthLogin?.(),
+  },
+  openai: {
+    provider: 'openai',
+    providerLabel: 'ChatGPT',
+    accountPrefix: 'ChatGPT Account',
+    titleKey: 'settings.gatewayOAuth.openaiTitle',
+    descKey: 'settings.gatewayOAuth.openaiDesc',
+    buttonKey: 'settings.gatewayOAuth.openaiButton',
+    defaultModels: ['gpt-4o', 'gpt-4o-mini', 'o1', 'o3-mini', 'gpt-5'],
+    invokeLogin: () => window.electronAPI?.gatewayOpenAIOAuthLogin?.(),
+  },
+  anthropic: {
+    provider: 'anthropic',
+    providerLabel: 'Claude',
+    accountPrefix: 'Claude Account',
+    titleKey: 'settings.gatewayOAuth.claudeTitle',
+    descKey: 'settings.gatewayOAuth.claudeDesc',
+    buttonKey: 'settings.gatewayOAuth.claudeButton',
+    defaultModels: ['claude-sonnet-4-5', 'claude-3-7-sonnet', 'claude-3-5-sonnet', 'claude-3-5-haiku'],
+    invokeLogin: () => window.electronAPI?.gatewayClaudeOAuthLogin?.(),
+  },
+  kilocode: {
+    provider: 'kilocode',
+    providerLabel: 'Kilo Code',
+    accountPrefix: 'Kilo Code Account',
+    titleKey: 'settings.gatewayOAuth.kiloTitle',
+    descKey: 'settings.gatewayOAuth.kiloDesc',
+    buttonKey: 'settings.gatewayOAuth.kiloButton',
+    defaultModels: [
+      'kilo/auto-free',
+      'deepseek/deepseek-r1:free',
+      'qwen/qwen3-coder:free',
+      'minimax/minimax-m2.1:free',
+    ],
+    invokeLogin: () => window.electronAPI?.gatewayKiloOAuthLogin?.(),
+  },
+  github_copilot: {
+    provider: 'github_copilot',
+    providerLabel: 'GitHub Copilot',
+    accountPrefix: 'GitHub Copilot',
+    titleKey: 'settings.gatewayOAuth.copilotTitle',
+    descKey: 'settings.gatewayOAuth.copilotDesc',
+    buttonKey: 'settings.gatewayOAuth.copilotButton',
+    defaultModels: ['gpt-4o', 'gpt-4.1', 'claude-3.5-sonnet', 'claude-3.7-sonnet', 'o3-mini'],
+    invokeLogin: () => window.electronAPI?.gatewayCopilotOAuthLogin?.(),
+  },
+};
 
 type AccountModalProps = {
   visible: boolean;
@@ -23,10 +130,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
   const [fetchingModels, setFetchingModels] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
-  const [googleConnectedEmail, setGoogleConnectedEmail] = useState<string | null>(null);
+  const [oauthLoggingIn, setOauthLoggingIn] = useState(false);
+  const [oauthConnectedEmail, setOauthConnectedEmail] = useState<string | null>(null);
+  const [oauthMetadata, setOauthMetadata] = useState<GatewayOAuthMetadata | undefined>(undefined);
 
-  const platformValue = Form.useWatch('platform', form);
+  const platformValue = Form.useWatch('platform', form) as GatewayPlatform | undefined;
   const currentFormModels = Form.useWatch('models', form);
 
   useEffect(() => {
@@ -41,9 +149,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
           requestsPerMinute: account.quotaLimit?.requestsPerMinute,
           tokensPerMinute: account.quotaLimit?.tokensPerMinute,
         });
-        if (account.name.includes('@')) {
+        if (account.oauth?.email) {
+          setOauthConnectedEmail(account.oauth.email);
+          setOauthMetadata(account.oauth);
+        } else if (account.name.includes('@')) {
           const match = account.name.match(/[\w.-]+@[\w.-]+\.\w+/);
-          if (match) setGoogleConnectedEmail(match[0]);
+          setOauthConnectedEmail(match ? match[0] : null);
+          setOauthMetadata(account.oauth);
+        } else {
+          setOauthConnectedEmail(null);
+          setOauthMetadata(account.oauth);
         }
       } else {
         const targetPlat = initialPlatform || 'gemini';
@@ -57,7 +172,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
           requestsPerMinute: undefined,
           tokensPerMinute: undefined,
         });
-        setGoogleConnectedEmail(null);
+        setOauthConnectedEmail(null);
+        setOauthMetadata(undefined);
       }
     }
   }, [visible, account, initialPlatform, form]);
@@ -71,43 +187,60 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
         if (!form.getFieldValue('name')) {
           form.setFieldValue('name', preset.label);
         }
+        setOauthConnectedEmail(null);
+        setOauthMetadata(undefined);
       }
     }
   };
 
-  const handleDirectGoogleLogin = async () => {
-    if (!window.electronAPI?.gatewayGoogleOAuthLogin) {
-      Message.warning('Direct browser login is only supported in desktop mode');
+  const oauthConfig = platformValue ? OAUTH_PLATFORM_CONFIG[platformValue] : undefined;
+
+  const handleDirectOAuthLogin = async () => {
+    if (!oauthConfig) return;
+    const loginPromise = oauthConfig.invokeLogin();
+    if (!loginPromise) {
+      Message.warning(t('settings.gatewayOAuth.desktopOnly'));
       return;
     }
-    setGoogleLoggingIn(true);
+    setOauthLoggingIn(true);
     try {
-      Message.info('Opening Google Sign-In in your browser...');
-      const res = await window.electronAPI.gatewayGoogleOAuthLogin();
-      if (res.success && res.email) {
-        setGoogleConnectedEmail(res.email);
-        form.setFieldValue('name', `Google Account (${res.email})`);
-        if (res.accessToken) {
-          form.setFieldValue('apiKey', res.accessToken);
+      Message.info(t('settings.gatewayOAuth.openingBrowser', { provider: oauthConfig.providerLabel }));
+      const res = await loginPromise;
+      if (res.success && res.accessToken) {
+        const label = res.email || res.name || oauthConfig.accountPrefix;
+        setOauthConnectedEmail(label);
+        setOauthMetadata({
+          provider: oauthConfig.provider,
+          refreshToken: res.refreshToken,
+          expiresAt: res.expiresAt,
+          email: res.email,
+          accountId: res.accountId,
+        });
+        form.setFieldValue('name', `${oauthConfig.accountPrefix} (${label})`);
+        form.setFieldValue('apiKey', res.accessToken);
+        if (res.models && res.models.length > 0) {
+          setFetchedModels(res.models);
+          form.setFieldValue('models', res.models);
+        } else {
+          const currentModels = form.getFieldValue('models') || [];
+          if (!currentModels || currentModels.length === 0 || currentModels[0] === 'default') {
+            form.setFieldValue('models', oauthConfig.defaultModels);
+          }
         }
-        const currentModels = form.getFieldValue('models') || [];
-        if (!currentModels || currentModels.length === 0 || currentModels[0] === 'default') {
-          form.setFieldValue('models', [
-            'gemini-2.5-pro',
-            'gemini-2.5-flash',
-            'antigravity/claude-sonnet-4-6',
-            'antigravity/gemini-3.8-flash-tiered',
-          ]);
-        }
-        Message.success(`Successfully connected Google Account: ${res.email}`);
+        Message.success(
+          t('settings.gatewayOAuth.connectSuccess', {
+            provider: oauthConfig.providerLabel,
+            account: label,
+          })
+        );
       } else {
-        Message.error(res.error || 'Google login failed or was cancelled');
+        Message.error(res.error || t('settings.gatewayOAuth.connectFailed', { provider: oauthConfig.providerLabel }));
       }
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      Message.error(`Login error: ${errorMsg}`);
+      Message.error(t('settings.gatewayOAuth.loginError', { error: errorMsg }));
     } finally {
-      setGoogleLoggingIn(false);
+      setOauthLoggingIn(false);
     }
   };
 
@@ -170,6 +303,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
         platform: values.platform,
         baseUrl: values.baseUrl.trim(),
         apiKey: (values.apiKey || '').trim(),
+        authType: oauthMetadata ? 'oauth' : 'apiKey',
+        oauth: oauthMetadata,
         models: Array.isArray(values.models) ? values.models : [values.models],
         enabled: account ? account.enabled : true,
         quotaLimit: {
@@ -234,74 +369,54 @@ export const AccountModal: React.FC<AccountModalProps> = ({ visible, account, in
           <Input placeholder='API Base URL' />
         </Form.Item>
 
-        {/* Direct Google Account Login (Browser Flow) */}
-        {platformValue === 'gemini' && (
+        {/* Direct Browser OAuth Sign-In (Google Gemini, ChatGPT / OpenAI, Claude) */}
+        {oauthConfig && (
           <div className='mb-16px p-14px rounded-10px border border-border-2 bg-fill-2 flex flex-col gap-10px'>
             <div className='flex items-center justify-between'>
               <div className='text-13px font-600 text-t-primary flex items-center gap-6px'>
-                <span>Direct Google Account Sign-In</span>
+                <span>{t(oauthConfig.titleKey)}</span>
               </div>
-              {googleConnectedEmail ? (
+              {oauthConnectedEmail ? (
                 <Tag color='green' size='small'>
-                  ✓ Connected
+                  ✓ {t('settings.gatewayOAuth.connected')}
                 </Tag>
               ) : (
                 <Tag color='arcoblue' size='small'>
-                  No API Key Required
+                  {t('settings.gatewayOAuth.noApiKeyRequired')}
                 </Tag>
               )}
             </div>
-            <div className='text-12px text-t-secondary leading-18px'>
-              Sign in directly using your Google Account in your default browser. This automatically authorizes Google
-              Gemini &amp; Antigravity without needing an API key.
-            </div>
+            <div className='text-12px text-t-secondary leading-18px'>{t(oauthConfig.descKey)}</div>
 
-            {googleConnectedEmail ? (
+            {oauthConnectedEmail ? (
               <div className='flex items-center justify-between bg-fill-3 p-10px rounded-6px border border-success/30'>
                 <div className='flex items-center gap-8px'>
                   <span className='text-success font-bold'>✓</span>
-                  <span className='text-12px font-500 text-t-primary'>{googleConnectedEmail}</span>
+                  <span className='text-12px font-500 text-t-primary'>{oauthConnectedEmail}</span>
                 </div>
                 <Button
                   size='mini'
                   type='text'
                   status='danger'
                   onClick={() => {
-                    setGoogleConnectedEmail(null);
+                    setOauthConnectedEmail(null);
+                    setOauthMetadata(undefined);
                     form.setFieldValue('apiKey', '');
                   }}
                 >
-                  Disconnect
+                  {t('settings.gatewayOAuth.disconnect')}
                 </Button>
               </div>
             ) : (
               <Button
                 type='primary'
-                loading={googleLoggingIn}
+                loading={oauthLoggingIn}
                 className='flex items-center justify-center gap-8px w-full font-500 bg-primary'
-                onClick={handleDirectGoogleLogin}
+                onClick={handleDirectOAuthLogin}
               >
-                <svg width='16' height='16' viewBox='0 0 18 18' xmlns='http://www.w3.org/2000/svg'>
-                  <g fill='none' fillRule='evenodd'>
-                    <path
-                      d='M17.64 9.205c0-.639-.057-1.252-.164-1.841H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z'
-                      fill='#4285F4'
-                    />
-                    <path
-                      d='M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z'
-                      fill='#34A853'
-                    />
-                    <path
-                      d='M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z'
-                      fill='#FBBC05'
-                    />
-                    <path
-                      d='M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 6.29C4.672 4.163 6.656 3.58 9 3.58z'
-                      fill='#EA4335'
-                    />
-                  </g>
-                </svg>
-                {googleLoggingIn ? 'Waiting for Google Login in Browser...' : 'Sign in with Google via Browser'}
+                {oauthLoggingIn
+                  ? t('settings.gatewayOAuth.waitingBrowser', { provider: oauthConfig.providerLabel })
+                  : t(oauthConfig.buttonKey)}
               </Button>
             )}
           </div>

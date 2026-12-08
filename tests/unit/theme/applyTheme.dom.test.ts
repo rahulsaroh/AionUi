@@ -1,20 +1,25 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { applyTheme } from '@/renderer/utils/theme/applyTheme';
+import { BUILTIN_THEMES } from '@/renderer/theme/builtinThemes';
+import { NOTEBOOK_THEME_ID } from '@/common/theme/constants';
+import { isThemeTokenKey } from '@/common/theme/tokenContract';
 import type { Theme } from '@/common/theme/types';
 
 const base = { builtin: true, created_at: 0, updated_at: 0 };
 
 beforeEach(() => {
   document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-theme-id');
   document.body.removeAttribute('arco-theme');
   document.getElementById('theme-tokens')?.remove();
   document.getElementById('theme-decoration')?.remove();
 });
 
 describe('applyTheme', () => {
-  it('sets appearance attributes', () => {
+  it('sets appearance and theme-id attributes', () => {
     applyTheme({ ...base, id: 'dark', name: 'Dark', appearance: 'dark' } as Theme);
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme-id')).toBe('dark');
     expect(document.body.getAttribute('arco-theme')).toBe('dark');
   });
   it('defers arco-theme (does not silently skip) when body is not ready, then converges on DOMContentLoaded', () => {
@@ -78,5 +83,25 @@ describe('applyTheme', () => {
     // Switching to a theme without tokens must clear the block.
     applyTheme({ ...base, id: 'light', name: 'Light', appearance: 'light' } as Theme);
     expect(document.getElementById('theme-tokens')).toBeNull();
+  });
+
+  it('ships Warm Notebook builtin theme with light appearance and valid contract tokens', () => {
+    const notebook = BUILTIN_THEMES.find((t) => t.id === NOTEBOOK_THEME_ID);
+    expect(notebook).toBeDefined();
+    expect(notebook?.appearance).toBe('light');
+
+    const lightTokens = notebook?.tokens && 'light' in notebook.tokens ? notebook.tokens.light : undefined;
+    expect(lightTokens).toBeDefined();
+    for (const key of Object.keys(lightTokens ?? {})) {
+      expect(isThemeTokenKey(key)).toBe(true);
+    }
+
+    if (notebook) {
+      applyTheme(notebook);
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+      expect(document.documentElement.getAttribute('data-theme-id')).toBe(NOTEBOOK_THEME_ID);
+      expect(document.body.getAttribute('arco-theme')).toBe('light');
+      expect(document.getElementById('theme-tokens')?.textContent).toContain('--bg-base: #faf5eb');
+    }
   });
 });

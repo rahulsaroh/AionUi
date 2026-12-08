@@ -124,4 +124,44 @@ export function registerGatewayBridge(): void {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
+
+  ipcMain.handle('gateway:openaiOAuthLogin', async () => {
+    try {
+      const { loginWithOpenAIInBrowser } = await import('../services/oauth/openaiOAuthService');
+      const res = await loginWithOpenAIInBrowser();
+      return res;
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('gateway:claudeOAuthLogin', async () => {
+    try {
+      const { loginWithClaudeInBrowser } = await import('../services/oauth/claudeOAuthService');
+      const res = await loginWithClaudeInBrowser();
+      return res;
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('gateway:kiloOAuthLogin', async () => {
+    try {
+      const { loginWithKiloInBrowser } = await import('../services/oauth/kiloOAuthService');
+      const res = await loginWithKiloInBrowser();
+      return res;
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('gateway:copilotOAuthLogin', async () => {
+    try {
+      const { loginWithCopilotInBrowser } = await import('../services/oauth/copilotOAuthService');
+      const res = await loginWithCopilotInBrowser();
+      return res;
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
 }

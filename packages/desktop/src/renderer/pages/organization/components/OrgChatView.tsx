@@ -7,6 +7,7 @@
 import { isRootCeoConversation, resolveProjectHead } from '../utils/openOrgChat';
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { Button, Input, Message, Dropdown, Menu, Popover, Radio, Tooltip } from '@arco-design/web-react';
+import JarvisVoiceButton from '@/renderer/components/chat/JarvisVoiceButton';
 import {
   Send,
   NetworkTree,
@@ -1570,20 +1571,26 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
     await executeTurn(resumePrompt, lastTaskMsg, messagesWithoutError);
   }, [activeConversation, isExecuting, isHaltedMessage, addOrgConversation, executeTurn]);
 
-  const handleSendMessage = useCallback(async () => {
-    if (
-      (!inputPrompt.trim() && !attachments.files.length) ||
-      attachments.isPasting ||
-      isExecuting ||
-      !currentAgentModel ||
-      pendingModelUpdates.current.has(currentTargetAgent.id)
-    )
-      return;
-    const prompt = inputPrompt.trim();
-    setInputPrompt('');
-    attachments.clear();
-    await executeTurn(prompt, undefined, undefined, false, attachments.files);
-  }, [inputPrompt, isExecuting, currentAgentModel, currentTargetAgent.id, executeTurn, attachments]);
+  const handleSendMessage = useCallback(
+    async (overridePrompt?: string) => {
+      const rawPrompt = typeof overridePrompt === 'string' ? overridePrompt : inputPrompt;
+      if (
+        (!rawPrompt.trim() && !attachments.files.length) ||
+        attachments.isPasting ||
+        isExecuting ||
+        !currentAgentModel ||
+        pendingModelUpdates.current.has(currentTargetAgent.id)
+      )
+        return;
+      const prompt = rawPrompt.trim();
+      if (typeof overridePrompt !== 'string') {
+        setInputPrompt('');
+      }
+      attachments.clear();
+      await executeTurn(prompt, undefined, undefined, false, attachments.files);
+    },
+    [inputPrompt, isExecuting, currentAgentModel, currentTargetAgent.id, executeTurn, attachments]
+  );
 
   const { compositionHandlers, createKeyDownHandler } = useCompositionInput();
   const handleKeyDown = createKeyDownHandler(
@@ -2791,10 +2798,13 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                               size='small'
                               onClick={() => void handleResolvePermission('proceed_once')}
                             >
-                              Allow Once
+                              {t('codex.permissions.allow_once', { defaultValue: 'Allow Once' })}
+                            </Button>
+                            <Button size='small' onClick={() => void handleResolvePermission('proceed_always')}>
+                              {t('codex.permissions.allow_always', { defaultValue: 'Allow Always' })}
                             </Button>
                             <Button size='small' status='danger' onClick={() => void handleResolvePermission('deny')}>
-                              Deny
+                              {t('common.deny', { defaultValue: 'Deny' })}
                             </Button>
                           </>
                         )}
@@ -2970,6 +2980,18 @@ export const OrgChatView: React.FC<OrgChatViewProps> = ({
                       {t('team.organization.resume', { defaultValue: 'Resume' })}
                     </Button>
                   )}
+                  <JarvisVoiceButton
+                    latestAssistantMessage={(() => {
+                      const msgs = activeConversation?.messages ?? [];
+                      for (let i = msgs.length - 1; i >= 0; i--) {
+                        if (msgs[i].role === 'assistant' && msgs[i].content?.trim()) {
+                          return { id: msgs[i].id, content: msgs[i].content };
+                        }
+                      }
+                      return null;
+                    })()}
+                    onSendPrompt={(prompt) => handleSendMessage(prompt)}
+                  />
                   <Button
                     size='mini'
                     type='text'

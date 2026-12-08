@@ -18,7 +18,9 @@
       (function () {
         try {
           var theme = localStorage.getItem('__aionui_theme') || 'dark';
+          var themeId = localStorage.getItem('__aionui_theme_id');
           if (theme) document.documentElement.setAttribute('data-theme', theme);
+          if (themeId) document.documentElement.setAttribute('data-theme-id', themeId);
         } catch (e) {}
       })();
     </script>

@@ -54,6 +54,7 @@ export async function startWebHost(opts: WebHostOptions): Promise<WebHostHandle>
     staticHandle = await startStaticServer({
       staticDir: opts.staticDir,
       backendPort: backendHandle.port,
+      orgRemotePort: opts.orgRemotePort,
       port: opts.port,
       allowRemote: opts.allowRemote ?? false,
       bindAddress: opts.bindAddress,

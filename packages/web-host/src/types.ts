@@ -36,6 +36,7 @@ export type WebHostOptions = {
   port?: number;
   allowRemote?: boolean;
   bindAddress?: string;
+  orgRemotePort?: number;
   dataDir?: string;
   logDir?: string;
   dirs?: BackendSystemDirs;

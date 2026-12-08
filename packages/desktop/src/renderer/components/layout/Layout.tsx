@@ -8,7 +8,7 @@ import { ipcBridge } from '@/common';
 import { TEAM_MODE_ENABLED } from '@/common/config/constants';
 import PwaPullToRefresh from '@/renderer/components/layout/PwaPullToRefresh';
 import Titlebar from '@/renderer/components/layout/Titlebar';
-import { Layout as ArcoLayout, Modal, Tooltip } from '@arco-design/web-react';
+import { Layout as ArcoLayout, Button, Modal, Tooltip } from '@arco-design/web-react';
 import classNames from 'classnames';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +41,7 @@ import { IS_DISCONTINUED_BUILD } from '@/renderer/utils/discontinuedBuild';
 import UpdateMigrationDialog from '@/renderer/components/settings/UpdateMigrationDialog';
 import { KeyboardShortcutMapModal } from '@renderer/components/layout/KeyboardShortcutMapModal';
 import { DesktopControlApprovalModal } from '@renderer/components/desktopControl';
+import { HandyDictationOverlay } from '@renderer/components/voice';
 import '@renderer/styles/layout.css';
 
 type OrgApprovalRequest = Parameters<Parameters<typeof ipcBridge.org.onApprovalRequest>[0]>[0] & { expiresAt: number };
@@ -74,7 +75,7 @@ export const OrganizationApprovalModal = () => {
     return () => window.clearTimeout(timer);
   }, [active]);
 
-  const respond = (decision: 'allow' | 'deny') => {
+  const respond = (decision: 'allow' | 'allow_always' | 'deny') => {
     if (!active) return;
     setRequests((queue) => queue.filter((request) => request.requestId !== active.requestId));
     if (active.expiresAt > Date.now()) {
@@ -86,12 +87,18 @@ export const OrganizationApprovalModal = () => {
     <Modal
       visible={Boolean(active)}
       title={active && t(orgApprovalTitles[active.kind])}
-      okText={t('codex.permissions.allow_once')}
-      cancelText={t('codex.permissions.reject_once')}
-      onOk={() => respond('allow')}
       onCancel={() => respond('deny')}
       maskClosable={false}
       autoFocus={false}
+      footer={
+        <div className='flex items-center justify-end gap-8px'>
+          <Button onClick={() => respond('deny')}>{t('codex.permissions.reject_once')}</Button>
+          <Button onClick={() => respond('allow_always')}>{t('codex.permissions.allow_always')}</Button>
+          <Button type='primary' onClick={() => respond('allow')}>
+            {t('codex.permissions.allow_once')}
+          </Button>
+        </div>
+      }
     >
       {active && (
         <div className='flex flex-col gap-12px'>
@@ -653,6 +660,7 @@ const Layout: React.FC<{
         <KeyboardShortcutMapModal />
         <DesktopControlApprovalModal />
         <OrganizationApprovalModal />
+        <HandyDictationOverlay />
       </NavigationHistoryProvider>
     </LayoutContext.Provider>
   );

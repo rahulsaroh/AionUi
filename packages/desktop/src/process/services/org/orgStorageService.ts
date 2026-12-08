@@ -44,6 +44,10 @@ export function isValidOrgStorageKey(key: unknown, allowInternal = false): boole
     key === 'master_root' ||
     key === 'master_root_configured' ||
     key === 'department_folder_grants' ||
+    key === 'remote_access_grants' ||
+    key === 'remote_pairing_codes' ||
+    key === 'remote_session_tokens' ||
+    key === 'remote_usage_ledger' ||
     key.startsWith('department_move:')
   ) {
     return allowInternal === true;

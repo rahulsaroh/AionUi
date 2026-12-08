@@ -3211,7 +3211,7 @@ export const org = {
     return () => {};
   },
 
-  sendApprovalDecision: (params: { requestId: string; decision: 'allow' | 'deny' }): void => {
+  sendApprovalDecision: (params: { requestId: string; decision: 'allow' | 'allow_always' | 'deny' }): void => {
     if (typeof window !== 'undefined' && window.electronAPI?.orgApprovalDecision) {
       window.electronAPI.orgApprovalDecision(params);
     }

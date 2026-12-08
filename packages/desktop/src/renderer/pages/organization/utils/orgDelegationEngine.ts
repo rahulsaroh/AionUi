@@ -730,6 +730,37 @@ export class OrgDelegationEngine {
     this.autoApprovePermissions = options?.autoApprovePermissions;
   }
 
+  private resolveAutoApproveMode(): AutoApprovePermissionsMode {
+    let autoApproveMode: AutoApprovePermissionsMode = 'off';
+    try {
+      const liveStore = getOrgStoreSnapshot();
+      if (liveStore?.autoApprovePermissions) {
+        autoApproveMode = liveStore.autoApprovePermissions;
+      }
+    } catch {}
+
+    if (this.autoApprovePermissions !== undefined) {
+      if (typeof this.autoApprovePermissions === 'boolean') {
+        autoApproveMode = this.autoApprovePermissions ? 'all' : 'off';
+      } else {
+        autoApproveMode = this.autoApprovePermissions;
+      }
+    } else if (autoApproveMode === 'off' && typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem('aionui:org-auto-approve-permissions');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          if (parsed === true || parsed === 'all') autoApproveMode = 'all';
+          else if (parsed === 'read_only') autoApproveMode = 'read_only';
+        } catch {
+          if (stored === 'true' || stored === 'all') autoApproveMode = 'all';
+          else if (stored === 'read_only') autoApproveMode = 'read_only';
+        }
+      }
+    }
+    return autoApproveMode;
+  }
+
   private resolveDepartmentForAgent(agent: OrgAgentMember, projectId?: string): string | undefined {
     // If projectId is known, get department from project
     if (projectId) {
@@ -778,8 +809,9 @@ export class OrgDelegationEngine {
           : agent.role === 'team_lead'
             ? 'team_lead'
             : 'project_head';
+    const autoApproveMode = this.resolveAutoApproveMode();
     let boundProjectId = projectId;
-    let approvalPolicy: string | undefined;
+    let approvalPolicy: string | undefined = autoApproveMode === 'all' ? 'full_auto' : undefined;
 
     try {
       const deptId = this.resolveDepartmentForAgent(agent, projectId);
@@ -794,7 +826,9 @@ export class OrgDelegationEngine {
           this.projects.find((p) => p.workspacePath && p.workspacePath === workspacePath);
         if (proj) {
           boundProjectId = proj.id;
-          approvalPolicy = (proj as any).approvalPolicy;
+          if (approvalPolicy === undefined) {
+            approvalPolicy = (proj as any).approvalPolicy;
+          }
         }
       }
 
@@ -1391,34 +1425,7 @@ export class OrgDelegationEngine {
               toolName.includes('exec')
             );
 
-            // Read live store mode first, then class option, then localStorage
-            let autoApproveMode: AutoApprovePermissionsMode = 'off';
-            try {
-              const liveStore = getOrgStoreSnapshot();
-              if (liveStore?.autoApprovePermissions) {
-                autoApproveMode = liveStore.autoApprovePermissions;
-              }
-            } catch {}
-
-            if (this.autoApprovePermissions !== undefined) {
-              if (typeof this.autoApprovePermissions === 'boolean') {
-                autoApproveMode = this.autoApprovePermissions ? 'all' : 'off';
-              } else {
-                autoApproveMode = this.autoApprovePermissions;
-              }
-            } else if (autoApproveMode === 'off' && typeof localStorage !== 'undefined') {
-              const stored = localStorage.getItem('aionui:org-auto-approve-permissions');
-              if (stored) {
-                try {
-                  const parsed = JSON.parse(stored);
-                  if (parsed === true || parsed === 'all') autoApproveMode = 'all';
-                  else if (parsed === 'read_only') autoApproveMode = 'read_only';
-                } catch {
-                  if (stored === 'true' || stored === 'all') autoApproveMode = 'all';
-                  else if (stored === 'read_only') autoApproveMode = 'read_only';
-                }
-              }
-            }
+            const autoApproveMode = this.resolveAutoApproveMode();
 
             let shouldAutoApprove = false;
             if (toolName === 'ask_user') {
@@ -1465,7 +1472,7 @@ export class OrgDelegationEngine {
                   call_id: callId,
                   msg_id: m.msg_id || '',
                   data: confirmData,
-                  always_allow: false,
+                  always_allow: autoApproveMode === 'all',
                 })
                 .catch((confirmErr) => {
                   const err = `Failed to auto-resolve permission for ${desc || callId}: ${confirmErr instanceof Error ? confirmErr.message : String(confirmErr)}`;
@@ -1493,11 +1500,16 @@ export class OrgDelegationEngine {
                   lastActivity = Date.now();
                   emitOrgPermissionRequest(null);
                   let confirmData: unknown = { value: 'proceed_once' };
+                  let isAlwaysAllow = false;
                   if (chosenOptionId) {
                     const selected = rawOptions.find(
                       (option) => option.option_id === chosenOptionId || option.value === chosenOptionId
                     );
                     confirmData = selected?.option_id ? { option_id: chosenOptionId } : { value: chosenOptionId };
+                    isAlwaysAllow =
+                      chosenOptionId === 'proceed_always' ||
+                      chosenOptionId === 'allow_always' ||
+                      selected?.kind === 'allow_always';
                   } else if (rawOptions.length > 0) {
                     const allowOpt =
                       rawOptions.find((o) => o.kind === 'allow_once' || o.kind === 'allow_always') ||
@@ -1508,6 +1520,7 @@ export class OrgDelegationEngine {
                     if (allowOpt?.option_id) {
                       confirmData = { option_id: allowOpt.option_id };
                     }
+                    isAlwaysAllow = allowOpt?.kind === 'allow_always';
                   }
                   try {
                     await ipcBridge.conversation.confirmation.confirm.invoke({
@@ -1515,7 +1528,7 @@ export class OrgDelegationEngine {
                       call_id: callId,
                       msg_id: m.msg_id || '',
                       data: confirmData,
-                      always_allow: false,
+                      always_allow: isAlwaysAllow,
                     });
                   } catch (confirmErr) {
                     const err = `Failed to confirm permission for ${desc || callId}: ${confirmErr instanceof Error ? confirmErr.message : String(confirmErr)}`;

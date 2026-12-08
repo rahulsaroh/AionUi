@@ -331,11 +331,14 @@ export class DesktopControlService extends EventEmitter {
     this.emit('auditLogged', full);
   }
 
-  public respondApproval(id: string, approved: boolean): boolean {
+  public respondApproval(id: string, approved: boolean, alwaysAllow = false): boolean {
     const pending = this.pendingApprovals.get(id);
     if (!pending) return false;
     clearTimeout(pending.timer);
     this.pendingApprovals.delete(id);
+    if (approved && alwaysAllow) {
+      this.updateConfig({ requireConfirmation: false });
+    }
     pending.resolve(approved);
     return true;
   }

@@ -126,6 +126,7 @@ export function fromConfirmation(
     ? conf.options.map((o) => ({ label: o?.label || String(o?.value || ''), value: String(o?.value || '') }))
     : [
         { label: 'Allow', value: 'proceed_once' },
+        { label: 'Always Allow', value: 'proceed_always' },
         { label: 'Deny', value: 'cancel' },
       ];
 

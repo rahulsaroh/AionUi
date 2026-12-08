@@ -113,7 +113,25 @@ const readFromVarMap = (vars: Record<string, string>, keys: string[]) => {
   return '';
 };
 
-const extractThemePreviewPalette = (css: string, mode: 'light' | 'dark'): ThemePreviewPalette => {
+const extractTokenVars = (tokens: Theme['tokens'], mode: 'light' | 'dark'): Record<string, string> => {
+  if (!tokens) return {};
+  const isLayered = 'root' in tokens || 'light' in tokens || 'dark' in tokens;
+  const rawMap = isLayered
+    ? {
+        ...(tokens as { root?: Record<string, string> }).root,
+        ...(tokens as { light?: Record<string, string>; dark?: Record<string, string> })[mode],
+      }
+    : (tokens as Record<string, string>);
+  const normalized: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawMap)) {
+    normalized[k.startsWith('--') ? k.slice(2) : k] = v;
+  }
+  return normalized;
+};
+
+const extractThemePreviewPalette = (theme: Theme): ThemePreviewPalette => {
+  const mode = theme.appearance === 'dark' ? 'dark' : 'light';
+  const css = theme.css || '';
   const modeFallback = fallbackThemePreviewPaletteByMode[mode];
   const rootVars = parseCssVarsFromBlocks(css, ':root');
   const darkVars = {
@@ -121,15 +139,30 @@ const extractThemePreviewPalette = (css: string, mode: 'light' | 'dark'): ThemeP
     ...parseCssVarsFromBlocks(css, '[data-theme="dark"]'),
     ...parseCssVarsFromBlocks(css, '[data-theme=dark]'),
   };
-  const activeVars = mode === 'dark' ? { ...rootVars, ...darkVars } : rootVars;
+  const tokenVars = extractTokenVars(theme.tokens, mode);
+  const activeVars = {
+    ...(mode === 'dark' ? { ...rootVars, ...darkVars } : rootVars),
+    ...tokenVars,
+  };
 
-  const appBgRaw = readFromVarMap(activeVars, ['bg-1', 'color-bg-1']);
+  const appBgRaw = readFromVarMap(activeVars, ['bg-1', 'bg-base', 'color-bg-1']);
   const panelBgRaw = readFromVarMap(activeVars, ['bg-2', 'color-bg-2', 'fill-1', 'color-fill-1']);
   const borderRaw = readFromVarMap(activeVars, ['bg-3', 'color-border-2', 'border-base']);
-  const accentRaw = readFromVarMap(activeVars, ['color-primary', 'color-primary-base', 'primary-6']);
+  const accentRaw = readFromVarMap(activeVars, [
+    'primary',
+    'brand',
+    'color-primary',
+    'color-primary-base',
+    'primary-6',
+  ]);
   const textMutedRaw = readFromVarMap(activeVars, ['color-text-3', 'text-secondary', 'color-text-2']);
-  const aiBubbleRaw = readFromVarMap(activeVars, ['color-fill-2', 'fill-2', 'bg-2', 'color-bg-2']);
-  const userBubbleRaw = readFromVarMap(activeVars, ['color-primary-light-3', 'color-primary-light-2', 'color-primary']);
+  const aiBubbleRaw = readFromVarMap(activeVars, ['bg-2', 'color-fill-2', 'fill-2', 'color-bg-2']);
+  const userBubbleRaw = readFromVarMap(activeVars, [
+    'message-user-bg',
+    'color-primary-light-3',
+    'color-primary-light-2',
+    'color-primary',
+  ]);
 
   return {
     appBg: normalizeColorLike(appBgRaw, modeFallback.appBg),
@@ -251,10 +284,10 @@ const CssThemeSettings: React.FC = () => {
   const themePreviewPalettes = useMemo(() => {
     const map = new Map<string, ThemePreviewPalette>();
     themes.forEach((cssTheme) => {
-      map.set(cssTheme.id, extractThemePreviewPalette(cssTheme.css || '', currentTheme === 'dark' ? 'dark' : 'light'));
+      map.set(cssTheme.id, extractThemePreviewPalette(cssTheme));
     });
     return map;
-  }, [themes, currentTheme]);
+  }, [themes]);
 
   // Virtual "Follow System" card, third in the gallery (after Light and Dark).
   // Not part of BUILTIN_THEMES — it must never enter resolution/dedup/persistence.

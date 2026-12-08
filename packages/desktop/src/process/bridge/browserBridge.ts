@@ -540,14 +540,21 @@ export function registerBrowserBridge(): void {
   });
 
   // Sensitive Approval Response
-  ipcMain.handle('browser:respondSensitiveApproval', async (_event, payload: { id: string; approved: boolean }) => {
-    try {
-      const res = getBrowserSensitiveActionService().respondApproval(payload.id, payload.approved);
-      return { success: true, data: res };
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+  ipcMain.handle(
+    'browser:respondSensitiveApproval',
+    async (_event, payload: { id: string; approved: boolean; alwaysAllow?: boolean }) => {
+      try {
+        const res = getBrowserSensitiveActionService().respondApproval(
+          payload.id,
+          payload.approved,
+          Boolean(payload.alwaysAllow)
+        );
+        return { success: true, data: res };
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
     }
-  });
+  );
 
   // Session Health & Relogin
   ipcMain.handle('browser:markSessionHealthy', async (_event, profileId: string) => {

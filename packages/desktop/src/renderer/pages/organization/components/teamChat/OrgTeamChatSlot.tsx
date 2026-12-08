@@ -6,6 +6,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { Input, Button, Tag, Tooltip, Popover } from '@arco-design/web-react';
+import JarvisVoiceButton from '@/renderer/components/chat/JarvisVoiceButton';
 import { Send, Square, AllApplication, Robot, Peoples, User, Edit, BookOne, Copy, More, Crown } from '@icon-park/react';
 import { continueNumberedList, useCompositionInput } from '@/renderer/hooks/chat/useCompositionInput';
 import classNames from 'classnames';
@@ -511,6 +512,17 @@ export const OrgTeamChatSlot: React.FC<OrgTeamChatSlotProps> = ({
               disabled={isExecuting || isChangingModel}
             />
             <div className={styles.inputActions}>
+              <JarvisVoiceButton
+                latestAssistantMessage={(() => {
+                  for (let i = messages.length - 1; i >= 0; i--) {
+                    if (messages[i].role === 'assistant' && messages[i].content?.trim()) {
+                      return { id: messages[i].id, content: messages[i].content };
+                    }
+                  }
+                  return null;
+                })()}
+                onSendPrompt={(prompt) => onSendMessage(prompt)}
+              />
               <Button
                 type='primary'
                 size='small'

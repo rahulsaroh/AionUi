@@ -25,6 +25,7 @@ export type SensitiveClassificationResult = {
 
 type PendingApproval = {
   id: string;
+  category: SensitiveActionCategory;
   confirmation: IConfirmation;
   resolve: (approved: boolean) => void;
   reject: (err: Error) => void;
@@ -32,6 +33,7 @@ type PendingApproval = {
 
 export class BrowserSensitiveActionService extends EventEmitter {
   private pendingApprovals: Map<string, PendingApproval> = new Map();
+  private sessionAutoApprovedCategories: Set<SensitiveActionCategory> = new Set();
 
   /**
    * Classifies whether a browser action is sensitive based on action type,
@@ -154,8 +156,11 @@ export class BrowserSensitiveActionService extends EventEmitter {
   }): Promise<boolean> {
     const { category, summary, reason, profile, timeoutMs = 60000 } = params;
 
-    // Check if explicitly allowed for this profile
-    if (profile?.autoApproveActions && profile.autoApproveActions.includes(category)) {
+    // Check if explicitly allowed for this profile or session
+    if (
+      (profile?.autoApproveActions && profile.autoApproveActions.includes(category)) ||
+      this.sessionAutoApprovedCategories.has(category)
+    ) {
       return true;
     }
 
@@ -171,6 +176,7 @@ export class BrowserSensitiveActionService extends EventEmitter {
       command_type: 'browser_action',
       options: [
         { label: 'Allow Action', value: 'proceed_once' },
+        { label: 'Always Allow', value: 'proceed_always' },
         { label: 'Deny Action', value: 'cancel' },
       ],
     };
@@ -183,6 +189,7 @@ export class BrowserSensitiveActionService extends EventEmitter {
 
       this.pendingApprovals.set(id, {
         id,
+        category,
         confirmation,
         resolve: (approved) => {
           clearTimeout(timer);
@@ -208,10 +215,13 @@ export class BrowserSensitiveActionService extends EventEmitter {
     });
   }
 
-  public respondApproval(id: string, approved: boolean): boolean {
+  public respondApproval(id: string, approved: boolean, alwaysAllow = false): boolean {
     const pending = this.pendingApprovals.get(id);
     if (!pending) {
       return false;
+    }
+    if (approved && alwaysAllow) {
+      this.sessionAutoApprovedCategories.add(pending.category);
     }
     pending.resolve(approved);
     return true;

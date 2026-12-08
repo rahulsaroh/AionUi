@@ -141,7 +141,7 @@ export interface ElectronBridgeAPI {
   browserGetAuditRetentionDays?: () => Promise<{ error?: string; success: boolean; data?: number }>;
   browserSetAuditRetentionDays?: (days: number) => Promise<{ error?: string; success: boolean; data?: number }>;
   browserClearAuditLogs?: () => Promise<{ error?: string; success: boolean }>;
-  browserRespondSensitiveApproval?: (payload: { id: string; approved: boolean }) => Promise<{
+  browserRespondSensitiveApproval?: (payload: { id: string; approved: boolean; alwaysAllow?: boolean }) => Promise<{
     error?: string;
     success: boolean;
     data?: boolean;
@@ -357,6 +357,44 @@ export interface ElectronBridgeAPI {
     refreshToken?: string;
     error?: string;
   }>;
+  gatewayOpenAIOAuthLogin?: () => Promise<{
+    success: boolean;
+    email?: string;
+    name?: string;
+    accountId?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    expiresAt?: number;
+    error?: string;
+  }>;
+  gatewayClaudeOAuthLogin?: () => Promise<{
+    success: boolean;
+    email?: string;
+    name?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    expiresAt?: number;
+    error?: string;
+  }>;
+  gatewayKiloOAuthLogin?: () => Promise<{
+    success: boolean;
+    email?: string;
+    name?: string;
+    accessToken?: string;
+    models?: string[];
+    error?: string;
+  }>;
+  gatewayCopilotOAuthLogin?: () => Promise<{
+    success: boolean;
+    email?: string;
+    name?: string;
+    userCode?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    expiresAt?: number;
+    models?: string[];
+    error?: string;
+  }>;
   onGatewayLogAdded?: (callback: (log: import('../gateway/gatewayTypes').GatewayTelemetryLog) => void) => () => void;
   onGatewayQuotaUpdated?: (callback: (account: import('../gateway/gatewayTypes').GatewayAccount) => void) => () => void;
   // Org Mode APIs
@@ -415,6 +453,42 @@ export interface ElectronBridgeAPI {
     targetFilePath: string;
   }) => Promise<{ token: string; targetFilePath: string; expiresInMs: number }>;
   orgCheckRiskyCommand?: (params: { command: string }) => Promise<{ isRisky: boolean; reason?: string }>;
+  orgRemoteListGrants?: () => Promise<
+    Array<{
+      id: string;
+      name: string;
+      role: 'viewer' | 'contributor' | 'lead' | 'owner';
+      allowedDepartmentIds: string[];
+      allowedProjectIds: string[];
+      dailyTokenLimit?: number | null;
+      createdAt: number;
+      revokedAt?: number | null;
+      lastSeenAt?: number | null;
+    }>
+  >;
+  orgRemoteCreateGrant?: (params: {
+    name: string;
+    role: 'viewer' | 'contributor' | 'lead' | 'owner';
+    allowedDepartmentIds?: string[];
+    allowedProjectIds?: string[];
+    dailyTokenLimit?: number | null;
+  }) => Promise<{
+    id: string;
+    name: string;
+    role: 'viewer' | 'contributor' | 'lead' | 'owner';
+    allowedDepartmentIds: string[];
+    allowedProjectIds: string[];
+    dailyTokenLimit?: number | null;
+    createdAt: number;
+    revokedAt?: number | null;
+    lastSeenAt?: number | null;
+  }>;
+  orgRemoteUpdateGrant?: (params: { grantId: string; patch: Record<string, unknown> }) => Promise<unknown>;
+  orgRemoteRevokeGrant?: (params: { grantId: string }) => Promise<boolean>;
+  orgRemoteCreatePairingCode?: (params: { grantId: string }) => Promise<{ code: string; expiresAt: number }>;
+  orgRemoteListDailyUsage?: () => Promise<
+    Array<{ dateKey: string; grantId: string; tokensUsed: number; requestsCount: number }>
+  >;
   orgGetSessionMcpServer?: (params?: {
     role?: 'ceo' | 'department_head' | 'team_lead' | 'project_head';
     deptId?: string;
@@ -464,7 +538,7 @@ export interface ElectronBridgeAPI {
       filePath?: string;
     }) => void
   ) => () => void;
-  orgApprovalDecision?: (params: { requestId: string; decision: 'allow' | 'deny' }) => void;
+  orgApprovalDecision?: (params: { requestId: string; decision: 'allow' | 'allow_always' | 'deny' }) => void;
   orgCreateCheckpoint?: (params: {
     projectId: string;
     projectFolder: string;
@@ -574,6 +648,7 @@ export interface ElectronBridgeAPI {
   desktopControlRespondApproval?: (payload: {
     id: string;
     approved: boolean;
+    alwaysAllow?: boolean;
   }) => Promise<{ success: boolean; data?: boolean; error?: string }>;
   onDesktopControlStatusChanged?: (
     callback: (status: import('../../desktopControl').DesktopControlStatus) => void
@@ -584,6 +659,41 @@ export interface ElectronBridgeAPI {
   onDesktopControlApprovalRequested?: (
     callback: (request: import('../../desktopControl').DesktopApprovalRequest) => void
   ) => () => void;
+  // Local Jarvis Voice & Adaptive Memory APIs
+  voiceGetStatus?: () => Promise<
+    import('../../voice/types').VoiceIpcResult<{
+      whisper: import('../../voice/types').VoiceWhisperStatus;
+      settings: import('../../voice/types').VoiceSettings;
+    }>
+  >;
+  voiceGetSettings?: () => Promise<
+    import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceSettings>
+  >;
+  voiceUpdateSettings?: (
+    patch: Partial<import('../../voice/types').VoiceSettings>
+  ) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceSettings>>;
+  voiceWarmup?: (
+    model?: string
+  ) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceWhisperStatus>>;
+  voiceTranscribe?: (
+    request: import('../../voice/types').VoiceTranscribeRequest
+  ) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceTranscribeResult>>;
+  voiceListMemories?: (
+    limit?: number
+  ) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceMemoryEntry[]>>;
+  voiceAddMemory?: (input: {
+    category: import('../../voice/types').VoiceMemoryCategory;
+    key?: string;
+    content: string;
+    confidence?: number;
+  }) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceMemoryEntry>>;
+  voiceDeleteMemory?: (id: string) => Promise<import('../../voice/types').VoiceIpcResult<boolean>>;
+  voiceClearMemories?: () => Promise<import('../../voice/types').VoiceIpcResult<boolean>>;
+  voiceLearnFromTurn?: (
+    request: import('../../voice/types').VoiceLearnRequest
+  ) => Promise<import('../../voice/types').VoiceIpcResult<import('../../voice/types').VoiceMemoryEntry[]>>;
+  voiceBuildPromptContext?: (query: string) => Promise<import('../../voice/types').VoiceIpcResult<string>>;
+  onVoiceDictateTrigger?: (callback: () => void) => () => void;
 }
 
 export type BackendStartupFailureReason =

@@ -118,7 +118,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserGetAuditRetentionDays: () => ipcRenderer.invoke('browser:getAuditRetentionDays'),
   browserSetAuditRetentionDays: (days: number) => ipcRenderer.invoke('browser:setAuditRetentionDays', days),
   browserClearAuditLogs: () => ipcRenderer.invoke('browser:clearAuditLogs'),
-  browserRespondSensitiveApproval: (payload: { id: string; approved: boolean }) =>
+  browserRespondSensitiveApproval: (payload: { id: string; approved: boolean; alwaysAllow?: boolean }) =>
     ipcRenderer.invoke('browser:respondSensitiveApproval', payload),
   browserMarkSessionHealthy: (profileId: string) => ipcRenderer.invoke('browser:markSessionHealthy', profileId),
   browserAssignProfileScope: (payload: { profileId: string; scopeType: string; scopeId: string }) =>
@@ -248,6 +248,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   gatewayResetCooldown: (accountId: string) => ipcRenderer.invoke('gateway:resetCooldown', accountId),
   gatewaySyncBackend: () => ipcRenderer.invoke('gateway:syncBackend'),
   gatewayGoogleOAuthLogin: () => ipcRenderer.invoke('gateway:googleOAuthLogin'),
+  gatewayOpenAIOAuthLogin: () => ipcRenderer.invoke('gateway:openaiOAuthLogin'),
+  gatewayClaudeOAuthLogin: () => ipcRenderer.invoke('gateway:claudeOAuthLogin'),
+  gatewayKiloOAuthLogin: () => ipcRenderer.invoke('gateway:kiloOAuthLogin'),
+  gatewayCopilotOAuthLogin: () => ipcRenderer.invoke('gateway:copilotOAuthLogin'),
   onGatewayLogAdded: (callback: (log: unknown) => void) => {
     const handler = (_event: unknown, data: unknown) => callback(data);
     ipcRenderer.on('gateway:logAdded', handler);
@@ -304,6 +308,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   orgApproveCommand: (params: { command: string; cwd: string }) => ipcRenderer.invoke('org:approveCommand', params),
   orgApproveFileRead: (params: { targetFilePath: string }) => ipcRenderer.invoke('org:approveFileRead', params),
   orgCheckRiskyCommand: (params: { command: string }) => ipcRenderer.invoke('org:checkRiskyCommand', params),
+  orgRemoteListGrants: () => ipcRenderer.invoke('org:remote:listGrants'),
+  orgRemoteCreateGrant: (params: {
+    name: string;
+    role: 'viewer' | 'contributor' | 'lead' | 'owner';
+    allowedDepartmentIds?: string[];
+    allowedProjectIds?: string[];
+    dailyTokenLimit?: number | null;
+  }) => ipcRenderer.invoke('org:remote:createGrant', params),
+  orgRemoteUpdateGrant: (params: { grantId: string; patch: Record<string, unknown> }) =>
+    ipcRenderer.invoke('org:remote:updateGrant', params),
+  orgRemoteRevokeGrant: (params: { grantId: string }) => ipcRenderer.invoke('org:remote:revokeGrant', params),
+  orgRemoteCreatePairingCode: (params: { grantId: string }) =>
+    ipcRenderer.invoke('org:remote:createPairingCode', params),
+  orgRemoteListDailyUsage: () => ipcRenderer.invoke('org:remote:listDailyUsage'),
   orgGetSessionMcpServer: (params?: {
     role?: 'ceo' | 'department_head' | 'team_lead' | 'project_head';
     deptId?: string;
@@ -355,7 +373,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('org:approval-request', subscription);
     };
   },
-  orgApprovalDecision: (params: { requestId: string; decision: 'allow' | 'deny' }) =>
+  orgApprovalDecision: (params: { requestId: string; decision: 'allow' | 'allow_always' | 'deny' }) =>
     ipcRenderer.send('org:approval-decision', params),
   orgCreateCheckpoint: (params: { projectId: string; projectFolder: string }) =>
     ipcRenderer.invoke('org:createCheckpoint', params),
@@ -428,7 +446,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   desktopControlClearAuditLogs: () => ipcRenderer.invoke('desktopControl:clearAuditLogs'),
   desktopControlCapturePreview: (displayIndex?: number) =>
     ipcRenderer.invoke('desktopControl:capturePreview', displayIndex),
-  desktopControlRespondApproval: (payload: { id: string; approved: boolean }) =>
+  desktopControlRespondApproval: (payload: { id: string; approved: boolean; alwaysAllow?: boolean }) =>
     ipcRenderer.invoke('desktopControl:respondApproval', payload),
   onDesktopControlStatusChanged: (callback: (status: unknown) => void) => {
     const handler = (_event: unknown, data: unknown) => callback(data);
@@ -449,6 +467,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('desktopControl:approvalRequested', handler);
     return () => {
       ipcRenderer.off('desktopControl:approvalRequested', handler);
+    };
+  },
+  // Local Jarvis Voice & Adaptive Memory APIs
+  voiceGetStatus: () => ipcRenderer.invoke('voice:getStatus'),
+  voiceGetSettings: () => ipcRenderer.invoke('voice:getSettings'),
+  voiceUpdateSettings: (patch: unknown) => ipcRenderer.invoke('voice:updateSettings', patch),
+  voiceWarmup: (model?: string) => ipcRenderer.invoke('voice:warmup', model),
+  voiceTranscribe: (request: unknown) => ipcRenderer.invoke('voice:transcribe', request),
+  voiceListMemories: (limit?: number) => ipcRenderer.invoke('voice:listMemories', limit),
+  voiceAddMemory: (input: unknown) => ipcRenderer.invoke('voice:addMemory', input),
+  voiceDeleteMemory: (id: string) => ipcRenderer.invoke('voice:deleteMemory', id),
+  voiceClearMemories: () => ipcRenderer.invoke('voice:clearMemories'),
+  voiceLearnFromTurn: (request: unknown) => ipcRenderer.invoke('voice:learnFromTurn', request),
+  voiceBuildPromptContext: (query: string) => ipcRenderer.invoke('voice:buildPromptContext', query),
+  onVoiceDictateTrigger: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('voice:dictateTrigger', handler);
+    return () => {
+      ipcRenderer.off('voice:dictateTrigger', handler);
     };
   },
 });

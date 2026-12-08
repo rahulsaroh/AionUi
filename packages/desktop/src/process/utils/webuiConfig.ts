@@ -12,6 +12,7 @@ import { getSystemDir } from './initStorage';
 import { httpRequest } from '@/common/adapter/httpBridge';
 import { startWebHost, type WebHostHandle } from '@aionui/web-host';
 import { getDataPath } from './utils';
+import { startOrgRemoteServer, type OrgRemoteServerHandle } from '../services/org/orgRemoteServer';
 
 const WEBUI_CONFIG_FILE = 'webui.config.json';
 const DESKTOP_WEBUI_ENABLED_KEY = 'webui.desktop.enabled';
@@ -173,6 +174,7 @@ export type DesktopWebUIHandle = {
 };
 
 let currentHandle: (WebHostHandle & { allowRemote: boolean }) | null = null;
+let currentOrgRemoteHandle: OrgRemoteServerHandle | null = null;
 // First-use plaintext password for the active handle. Set by webui.start IPC
 // handler before startDesktopWebUI() when the backend reports needs_setup=true,
 // so Settings can display the generated password exactly once. Cleared on stop.
@@ -237,37 +239,46 @@ export async function startDesktopWebUI(opts: {
     throw new Error('[WebUI] Cannot start: aioncore is not running (globalThis.__backendPort unset)');
   }
 
-  const handle = await startWebHost({
-    app: {
-      version: app.getVersion(),
-      isPackaged: app.isPackaged,
-      resourcesPath: app.getAppPath(),
-      // webui.config.json must live next to the backend SQLite DB so --resetpass
-      // CLI and the runtime settings path read/write the same user record.
-      // getDataPath() returns ~/.aionui[-dev] symlink on macOS to sidestep
-      // path-with-spaces issues under Application Support.
-      userDataPath: getDataPath(),
-    },
-    // After bundling, this file is out/main/index.js — renderer assets live at ../renderer.
-    staticDir: path.join(__dirname, '../renderer'),
-    port: preferredPort,
-    allowRemote,
-    bindAddress,
-    // Must align with the desktop IPC path's backend dataDir (src/index.ts), otherwise
-    // users see divergent SQLite state between desktop app and bundled WebUI.
-    dataDir: getDataPath(),
-    logDir: sysDir.logDir,
-    dirs: {
-      cacheDir: sysDir.cacheDir,
-      workDir: sysDir.workDir,
+  const orgRemoteHandle = await startOrgRemoteServer();
+  let handle: WebHostHandle;
+  try {
+    handle = await startWebHost({
+      app: {
+        version: app.getVersion(),
+        isPackaged: app.isPackaged,
+        resourcesPath: app.getAppPath(),
+        // webui.config.json must live next to the backend SQLite DB so --resetpass
+        // CLI and the runtime settings path read/write the same user record.
+        // getDataPath() returns ~/.aionui[-dev] symlink on macOS to sidestep
+        // path-with-spaces issues under Application Support.
+        userDataPath: getDataPath(),
+      },
+      // After bundling, this file is out/main/index.js — renderer assets live at ../renderer.
+      staticDir: path.join(__dirname, '../renderer'),
+      port: preferredPort,
+      allowRemote,
+      bindAddress,
+      orgRemotePort: orgRemoteHandle.port,
+      // Must align with the desktop IPC path's backend dataDir (src/index.ts), otherwise
+      // users see divergent SQLite state between desktop app and bundled WebUI.
+      dataDir: getDataPath(),
       logDir: sysDir.logDir,
-    },
-    backend: {
-      kind: 'useExistingBackend',
-      port: backendPort,
-    },
-  });
+      dirs: {
+        cacheDir: sysDir.cacheDir,
+        workDir: sysDir.workDir,
+        logDir: sysDir.logDir,
+      },
+      backend: {
+        kind: 'useExistingBackend',
+        port: backendPort,
+      },
+    });
+  } catch (err) {
+    await orgRemoteHandle.stop().catch(() => {});
+    throw err;
+  }
 
+  currentOrgRemoteHandle = orgRemoteHandle;
   currentHandle = Object.assign(handle, { allowRemote });
   return toDesktopHandle(handle, allowRemote);
 }
@@ -277,13 +288,23 @@ export async function startDesktopWebUI(opts: {
  */
 export async function stopDesktopWebUI(): Promise<void> {
   const handle = currentHandle;
-  if (!handle) return;
+  const orgRemoteHandle = currentOrgRemoteHandle;
   currentHandle = null;
+  currentOrgRemoteHandle = null;
   currentInitialPassword = undefined;
-  try {
-    await handle.stop();
-  } catch (err) {
-    console.error('[WebUI] stop error:', err);
+  if (handle) {
+    try {
+      await handle.stop();
+    } catch (err) {
+      console.error('[WebUI] stop error:', err);
+    }
+  }
+  if (orgRemoteHandle) {
+    try {
+      await orgRemoteHandle.stop();
+    } catch (err) {
+      console.error('[WebUI] orgRemote stop error:', err);
+    }
   }
 }
 

@@ -89,18 +89,20 @@ export const SafetyApprovalModal: React.FC = () => {
     };
   }, []);
 
-  const handleRespond = (approved: boolean) => {
+  const handleRespond = (approved: boolean, alwaysAllowOverride?: boolean) => {
     if (!currentRequest) return;
+    const alwaysAllow = alwaysAllowOverride ?? rememberChoice;
     if (currentRequest.isSensitiveService && window.electronAPI?.browserRespondSensitiveApproval) {
       window.electronAPI.browserRespondSensitiveApproval({
         id: currentRequest.id,
         approved,
+        alwaysAllow,
       });
     } else if (window.electronAPI?.browserRespondSafetyApproval) {
       window.electronAPI.browserRespondSafetyApproval({
         requestId: currentRequest.id,
         approved,
-        rememberChoice,
+        rememberChoice: alwaysAllow,
       });
     }
     setCurrentRequest(null);
@@ -162,18 +164,17 @@ export const SafetyApprovalModal: React.FC = () => {
           onCancel={() => handleRespond(false)}
           footer={
             <div className='flex items-center justify-between w-full'>
-              {!currentRequest.isSensitiveService ? (
-                <Checkbox checked={rememberChoice} onChange={setRememberChoice}>
-                  <Text type='secondary' className='text-xs'>
-                    {t('conversation.browser.safetyRemember', 'Remember choice')}
-                  </Text>
-                </Checkbox>
-              ) : (
-                <div />
-              )}
+              <Checkbox checked={rememberChoice} onChange={setRememberChoice}>
+                <Text type='secondary' className='text-xs'>
+                  {t('conversation.browser.safetyRemember', 'Remember choice')}
+                </Text>
+              </Checkbox>
               <Space>
                 <Button type='secondary' status='default' icon={<CloseOne />} onClick={() => handleRespond(false)}>
                   {t('conversation.browser.safetyReject', 'Deny')}
+                </Button>
+                <Button type='secondary' onClick={() => handleRespond(true, true)}>
+                  {t('codex.permissions.allow_always', 'Allow Always')}
                 </Button>
                 <Button type='primary' status='warning' icon={<CheckOne />} onClick={() => handleRespond(true)}>
                   {t('conversation.browser.safetyApprove', 'Allow')}

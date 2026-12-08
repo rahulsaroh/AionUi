@@ -1,5 +1,6 @@
-/* Diff2Html Dark Theme */
-.d2h-dark-color-scheme {
+/* Diff2Html Themed Styles (follows semantic tokens across light, dark, and notebook themes) */
+.d2h-dark-color-scheme,
+.d2h-themed {
   /* File wrapper */
   & .d2h-file-wrapper {
     border-color: var(--bg-3);

@@ -95,12 +95,15 @@ export function registerDesktopControlBridge(): void {
     }
   });
 
-  ipcMain.handle('desktopControl:respondApproval', async (_event, payload: { id: string; approved: boolean }) => {
-    try {
-      const resolved = service.respondApproval(payload.id, Boolean(payload.approved));
-      return { success: true, data: resolved };
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+  ipcMain.handle(
+    'desktopControl:respondApproval',
+    async (_event, payload: { id: string; approved: boolean; alwaysAllow?: boolean }) => {
+      try {
+        const resolved = service.respondApproval(payload.id, Boolean(payload.approved), Boolean(payload.alwaysAllow));
+        return { success: true, data: resolved };
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
     }
-  });
+  );
 }

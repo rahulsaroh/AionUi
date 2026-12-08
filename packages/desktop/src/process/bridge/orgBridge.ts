@@ -30,6 +30,16 @@ import {
 import { buildMemberFinalReport, formatReportAsMarkdown, type MemberFinalReport } from '../services/org/orgReporting';
 import { getOrgDirectoryFilePath, readOrgDirectory, writeOrgDirectory } from '../services/org/orgDirectory';
 import {
+  createAccessGrant,
+  createPairingCode,
+  listAccessGrants,
+  listDailyUsageSummary,
+  revokeAccessGrant,
+  updateAccessGrant,
+  type CreateAccessGrantInput,
+  type UpdateAccessGrantPatch,
+} from '../services/org/orgAccessControl';
+import {
   grantDepartmentFolder,
   isForbiddenSystemOrRootPath,
   validateCandidateMasterRoot,
@@ -874,4 +884,40 @@ export function registerOrgBridge(): void {
       };
     }
   );
+
+  // Remote Team Access management (Host PC only)
+  ipcMain.handle('org:remote:listGrants', async () => listAccessGrants());
+
+  ipcMain.handle('org:remote:createGrant', async (_event, params: CreateAccessGrantInput) => {
+    if (!params || typeof params.name !== 'string') {
+      throw new Error('Invalid arguments for org:remote:createGrant');
+    }
+    return createAccessGrant(params);
+  });
+
+  ipcMain.handle(
+    'org:remote:updateGrant',
+    async (_event, params: { grantId: string; patch: UpdateAccessGrantPatch }) => {
+      if (!params || typeof params.grantId !== 'string' || !params.patch) {
+        throw new Error('Invalid arguments for org:remote:updateGrant');
+      }
+      return updateAccessGrant(params.grantId, params.patch);
+    }
+  );
+
+  ipcMain.handle('org:remote:revokeGrant', async (_event, params: { grantId: string }) => {
+    if (!params || typeof params.grantId !== 'string') {
+      throw new Error('Invalid arguments for org:remote:revokeGrant');
+    }
+    return revokeAccessGrant(params.grantId);
+  });
+
+  ipcMain.handle('org:remote:createPairingCode', async (_event, params: { grantId: string }) => {
+    if (!params || typeof params.grantId !== 'string') {
+      throw new Error('Invalid arguments for org:remote:createPairingCode');
+    }
+    return createPairingCode(params.grantId);
+  });
+
+  ipcMain.handle('org:remote:listDailyUsage', async () => listDailyUsageSummary());
 }

@@ -73,6 +73,96 @@
   --aion-overlay-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
+/* Arco primary color scale overrides for Light emerald theme */
+html[data-theme='light'],
+body[arco-theme='light'] {
+  --arcoblue-1: 232, 249, 240;
+  --arcoblue-2: 210, 244, 226;
+  --arcoblue-3: 166, 234, 197;
+  --arcoblue-4: 107, 218, 161;
+  --arcoblue-5: 48, 196, 125;
+  --arcoblue-6: 0, 179, 89;
+  --arcoblue-7: 0, 150, 62;
+  --arcoblue-8: 0, 107, 53;
+  --arcoblue-9: 0, 71, 35;
+  --arcoblue-10: 0, 46, 23;
+
+  --primary-1: var(--arcoblue-1);
+  --primary-2: var(--arcoblue-2);
+  --primary-3: var(--arcoblue-3);
+  --primary-4: var(--arcoblue-4);
+  --primary-5: var(--arcoblue-5);
+  --primary-6: var(--arcoblue-6);
+  --primary-7: var(--arcoblue-7);
+  --primary-8: var(--arcoblue-8);
+  --primary-9: var(--arcoblue-9);
+  --primary-10: var(--arcoblue-10);
+
+  --color-primary-light-1: rgba(0, 179, 89, 0.1);
+  --color-primary-light-2: rgba(0, 179, 89, 0.18);
+  --color-primary-light-3: rgba(0, 179, 89, 0.28);
+  --color-primary-light-4: rgba(0, 179, 89, 0.38);
+}
+
+/* Arco Design overrides for Warm Notebook theme (off-white, reduced blue light) */
+html[data-theme-id='notebook'],
+html[data-theme-id='notebook'] body[arco-theme='light'] {
+  --aion-overlay-bg: #fcf8f0;
+  --aion-overlay-text: #2b231a;
+  --aion-overlay-border: #e2d6c1;
+  --aion-overlay-shadow: 0 8px 24px rgba(60, 45, 25, 0.12);
+
+  --color-bg-1: #faf5eb;
+  --color-bg-2: #fcf8f0;
+  --color-bg-3: #fcf8f0;
+  --color-bg-4: #f5efe3;
+  --color-bg-5: #fcf8f0;
+  --color-bg-white: #fcf8f0;
+  --color-bg-popup: #fcf8f0;
+
+  --color-fill-1: #f5efe3;
+  --color-fill-2: #eee5d5;
+  --color-fill-3: #e6dac6;
+  --color-fill-4: #dcccb3;
+
+  --color-border-1: #ede4d4;
+  --color-border-2: #e2d6c1;
+  --color-border-3: #d4c3a7;
+  --color-border-4: #bfab8c;
+
+  --color-text-1: #2b231a;
+  --color-text-2: #5c4e3e;
+  --color-text-3: #8c7a64;
+  --color-text-4: #a59784;
+
+  --arcoblue-1: 249, 239, 226;
+  --arcoblue-2: 244, 228, 210;
+  --arcoblue-3: 232, 203, 176;
+  --arcoblue-4: 216, 172, 132;
+  --arcoblue-5: 198, 134, 77;
+  --arcoblue-6: 179, 89, 23;
+  --arcoblue-7: 150, 72, 16;
+  --arcoblue-8: 120, 56, 11;
+  --arcoblue-9: 89, 40, 7;
+  --arcoblue-10: 61, 27, 4;
+
+  --primary-1: var(--arcoblue-1);
+  --primary-2: var(--arcoblue-2);
+  --primary-3: var(--arcoblue-3);
+  --primary-4: var(--arcoblue-4);
+  --primary-5: var(--arcoblue-5);
+  --primary-6: var(--arcoblue-6);
+  --primary-7: var(--arcoblue-7);
+  --primary-8: var(--arcoblue-8);
+  --primary-9: var(--arcoblue-9);
+  --primary-10: var(--arcoblue-10);
+
+  --color-primary-light-1: rgba(179, 89, 23, 0.12);
+  --color-primary-light-2: rgba(179, 89, 23, 0.2);
+  --color-primary-light-3: rgba(179, 89, 23, 0.3);
+  --color-primary-light-4: rgba(179, 89, 23, 0.4);
+}
+
 html[data-theme='dark'],
 body[arco-theme='dark'] {
   --aion-overlay-bg: #0b120e;
@@ -292,8 +382,8 @@ body[arco-theme='dark'] .arco-tag-checked.arco-tag-gray {
 }
 
 .aionui-steps .arco-steps-item-finish .arco-steps-item-icon {
-  background-color: #e8f3ff !important;
-  border-color: #e8f3ff !important;
+  background-color: var(--brand-light) !important;
+  border-color: var(--brand-light) !important;
   border-radius: 50% !important;
 }
 
@@ -340,40 +430,40 @@ body[arco-theme='dark'] .arco-tag-checked.arco-tag-gray {
   border-top: 1px solid var(--bg-3) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-content {
+.arco-modal-content {
   background-color: var(--dialog-fill-0) !important;
   border: 1px solid var(--border-base) !important;
 }
 
-body[arco-theme='dark'] .arco-modal {
+.arco-modal {
   background-color: var(--dialog-fill-0) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-header {
+.arco-modal-header {
   background-color: var(--dialog-fill-0) !important;
   border-bottom-color: var(--border-base) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-body,
-body[arco-theme='dark'] .arco-modal-footer {
+.arco-modal-body,
+.arco-modal-footer {
   background-color: var(--dialog-fill-0) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-footer {
+.arco-modal-footer {
   border-top-color: var(--border-base) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-title {
+.arco-modal-title {
   color: var(--text-primary) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-body,
-body[arco-theme='dark'] .arco-modal-confirm-title,
-body[arco-theme='dark'] .arco-modal-confirm-content {
+.arco-modal-body,
+.arco-modal-confirm-title,
+.arco-modal-confirm-content {
   color: var(--text-primary) !important;
 }
 
-body[arco-theme='dark'] .arco-modal-close-icon {
+.arco-modal-close-icon {
   color: var(--text-secondary) !important;
 }
 
