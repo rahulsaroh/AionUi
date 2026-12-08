@@ -11,7 +11,9 @@ let _services: IPlatformServices | null = null;
  */
 export function getDevAppName(): string {
   const isMultiInstance = process.env.AIONUI_MULTI_INSTANCE === '1';
-  return isMultiInstance ? 'AionUi-Dev-2' : 'AionUi-Dev';
+  if (isMultiInstance) return 'AionUi-Dev-2';
+  if (process.env.AIONUI_SHARED_USER_DATA === '1') return 'AionUi';
+  return 'AionUi-Dev';
 }
 
 export function registerPlatformServices(services: IPlatformServices): void {

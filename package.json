@@ -1,23 +1,22 @@
 {
-  "name": "AionUi",
+  "name": "shiraj-agent",
   "version": "2.2.2",
   "description": "Transform your command-line AI agent into a modern, efficient AI Chat interface.",
   "keywords": [],
   "license": "Apache-2.0",
   "author": {
-    "name": "AionUi",
-    "email": "service@aionui.com"
+    "name": "Shiraj Agent"
   },
   "workspaces": [
     "packages/*"
   ],
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev --config packages/desktop/electron.vite.config.ts",
-    "start": "electron-vite dev --config packages/desktop/electron.vite.config.ts",
+    "dev": "cross-env AIONUI_SHARED_USER_DATA=1 electron-vite dev --config packages/desktop/electron.vite.config.ts",
+    "start": "cross-env AIONUI_SHARED_USER_DATA=1 electron-vite dev --config packages/desktop/electron.vite.config.ts",
     "start:multi": "cross-env AIONUI_MULTI_INSTANCE=1 electron-vite dev --config packages/desktop/electron.vite.config.ts",
-    "cli": "electron-vite dev --config packages/desktop/electron.vite.config.ts",
-    "webui": "tsx scripts/webui.ts",
+    "cli": "cross-env AIONUI_SHARED_USER_DATA=1 electron-vite dev --config packages/desktop/electron.vite.config.ts",
+    "webui": "cross-env AIONUI_SHARED_USER_DATA=1 tsx scripts/webui.ts",
     "webui:remote": "tsx scripts/webui.ts --remote",
     "webui:prod": "cross-env NODE_ENV=production tsx scripts/webui.ts",
     "webui:prod:remote": "cross-env NODE_ENV=production tsx scripts/webui.ts --remote",

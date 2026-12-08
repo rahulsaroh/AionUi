@@ -69,10 +69,13 @@ describe('userDataPath (Portable storage)', () => {
   });
 
   describe('isAionUiRoot', () => {
-    it('returns true when directory has package.json with name AionUi', () => {
+    it('returns true when directory has package.json with name AionUi or shiraj-agent', () => {
       const dir = path.join(tempTestDir, 'repo');
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'AionUi' }));
+      expect(isAionUiRoot(dir)).toBe(true);
+
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shiraj-agent' }));
       expect(isAionUiRoot(dir)).toBe(true);
     });
 
@@ -228,6 +231,25 @@ describe('userDataPath (Portable storage)', () => {
       delete process.env.AIONUI_APP_ROOT;
       process.env.AIONUI_PORTABLE = '0';
       expect(getUserDataDir()).toBe(getDefaultUserDataDir());
+    });
+
+    it('uses default OS userData when AIONUI_SHARED_USER_DATA=1', () => {
+      const prevShared = process.env.AIONUI_SHARED_USER_DATA;
+      delete process.env.AIONUI_PORTABLE;
+      delete process.env.AIONUI_DATA_DIR;
+      delete process.env.AIONUI_APP_ROOT;
+      process.env.AIONUI_SHARED_USER_DATA = '1';
+
+      try {
+        expect(isPortableMode(process.cwd())).toBe(false);
+        expect(getUserDataDir()).toBe(getDefaultUserDataDir());
+      } finally {
+        if (prevShared === undefined) {
+          delete process.env.AIONUI_SHARED_USER_DATA;
+        } else {
+          process.env.AIONUI_SHARED_USER_DATA = prevShared;
+        }
+      }
     });
   });
 

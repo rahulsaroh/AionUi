@@ -23,7 +23,7 @@ export const WORKSPACE_OUTPUT_PRESETS: WorkspaceOutputPreset[] = [
   {
     id: 'default',
     label: 'Balanced (Default)',
-    description: 'Standard AionUi assistant tone with balanced detail.',
+    description: 'Standard Shiraj Agent assistant tone with balanced detail.',
     instructions: '',
   },
   {

@@ -188,6 +188,9 @@ export function isPortableMode(appRoot?: string): boolean {
   if (process.env.PORTABLE_EXECUTABLE_DIR && process.env.PORTABLE_EXECUTABLE_DIR.trim() !== '') {
     return true;
   }
+  if (process.env.AIONUI_SHARED_USER_DATA === '1') {
+    return false;
+  }
 
   const root = appRoot || findAppRootDir();
 
@@ -246,7 +249,7 @@ export function isAionUiRoot(dir: string): boolean {
     const pkgPath = path.join(dir, 'package.json');
     if (fs.existsSync(pkgPath)) {
       const data = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string };
-      return data.name === 'AionUi';
+      return data.name === 'AionUi' || data.name === 'shiraj-agent';
     }
   } catch {
     // Ignore error

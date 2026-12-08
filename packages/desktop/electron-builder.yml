@@ -1,11 +1,12 @@
-appId: com.aionui.app
-productName: AionUi
-executableName: AionUi
-copyright: Copyright © 2024 AionUi
+appId: com.shirajagent.app
+productName: Shiraj Agent
+executableName: Shiraj Agent
+copyright: Copyright © 2026 Shiraj Agent
 
 protocols:
-  - name: AionUi Protocol
+  - name: Shiraj Agent Protocol
     schemes:
+      - shiraj-agent
       - aionui
 
 asar:
@@ -169,15 +170,15 @@ linux:
   icon: resources/app.png
   artifactName: ${productName}-${version}-${os}-${arch}.${ext}
   category: Utility
-  maintainer: aionui
-  vendor: aionui
+  maintainer: shiraj-agent
+  vendor: shiraj-agent
   synopsis: ${description}
   description: ${description}
   desktop:
     entry:
-      Name: AionUi
+      Name: Shiraj Agent
       Comment: ${description}
-      Icon: AionUi
+      Icon: Shiraj Agent
       Categories: Office;Utility;
       MimeType: x-scheme-handler/aionui;
 

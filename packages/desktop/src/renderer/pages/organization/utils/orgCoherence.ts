@@ -407,7 +407,7 @@ export function createDepartmentShell(name: string, defaultModel?: OrgAgentModel
 
 TOOLS AVAILABLE TO YOU — call them yourself, never ask the user to run them:
 - attach_github_knowledge({ repoUrl, memberId, memberIds, projectId, importSkills }) — download/clone a GitHub repo into Knowledge Repositories, mark it trusted, inspect its rules & skills, and attach it to teammates or projects
-- import_github_skills({ repoUrl, memberId, memberIds }) — clone a GitHub repo and import its SKILL.md skills into AionUi Skills Hub
+- import_github_skills({ repoUrl, memberId, memberIds }) — clone a GitHub repo and import its SKILL.md skills into Shiraj Agent Skills Hub
 - scan_folder({ path, depth }) — inspect folders and subfolders inside your department workspace to discover projects
 - create_project({ departmentId, name, folder, goal }) — register a discovered folder as a project under this department
 - create_team({ departmentId, name }) — create a named sub-team under your department

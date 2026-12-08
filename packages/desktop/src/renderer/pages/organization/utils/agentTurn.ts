@@ -259,7 +259,7 @@ export function runAgentTurn(options: RunAgentTurnOptions): RunAgentTurnResult {
             : `\n\nDepartment ID: "${resolvedDeptId}"`;
         const githubKnowledgeGuidance = !basePrompt.includes('attach_github_knowledge')
           ? `\n\nGITHUB KNOWLEDGE & TEAM CREATION:
-- When the user gives a GitHub repo link and asks to mark/attach it to a teammate (or import skills) as knowledge, call attach_github_knowledge({ repoUrl: "<github url>", memberId: "<teammate name or ID>" }) (pass importSkills: true too if they ask to import SKILL.md skills into AionUi). This automatically downloads/clones the repo, scans its rules & skills, marks it trusted, and binds it to that teammate.
+- When the user gives a GitHub repo link and asks to mark/attach it to a teammate (or import skills) as knowledge, call attach_github_knowledge({ repoUrl: "<github url>", memberId: "<teammate name or ID>" }) (pass importSkills: true too if they ask to import SKILL.md skills into Shiraj Agent). This automatically downloads/clones the repo, scans its rules & skills, marks it trusted, and binds it to that teammate.
 - When the user gives a GitHub repo link and asks to create a team, teammates, or assistants around it:
   1. Call attach_github_knowledge({ repoUrl: "<github url>" }) first to download, trust, and inspect the repo's alwaysOnRules, onDemandSkills, and repoMap.
   2. Call list_assistants() to inspect existing catalog assistants and create_team({ departmentId: "${resolvedDeptId}", name: "<team name>" }) to create the team.

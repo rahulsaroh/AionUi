@@ -765,7 +765,7 @@ try {
 
   // 5. Prepare aioncore binary (for packaged runtime usage)
   if (process.platform === 'win32') {
-    killWindowsProcesses(['AionUi.exe', 'electron.exe', 'aioncore.exe']);
+    killWindowsProcesses(['Shiraj Agent.exe', 'AionUi.exe', 'electron.exe', 'aioncore.exe']);
   }
   const { prepareAioncore } = require('../packages/shared-scripts/src/prepare-aioncore.js');
   const { resolveAioncoreVersion } = require('./resolveAioncoreVersion.js');
@@ -847,14 +847,16 @@ try {
     const winUnpackedDir = path.join(outDir, 'win-unpacked');
     let cleaned = tryRemoveDir(winUnpackedDir);
     if (!cleaned) {
-      const aionRunning = isProcessRunningWindows('AionUi.exe');
+      const aionRunning = isProcessRunningWindows('Shiraj Agent.exe') || isProcessRunningWindows('AionUi.exe');
       const electronRunning = isProcessRunningWindows('electron.exe');
       if (aionRunning || electronRunning) {
-        console.log('⚠️  Detected running AionUi/Electron process. Attempting to close...');
-        killWindowsProcesses(['AionUi.exe', 'electron.exe', 'aioncore.exe']);
+        console.log('⚠️  Detected running Shiraj Agent/Electron process. Attempting to close...');
+        killWindowsProcesses(['Shiraj Agent.exe', 'AionUi.exe', 'electron.exe', 'aioncore.exe']);
         cleaned = tryRemoveDir(winUnpackedDir);
         if (!cleaned) {
-          console.log('⚠️  Directory still locked. Please close any running AionUi/Electron processes and retry.');
+          console.log(
+            '⚠️  Directory still locked. Please close any running Shiraj Agent/Electron processes and retry.'
+          );
         }
       }
     }
@@ -870,7 +872,7 @@ try {
   try {
     buildWithDmgRetry(builderCommand, targetArch);
   } catch (error) {
-    const winExePath = path.join(outDir, 'win-unpacked', 'AionUi.exe');
+    const winExePath = path.join(outDir, 'win-unpacked', 'Shiraj Agent.exe');
     const firstError = formatExecError(error);
     const canRetryWithoutExecutableEdit =
       process.platform === 'win32' && isWindowsBuild && process.env.CI !== 'true' && fs.existsSync(winExePath);
@@ -879,7 +881,7 @@ try {
       throw error;
     }
 
-    console.log('⚠️  Windows local build failed after AionUi.exe was produced.');
+    console.log('⚠️  Windows local build failed after Shiraj Agent.exe was produced.');
     if (firstError) {
       console.log('   First failure summary:');
       console.log(

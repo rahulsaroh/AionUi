@@ -36,7 +36,7 @@ async function callDesktopBridge(tool: string, args: Record<string, unknown> = {
     return {
       success: false,
       error:
-        'Desktop Control bridge is unavailable (missing AIONUI_DESKTOP_CONTROL_PORT or TOKEN). Restart AionUi if this persists.',
+        'Desktop Control bridge is unavailable (missing AIONUI_DESKTOP_CONTROL_PORT or TOKEN). Restart Shiraj Agent if this persists.',
     };
   }
 
